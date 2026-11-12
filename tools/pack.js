@@ -33,6 +33,13 @@ const EXCLUDE_EXT = new Set(['.zip', '.tgz', '.tar.gz']);
 
 const PREFIX = 'tactical-strike';
 
+// 附带的独立 HTML 交付物（单文件、双击可开），单独放到 docs/deliverables/
+// —— 这些是给人看的说明页，不属于游戏运行所需文件
+const DELIVERABLES = [
+  { from: 'dist/arsenal-demo.html', to: 'docs/deliverables/arsenal-demo.html' },
+  { from: 'dist/cursor-fix-report.html', to: 'docs/deliverables/cursor-fix-report.html' }
+];
+
 /* =============== 文件收集 =============== */
 function collect(target, base, out) {
   const st = fs.statSync(target);
@@ -56,6 +63,16 @@ for (const e of ENTRIES) {
   if (e === 'docs' && CODE_ONLY) continue;
   collect(p, ROOT, files);
 }
+
+// 附加：独立 HTML 交付物（若存在）
+const extra = [];
+for (const d of DELIVERABLES) {
+  const p = path.join(ROOT, d.from);
+  if (!fs.existsSync(p)) continue;
+  const st = fs.statSync(p);
+  extra.push({ abs: p, rel: d.to, size: st.size, mtime: st.mtimeMs });
+}
+files.push(...extra);
 
 /* =============== CRC32 =============== */
 const CRC_TABLE = (() => {
@@ -206,4 +223,17 @@ if (tgzOut) {
 
 const totalRaw = files.reduce((a, f) => a + f.size, 0);
 console.log('\n文件数: ' + files.length + '  |  原始 ' + (totalRaw / 1024).toFixed(1) + ' KB');
-console.log('解压: Windows 双击 zip；Linux/macOS 用 tar -xzf ' + path.basename(tgzOut || '') + ' 或 unzip ' + path.basename(zipOut));
+
+// 包内清单（按顶层分组），方便收到包的人快速核对
+const groups = {};
+for (const f of files) {
+  const parts = f.rel.split('/');
+  const key = parts.length > 1 ? parts[0] + '/' : '(根目录)';
+  groups[key] = (groups[key] || 0) + 1;
+}
+console.log('\n=== 包内清单 ===');
+for (const k of Object.keys(groups).sort()) {
+  console.log('  ' + k.padEnd(18) + groups[k] + ' 个文件');
+}
+console.log('\n解压: Windows 双击 zip；Linux/macOS 用 tar -xzf ' + path.basename(tgzOut || '') + ' 或 unzip ' + path.basename(zipOut));
+console.log('运行: 解压后双击 index.html 即可玩（file:// 已实测可玩），或 node server/relay.js 8787');

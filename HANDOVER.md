@@ -442,16 +442,20 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 >
 > 测试结束会打印「音频自检」，必须看到 `"ctx":false` 才说明确实没出声。
 
-> ⚠️⚠️ **绝不要用 `Input.dispatchMouseEvent`**：
-> CDP 的 `mouseMoved` **会真实移动操作系统的鼠标指针**（实测可把光标从
-> `(-248,979)` 一路拖到 `(997,321)`），会直接抢走用户正在使用的鼠标。
-> 无头浏览器仍是完整实例，事件注入走的是系统级输入路径。
+> ⚠️⚠️ **不要用 `Input.dispatchMouseEvent`**：
+> 它属于「程序化注入输入」这一类 API，**存在移动真实系统鼠标指针的风险**
+> （Chromium 无头实例仍是完整浏览器，事件注入走系统级输入路径）。
 > **正确做法**：所有 UI 交互都是 DOM `click` 监听器，在页内派发即可
 > ```js
 > el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
 > ```
 > `bubbles:true` 能命中 `document.body` 上的委托监听器（`[data-act]` / `[data-part]` 等）。
 > 游戏本身不依赖 `clientX/clientY`，安全。
+>
+> ⚠️ **验证这类问题要非常小心**：系统光标位置的变化**无法区分**是程序移动
+> 还是用户自己动鼠标。曾有一次把「用户正在操作鼠标」误判成「测试抢了鼠标」，
+> 写进了结论。正确做法是用**静态判据**（代码里根本不出现 `dispatchMouseEvent`）
+> 而不是靠观察光标 —— 见 §6.4。
 >
 > 同样要小心 **`requestPointerLock()`**：游戏开局会调用它，会把真实鼠标锁进画面并隐藏。
 > 测试里已通过注入脚本把 `requestPointerLock` / `exitPointerLock` /
@@ -473,6 +477,38 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 - 用 `Page.navigate` 显式导航；等待 `window.App && window.Renderer && Renderer.gl` 就绪再操作
 - 无头软件渲染**很慢**，测试里要把 `phaseTimer` 拉长做稳定化
 - 无头环境没有音频设备，`AudioContext` 报错属于正常（已过滤）
+
+### 6.3 交付打包（`tools/pack.js`）
+零依赖打包工具，把整个工程打成 **zip（Windows 双击解压）+ tar.gz（Linux/macOS）**：
+```
+npm run pack
+→ ../dist/tactical-strike-YYYY-MM-DD.zip
+→ ../dist/tactical-strike-YYYY-MM-DD.tar.gz
+```
+- **自带 zip 实现**（只用 Node 内置 zlib），因为 Windows 的 `Compress-Archive`
+  会写反斜杠路径，在 macOS/Linux 解压会散架 —— 这里统一用正斜杠
+- 排除 `dist/` `node_modules/` `.git/` 与所有 `.zip/.tgz`
+- 会把 `dist/*.html` 的独立交付物一并收进 `docs/deliverables/`
+- 打包后建议解压到临时目录跑一遍 `test/smoke.js` + `test/browsercheck.js`，
+  确认交付物本身可用（不要只验证工作区）
+
+### 6.4 光标守卫（`tools/cursor-guard.py`）
+用户明确要求：**后台测试不得动他正在用的电脑**。
+
+| 子命令 | 用途 | 可靠性 |
+|---|---|---|
+| `scan <文件...>` | 静态扫描：查测试代码里有没有 `dispatchMouseEvent` 等禁用 API | ✅ **确定性主判据** |
+| `watch <秒> <命令>` | 动态采样系统光标位置 | ⚠️ 仅辅助参考 |
+| `sample` | 打印当前光标坐标 | — |
+
+> ⚠️ **动态采样无法区分「程序移动」和「用户自己动鼠标」** ——
+> 两者都会让坐标变化。曾出现"采样到大量位移、但注入根本不复现"的情况，
+> 原因是采样窗口正好撞上用户在操作鼠标。
+> 所以主判据是 `scan`（静态、与用户行为无关）+
+> `browsercheck` 运行时的「鼠标自检」（检查指针锁定被中和）。
+>
+> 运行时自检输出应看到：
+> `鼠标自检: {"noLock":true,"locked":false,"el":null} ✅ 未接管系统鼠标`
 
 ---
 
@@ -525,14 +561,15 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
     - 排查这类问题时，**别相信"看起来像地面"的颜色**——用 `tools/pngsample.js` 采样像素，
       若像素值恰好等于 `skyBottom` 就说明那是天空而不是地面
 15. **后台测试不得干扰用户正在用的电脑**：无头 Edge（`--headless=new`）是**完整浏览器实例**，
-    有两条通道会真的动到用户机器：
-    - `Input.dispatchMouseEvent`（尤其 `mouseMoved`）→ **真实移动系统鼠标指针**
+    有两条通道可能真的动到用户机器：
+    - `Input.dispatchMouseEvent`（尤其 `mouseMoved`）→ **可能真实移动系统鼠标指针**
     - `requestPointerLock()` → **把真实鼠标锁进画面并隐藏**
     - `AudioContext` → 真实播放音效（见 §6.2 的三重静音）
     结论：**无头 ≠ 沙箱**。凡是要"动"用户设备的 API 都要在测试里显式封死，
-    而不是假设无头环境天然隔离。验证手段不能靠感觉 ——
-    `tools/cursor-guard.py` 用 ctypes 只读采样光标位置，把"有没有动用户鼠标"
-    变成可自动判定的事实（1290 次采样零位移才算过）。
+    而不是假设无头环境天然隔离。
+    ⚠️ 验证这类问题**不能靠观察光标**——用户自己动鼠标会让坐标同样变化，
+    极易误判。必须用**确定性判据**：静态扫描代码里有没有禁用 API（§6.4 `scan`）
+    + 运行时检查指针锁定状态（「鼠标自检」）。
 
 ---
 

@@ -301,16 +301,40 @@ offline-fps/
 
 ```bash
 node test/smoke.js        # 地图/碰撞/战斗/回合/炸弹/联机接口（40+ 断言）
-node test/navdiag.js      # 三张地图导航图连通性（应为 100%）
+node test/navdiag.js      # 四张地图导航图连通性（应为 100%）
+node test/waypoint-diag.js # 全量路点高度审计 + Bot 行走仿真
 node test/botdiag.js      # Bot 行为质量与模拟性能
 node server/relay.js &    # 起中继
 node test/wstest.js 8787 # WebSocket 中继转发
 node test/browsercheck.js # 真实浏览器端到端验证（需 Edge/Chrome）
+npm run test:browser:safe # 浏览器测试 + 光标守卫静态扫描（推荐）
+npm run pack              # 打包整个工程（zip + tar.gz）到 ../dist/
 ```
+
+> ⚠️ **后台测试会开一个真实的浏览器实例**（无头 ≠ 沙箱）。为此做了三重保护：
+> 静音（`--mute-audio` + 代码层不创建 AudioContext）、
+> 不注入鼠标事件（UI 交互全在页内派发 DOM `click`）、
+> 中和指针锁定（`requestPointerLock` 置 no-op）。
+> 测试结束会打印「音频自检」与「鼠标自检」两项，均应显示 ✅。
 
 ---
 
-## 七、已知边界
+## 七、打包交付
+
+```bash
+npm run pack
+```
+产出 `../dist/tactical-strike-YYYY-MM-DD.zip`（Windows 双击解压）
+与 `.tar.gz`（Linux/macOS）。
+
+- 自带 zip 实现，只用 Node 内置 zlib，**零依赖**
+- 路径统一用正斜杠（Windows 自带 `Compress-Archive` 会写反斜杠，跨平台解压会散架）
+- 会把 `dist/*.html` 独立交付物收进 `docs/deliverables/`
+- 包内含完整源码 + 测试 + 工具 + 交接文档，解压后双击 `index.html` 即可玩
+
+---
+
+## 八、已知边界
 
 - 联机目前完成了**传输层、房间层、协议与中继服务器**，主机权威的状态同步与客户端插值
   属于下一阶段工作（接口与消息格式已固定，见上文协议表）。
