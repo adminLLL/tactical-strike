@@ -1,0 +1,17 @@
+# 统一换行符为 LF，保证跨机器（Windows / macOS / Linux）检出后文件完全一致，
+# 避免整文件 diff。文本文件一律 LF，二进制文件不做转换。
+* text=auto eol=lf
+
+*.js   text eol=lf
+*.json text eol=lf
+*.md   text eol=lf
+*.html text eol=lf
+*.css  text eol=lf
+*.txt  text eol=lf
+
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.ico  binary
+*.gz   binary
+*.zip  binary

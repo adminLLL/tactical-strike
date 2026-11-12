@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+
+  <!-- ======================= HUD ======================= -->
+  <div id="hud" class="hidden">
+    <div id="crosshair">
+      <div class="ch-dot"></div>
+      <div class="ch-line t"></div><div class="ch-line b"></div>
+      <div class="ch-line l"></div><div class="ch-line r"></div>
+      <svg id="hitmarker" viewBox="0 0 40 40"><path d="M8 8 L15 15 M32 8 L25 15 M8 32 L15 25 M32 32 L25 25"/></svg>
+    </div>
+
+    <div id="radar-wrap">
+      <canvas id="radar" width="240" height="240"></canvas>
+      <div id="radar-label">RADAR</div>
+    </div>
+
+    <div id="score-strip">
+      <div class="team-score t" id="score-t">0</div>
+      <div class="timer" id="round-timer">1:55</div>
+      <div class="team-score ct" id="score-ct">0</div>
+    </div>
+
+    <div id="killfeed"></div>
+
+    <div id="banner"></div>
+    <div id="alive-counts">
+      <span class="ac t">T <b id="alive-t">0</b></span>
+      <span class="ac ct">CT <b id="alive-ct">0</b></span>
+    </div>
+
+    <div id="bottom-left">
+      <div class="stat health"><span class="ico">✚</span><span id="hp-val">100</span></div>
+      <div class="stat armor"><span class="ico">🛡</span><span id="ap-val">0</span><span class="helm" id="helm-ico">✚</span></div>
+      <div class="stat money"><span class="ico">$</span><span id="money-val">800</span></div>
+      <div class="stat equip" id="equip-val"></div>
+    </div>
+
+    <div id="bottom-right">
+      <div id="weapon-name">Knife</div>
+      <div id="ammo"><span id="ammo-clip">0</span><span class="sep">/</span><span id="ammo-reserve">0</span></div>
+      <div id="grenade-row"></div>
+    </div>
+
+    <div id="buy-menu" class="hidden">
+      <div class="buy-header">
+        <div class="buy-title">购买装备</div>
+        <div class="buy-money">$<span id="buy-money">800</span></div>
+        <div class="buy-hint" id="buy-hint">按 <b>1-7</b> 选分类，再按数字键买</div>
+        <div class="buy-time" id="buy-time">15s</div>
+        <div class="buy-close">B / ESC 关闭</div>
+      </div>
+      <div class="buy-cats" id="buy-cats"></div>
+      <div class="buy-items" id="buy-items"></div>
+    </div>
+
+    <div id="freeze-hint" class="hidden">按 <b>B</b> 打开购买菜单 · 数字键快速购买 · <b>1-5</b> 切换武器</div>
+    <div id="damage-indicators"></div>
+    <div id="killcam-overlay" class="hidden"></div>
+    <div id="fps-meter">-- FPS</div>
+  </div>
+
+  <!-- ======================= 主菜单 ======================= -->
+  <div id="screen-menu" class="screen">
+    <div class="menu-bg"></div>
+    <div class="menu-inner">
+      <div class="brand">
+        <div class="brand-sub">OFFLINE WEB · TACTICAL ARENA</div>
+        <h1>TACTICAL<span>STRIKE</span></h1>
+        <div class="brand-tag">离线网页版战术竞技射击 · 房间 / Bot / 局域网接口</div>
+      </div>
+
+      <div class="menu-cols menu-cols-room">
+        <div class="menu-card">
+          <h2>开始</h2>
+          <button class="btn primary big" data-act="create-room">创建房间</button>
+          <button class="btn primary big" data-act="join-room">加入房间</button>
+          <button class="btn" data-act="quickplay">单人练习（快速开始）</button>
+        </div>
+
+        <div class="menu-card">
+          <h2>地图预览</h2>
+          <div class="map-grid" id="menu-map-grid"></div>
+          <div class="menu-note">创建房间后可在房间内切换地图</div>
+        </div>
+
+        <div class="menu-card">
+          <h2>其他</h2>
+          <button class="btn" data-act="settings">设置</button>
+          <button class="btn" data-act="help">操作说明</button>
+          <button class="btn ghost" data-act="fullscreen">全屏切换</button>
+        </div>
+      </div>
+      <div class="menu-foot">
+        <span id="menu-status">WebGL2 就绪检测中…</span>
+        <span class="dot">·</span>
+        <span>提示：直接在浏览器打开本文件即可离线运行，无需网络</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 房间（CF 风格） ======================= -->
+  <div id="screen-lobby" class="screen hidden">
+    <div class="menu-bg"></div>
+    <div class="room-inner">
+      <div class="room-head">
+        <div class="rh-left">
+          <div class="room-code">房间号 <b id="lobby-code">------</b>
+            <button class="mini" data-act="copy-code" title="复制房间号">复制</button>
+          </div>
+          <label class="field inline">房间名 <input id="lobby-name" maxlength="16" value="新建房间"></label>
+          <span class="rh-mode" id="lobby-mode">本地房间（离线）</span>
+        </div>
+        <div class="rh-right">
+          <div class="room-stat"><b id="lobby-count">0</b><span>/</span><span id="lobby-max">10</span> 人</div>
+          <button class="btn sm ghost" data-act="lobby-back">离开房间</button>
+        </div>
+      </div>
+
+      <div class="room-body">
+        <div class="team-col t">
+          <div class="tc-head"><span class="tc-badge t">T 队</span><span class="tc-count" id="t-count">0/5</span></div>
+          <ul class="slot-list" id="team-t-list"></ul>
+          <div class="tc-ops">
+            <button class="btn sm" data-act="move-to-t">我加入 T</button>
+            <button class="btn sm ghost" data-act="add-bot-t">+ Bot</button>
+          </div>
+        </div>
+
+        <div class="team-col ct">
+          <div class="tc-head"><span class="tc-badge ct">CT 队</span><span class="tc-count" id="ct-count">0/5</span></div>
+          <ul class="slot-list" id="team-ct-list"></ul>
+          <div class="tc-ops">
+            <button class="btn sm" data-act="move-to-ct">我加入 CT</button>
+            <button class="btn sm ghost" data-act="add-bot-ct">+ Bot</button>
+          </div>
+        </div>
+
+        <div class="room-side">
+          <div class="side-tabs">
+            <span class="on" data-tab="chat">聊天</span>
+            <span data-tab="opts">房间设置</span>
+          </div>
+          <div class="chat-box" id="room-chat"></div>
+          <div class="chat-input-row">
+            <input id="chat-input" maxlength="60" placeholder="说点什么…（回车发送）">
+            <button class="btn sm" data-act="chat-send">发送</button>
+          </div>
+          <div class="side-opts hidden" id="room-opts">
+            <label class="check"><input type="checkbox" id="room-ff"> 友军伤害</label>
+            <label class="check"><input type="checkbox" id="room-autofill" checked> 自动补齐 Bot</label>
+            <label class="field">每队人数
+              <select id="room-maxp">
+                <option value="3">3 人</option>
+                <option value="4">4 人</option>
+                <option value="5" selected>5 人</option>
+              </select>
+            </label>
+            <label class="field">Bot 难度
+              <select id="room-diff">
+                <option value="easy">简单</option>
+                <option value="normal" selected>普通</option>
+                <option value="hard">困难</option>
+              </select>
+            </label>
+            <label class="field">回合数
+              <select id="room-rounds">
+                <option value="8">短局（先得 5）</option>
+                <option value="16" selected>标准（先得 9）</option>
+                <option value="24">长局（先得 13）</option>
+              </select>
+            </label>
+            <button class="btn sm ghost" data-act="remove-bots">清空所有 Bot</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="room-map">
+        <div class="rm-title">地图选择<span class="rm-cur" id="room-map-name"></span></div>
+        <div class="map-grid room-map-grid" id="lobby-map-grid"></div>
+      </div>
+
+      <div class="room-foot">
+        <div class="rf-left" id="lobby-info">准备就绪后可开始游戏</div>
+        <div class="rf-right">
+          <button class="btn sm" data-act="fill-bots">立即补齐 Bot</button>
+          <button class="btn sm" data-act="room-ready" id="btn-ready">准备</button>
+          <button class="btn primary" data-act="start-match">开始游戏</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 设置 ======================= -->
+  <div id="screen-settings" class="screen hidden">
+    <div class="menu-bg"></div>
+    <div class="settings-inner">
+      <h2>设置</h2>
+      <div class="settings-grid">
+        <label class="field">画质预设
+          <select id="set-quality">
+            <option value="low">低（省电）</option>
+            <option value="medium">中</option>
+            <option value="high">高</option>
+          </select>
+        </label>
+        <label class="field">渲染分辨率 <output id="out-res">100%</output>
+          <input type="range" id="set-res" min="50" max="100" step="5" value="100">
+        </label>
+        <label class="field">鼠标灵敏度 <output id="out-sens">1.00</output>
+          <input type="range" id="set-sens" min="20" max="300" step="5" value="100">
+        </label>
+        <label class="field">视野 FOV <output id="out-fov">90</output>
+          <input type="range" id="set-fov" min="70" max="110" step="1" value="90">
+        </label>
+        <label class="field">主音量 <output id="out-vol">70</output>
+          <input type="range" id="set-vol" min="0" max="100" step="5" value="70">
+        </label>
+        <label class="field">准星大小 <output id="out-cross">4</output>
+          <input type="range" id="set-cross" min="0" max="14" step="1" value="4">
+        </label>
+        <label class="check"><input type="checkbox" id="set-ff"> 友军伤害（可互相击杀）</label>
+        <label class="check"><input type="checkbox" id="set-invert"> 反转 Y 轴</label>
+        <label class="check"><input type="checkbox" id="set-toggle" checked> 切换武器时快速拔枪</label>
+      </div>
+      <div class="settings-actions">
+        <button class="btn primary" data-act="settings-back">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 帮助 ======================= -->
+  <div id="screen-help" class="screen hidden">
+    <div class="menu-bg"></div>
+    <div class="help-inner">
+      <h2>操作说明</h2>
+      <div class="help-grid">
+        <div><b>W A S D</b><span>移动</span></div>
+        <div><b>Shift</b><span>静步（降低脚步声）</span></div>
+        <div><b>Ctrl</b><span>蹲下</span></div>
+        <div><b>Space</b><span>跳跃</span></div>
+        <div><b>鼠标左键</b><span>射击</span></div>
+        <div><b>鼠标右键</b><span>瞄准（开镜）</span></div>
+        <div><b>R</b><span>换弹</span></div>
+        <div><b>1 2 3 4 5 6</b><span>主武器 / 手枪 / 刀 / 手雷 / 烟雾 / 闪光</span></div>
+        <div><b>B → 1 → 1</b><span>两级购买：先按数字选分类，再按数字买物品</span></div>
+        <div><b>购买期数字键</b><span>1 主武器 · 2 手枪 · 3 装备 · 4 手雷 · 5 拆弹器</span></div>
+        <div><b>G</b><span>投掷手雷</span></div>
+        <div><b>B</b><span>购买菜单（冻结时间）</span></div>
+        <div><b>E</b><span>安放 / 拆除炸弹</span></div>
+        <div><b>F</b><span>手电筒</span></div>
+        <div><b>Tab</b><span>查看比分</span></div>
+        <div><b>Esc</b><span>暂停菜单</span></div>
+        <div><b>F1</b><span>添加 / 移除 Bot（练习模式）</span></div>
+        <div><b>设置</b><span>画质 / 分辨率 / 灵敏度 / 视野 / 音量 / 准星 / 友军伤害</span></div>
+      </div>
+      <div class="help-actions"><button class="btn primary" data-act="help-back">返回</button></div>
+    </div>
+  </div>
+
+  <!-- ======================= 暂停 ======================= -->
+  <div id="screen-pause" class="screen hidden overlay">
+    <div class="pause-inner">
+      <h2>已暂停</h2>
+      <button class="btn primary" data-act="resume">继续游戏</button>
+      <button class="btn" data-act="pause-settings">设置</button>
+      <button class="btn ghost" data-act="quit-to-menu">退出到主菜单</button>
+    </div>
+  </div>
+
+  <!-- ======================= 加载 ======================= -->
+  <div id="screen-loading" class="screen">
+    <div class="load-inner">
+      <div class="load-bar"><i id="load-fill"></i></div>
+      <div class="load-text" id="load-text">正在生成地图…</div>
+    </div>
+  </div>
+
+  <!-- 加入房间弹窗 -->
+  <div id="modal-join" class="screen overlay hidden">
+    <div class="modal-inner">
+      <h2>加入房间</h2>
+      <label class="field">房间号 <input id="join-code" maxlength="8" placeholder="例如 8F3K2A"></label>
+      <label class="field">玩家昵称 <input id="join-name" maxlength="12" placeholder="玩家"></label>
+      <label class="field">连接方式
+        <select id="join-mode">
+          <option value="local">本地房间（离线演示，无需网络）</option>
+          <option value="lan">局域网直连（需要房间主机已启动中继）</option>
+        </select>
+      </label>
+      <label class="field">主机地址（局域网模式）
+        <input id="join-host" maxlength="60" placeholder="ws://192.168.1.10:8787">
+      </label>
+      <div class="modal-actions">
+        <button class="btn ghost" data-act="join-cancel">取消</button>
+        <button class="btn primary" data-act="join-confirm">加入</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/util/math.js"></script>
+<script src="js/util/rng.js"></script>
+<script src="js/engine/glutil.js"></script>
+<script src="js/engine/textures.js"></script>
+<script src="js/engine/renderer.js"></script>
+<script src="js/engine/nav.js"></script>
+<script src="js/game/maps.js"></script>
+<script src="js/game/weapons.js"></script>
+<script src="js/game/collision.js"></script>
+<script src="js/game/entities.js"></script>
+<script src="js/game/bots.js"></script>
+<script src="js/game/grenades.js"></script>
+<script src="js/game/match.js"></script>
+<script src="js/game/buymenu.js"></script>
+<script src="js/audio/audio.js"></script>
+<script src="js/net/transport.js"></script>
+<script src="js/net/room.js"></script>
+<script src="js/ui/hud.js"></script>
+<script src="js/ui/menu.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

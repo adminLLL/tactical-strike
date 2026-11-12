@@ -1,0 +1,423 @@
+# TACTICAL STRIKE · 开发交接说明
+
+> 交接日期：2026-11-12
+> 交接人：WorkBuddy AI 助手
+> 目标读者：接手本项目继续开发的开发者（就是你自己，另一台电脑）
+> 配套文档：玩家/使用者向说明见 [`README.md`](README.md)
+
+---
+
+## 0. 三分钟速览
+
+| 项 | 值 |
+|---|---|
+| 项目名 | TACTICAL STRIKE（离线网页版 CS 风格 FPS） |
+| 位置 | `offline-fps/` |
+| 技术栈 | 原生 HTML + CSS + JavaScript（ES2017 语法，无框架）**零第三方依赖** |
+| 图形 | 自研 WebGL2 渲染器（无 three.js 等引擎） |
+| 资源 | **全部代码生成**——贴图、地图、音效均由运行时程序化生成，无任何图片/音频文件 |
+| 运行方式 | 双击 `index.html`（file:// 已实测可玩）；或 `node server/relay.js` 起服务 |
+| 代码量 | ~7600 行（js/ 5500 + server/ 230 + test/ 1100 + html/css 680） |
+| 测试 | `node test/smoke.js` 71 项断言；真实 Edge 无头端到端验证 0 报错 |
+| 目标性能 | 1080p 60 FPS，实测每帧 JS ≈ 1.3ms 渲染 + 3.5ms 逻辑 |
+| 当前完成度 | 单机玩法 **基本完整**；局域网联机 **传输层/房间层/协议/中继服务器已完成**，主机权威同步待做 |
+
+---
+
+## 1. 换机器后怎么继续（重要）
+
+### 1.1 传过去
+本目录已打包成 `dist/tactical-strike-YYYY-MM-DD.tar.gz`（含 `tactical-strike/` 顶层目录）。
+
+```bash
+# Windows 11 自带 tar，PowerShell 里：
+tar -xzf tactical-strike-2026-11-12.tar.gz
+# 或用 7-Zip / WinRAR 解压
+```
+
+> 源码是纯文本，直接解压即可，**不需要 npm install**（本项目没有任何依赖）。
+> 唯一需要的是 **Node.js 18+**（只用于跑服务器和测试；游戏本身浏览器直接打开就能玩）。
+
+### 1.2 环境自检
+```bash
+node -v                 # 需要 >= 18（开发用 22）
+cd offline-fps
+node tools/syntax-check.js   # 语法全量检查
+node test/smoke.js           # 逻辑冒烟测试，应输出「全部通过 ✅」
+node test/navdiag.js         # 三张图导航连通性，应为 56/56、75/75、66/66
+```
+
+### 1.3 第一次跑起来
+```bash
+# 方式 1：最简单，双击 index.html
+# 方式 2：起本地服务（局域网联机用）
+node server/relay.js
+# 终端会打印：
+#   本机:   http://localhost:8787/
+#   局域网: http://192.168.x.x:8787/
+```
+
+浏览器打开后：首页点「创建房间」→ 房间自动补齐 Bot（1 真人 + 9 Bot，5v5）→ 选图 → 点「开始游戏」→ 正式进入购买阶段。
+
+### 1.4 版本控制
+本目录**已初始化 git 仓库并提交了基线**（见 §9）。换机器后：
+
+```bash
+cd tactical-strike
+git log                 # 应该能看到基线提交
+git status              # 干净
+```
+
+建议工作流：
+```bash
+git checkout -b feature/xxx   # 每开一个功能开分支
+git add -A && git commit -m "描述"
+```
+如果两台机器都要改，用远程仓库（GitHub/Gitee）同步最省事：
+```bash
+git remote add origin <你的仓库地址>
+git push -u origin main
+```
+
+---
+
+## 2. 工程结构与模块职责
+
+### 2.1 目录树
+```
+offline-fps/
+├─ index.html              入口：所有界面 DOM（菜单/房间/购买/HUD/设置）+ 脚本加载顺序
+├─ styles.css              全部样式（分区注释：菜单 / 房间 / 购买 / HUD / 设置）
+├─ package.json            npm 脚本别名（test / start / lint …）
+├─ README.md               使用者向文档
+├─ HANDOVER.md             本文件（开发者向）
+├─ js/
+│  ├─ util/math.js         M      —— vec3/mat4（列主序）/ rayAABB / 角度工具
+│  ├─ util/rng.js          RND    —— 确定性随机 + 值噪声/fbm（贴图与 AI 都靠它）
+│  ├─ engine/glutil.js     GLU    —— 着色器编译、VAO、FBO 等 WebGL2 封装
+│  ├─ engine/textures.js   TEX    —— 30 层 TEXTURE_2D_ARRAY 程序化贴图
+│  ├─ engine/renderer.js   Renderer —— 静态烘焙 + 实例化 + 精灵 + 天空
+│  ├─ engine/nav.js        NAV    —— 路点图 + A* 寻路
+│  ├─ game/maps.js         MAPS / MapBuilder —— 3 张地图数据与关卡构建器
+│  ├─ game/weapons.js      WEAPONS —— 武器/装备数据表 + 伤害公式 + 分类
+│  ├─ game/collision.js    COL    —— 4m 空间哈希 + AABB 滑动 + 射线检测
+│  ├─ game/entities.js     Entity —— 玩家/Bot 共用实体（移动/武器/命中盒/模型）
+│  ├─ game/bots.js         BotController —— Bot AI（感知/决策/瞄准/交火）
+│  ├─ game/grenades.js     GRENADES —— 手雷/烟雾/闪光 + 烟雾视线遮挡
+│  ├─ game/match.js        Match  —— 回合流程/经济/战斗/炸弹（核心）
+│  ├─ game/buymenu.js      BUYMENU —— 购买菜单 + 两级数字快捷购买
+│  ├─ audio/audio.js       Audio  —— WebAudio 实时合成音效
+│  ├─ net/transport.js     Transport —— 传输抽象（Loopback/WebSocket/BroadcastChannel）
+│  ├─ net/room.js          Rooms —— 房间（名单/队伍/地图/设置/聊天/自动补Bot）
+│  ├─ ui/hud.js            HUD    —— 血量/弹药/雷达/击杀信息/伤害指示
+│  ├─ ui/menu.js           Menu   —— 主菜单/房间界面/设置/操作说明
+│  └─ main.js              App    —— 状态机/输入/主循环/渲染/观战
+├─ server/relay.js         零依赖 RFC6455 WebSocket 中继 + 静态文件服务
+├─ test/                   5 个测试脚本（见 §6）
+├─ tools/
+│  ├─ syntax-check.js      node --check 全量封装
+│  └─ pack.js              零依赖打包（tar.gz）
+└─ docs/                   7 张实拍截图
+```
+
+### 2.2 模块加载顺序（**不可随意调整**）
+`index.html` 底部按依赖顺序用 `<script src>` 顺序加载（非 ES Module，无 import/export）：
+
+```
+math → rng → glutil → textures → renderer → nav
+     → maps → weapons → collision → entities → bots → grenades
+     → match → buymenu → audio → transport → room → hud → menu → main
+```
+
+依赖要点：
+- `maps` 必须在 `collision` 之前（`COL.init(map)` 要用地图数据）
+- `weapons` 必须在 `entities` 之前（实体依赖武器表）
+- `entities` 必须在 `bots` 之前（Bot 控制器操作实体）
+- `match` 依赖以上全部
+- `main` 永远最后
+
+### 2.3 全局命名空间（每个模块是 IIFE，挂一个全局符号）
+| 符号 | 来源 | 说明 |
+|---|---|---|
+| `M` | util/math | 向量矩阵库 |
+| `RND` | util/rng | 随机/噪声 |
+| `GLU` | engine/glutil | GL 辅助 |
+| `TEX` | engine/textures | 贴图 |
+| `Renderer` | engine/renderer | 渲染器 |
+| `NAV` | engine/nav | 导航 |
+| `MAPS` / `MapBuilder` | game/maps | 地图 |
+| `WEAPONS` | game/weapons | 武器表 |
+| `COL` | game/collision | 碰撞 |
+| `Entity` | game/entities | 实体 |
+| `BotController` / `BOT_DIFF` | game/bots | Bot |
+| `GRENADES` | game/grenades | 投掷物 |
+| `Match` | game/match | 比赛 |
+| `BUYMENU` | game/buymenu | 购买菜单 |
+| `Audio` | audio/audio | 音效 |
+| `Transport` | net/transport | 传输 |
+| `Rooms` | net/room | 房间 |
+| `HUD` | ui/hud | HUD |
+| `Menu` | ui/menu | 界面 |
+| `App` | main | 主程序 |
+
+---
+
+## 3. 核心机制速查
+
+### 3.1 回合状态机
+```
+warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合) ──► end(5.5s 结算) ──► live … 
+                                        ▲                                              │
+                                        └──────────────── 比赛结束(先得9分) ──────────┘
+```
+- 赛制 MR8：16 回合先得 9 分，第 9 回合交换阵营
+- `Match.PHASE` 常量在 `js/game/match.js` 顶部
+
+### 3.2 胜负判定（`checkWinConditions`）
+| 阵营 | 条件 |
+|---|---|
+| T | 消灭全部 CT / C4 引爆 |
+| CT | 消灭全部 T / 拆除 C4 / 时间耗尽且炸弹未安放 |
+
+### 3.3 C4 流程
+- 安放 3.2s（按 E，需站在包点半径内）→ 40s 引爆倒计时（滴答加速音效）
+- 拆除 10s（有拆弹器 5s）
+- 引爆：`Match.explodeBomb()` —— **13 米内一律炸死**（敌方记安放者人头，自家算自杀），**不受友伤开关影响**
+
+### 3.4 伤害模型（`WEAPONS.damage`）
+```
+部位倍率 head×4 / chest×1 / stomach×1.25 / arm×0.75 / leg×0.75
+有护甲 → 伤害 × 武器 armorPen（默认 0.7）
+无护甲 → 伤害 × 0.62
+爆头有头盔再 ×0.5
+距离衰减：max(0.55, 1 - dist/90)
+```
+效果：AK 一枪头必杀、AWP 一枪一个、霰弹 8 弹丸、背刺 ×2.2。
+
+### 3.5 经济
+- 出生 $800，击杀奖励按武器（AK $300 / AWP $100 / 匕首 $1500）
+- 回合胜负奖金、连败递增奖励（1400 → 1900 → 2400 → 2900 → 3400）
+- 买枪按槽位替换，退 30% 差价
+
+### 3.6 Bot AI（`js/game/bots.js`）
+状态机：`perceive()` → `decide()` → `act()`
+- **感知**：视锥粗筛 → 视线射线（`COL.visible`），全场扫描节流 12.5 次/秒
+- **难度分级**（`BOT_DIFF`）：easy / normal / hard，反应时间 0.42/0.24/0.15s，瞄准误差 0.045/0.020/0.013
+- **行为**：分站推进（`chooseSite` + `scatter` 避免挤一起）、停下射击提高精度、A* 寻路、卡住自动绕行、**会安放与拆除 C4**
+
+### 3.7 房间系统（`js/net/room.js`）
+- `Room.fillBots()`：按 `maxPlayers` 补满 → 真人减少时先回收多余 Bot 再补空位 → Bot 重新连续编号
+- 设置项：`maxRounds` / `botDifficulty` / `friendlyFire` / `buyTime` / `maxPlayers` / `autoFill`
+- 事件：`roster` / `chat` / `map` / `settings`
+
+---
+
+## 4. 怎么加东西（继续开发最常做的事）
+
+### 4.1 加一把武器
+编辑 `js/game/weapons.js`：
+```js
+// 1) 在 const W = { ... } 里加一条
+'newgun': {
+  id: 'newgun', name: '新枪', cls: 'rifle', shape: 'rifle',
+  price: 2700, damage: 36, armorPen: 0.78, rpm: 600,
+  mag: 30, reserve: 90, reload: 2.5,
+  recoilV: 1.0, recoilH: 0.42, spread: 0.12, moveSpeed: 0.94,
+  pellets: 1, auto: true, killReward: 300,
+  vmLayer: 'gun_metal',              // 视角模型贴图层
+  desc: '描述文字'
+},
+// 2) 在 CATEGORIES 里挂到某个分类的 items 数组（id / price / name / desc）
+// 3) 若新分类，同步在 index.html 买菜单与 styles.css 里检查分类标签数量
+```
+武器会自动出现在购买菜单、两级快捷购买、Bot 购买逻辑里，无需改其它文件。
+
+### 4.2 加一张地图
+编辑 `js/game/maps.js`，用 `MapBuilder` 搭关卡：
+```js
+b.floor(cx, cz, w, d, 'sand_floor');          // 地面
+b.wall(x0, z0, x1, z1, h, 'sand_wall', thick); // 墙（沿一条线）
+b.box(cx, cy, cz, w, h, d, 'crate');          // 箱体（中心 + 尺寸）
+b.platform(cx, cz, w, d, h, 'concrete');      // 高台
+b.stepsTo(ex, ez, dirX, dirZ, steps, rise, run, layer, width); // 台阶
+b.decal(cx, cz, w, d, 'site_a');              // 地面贴花（包点标记）
+```
+地图对象还需：`id / name / tag / theme / spawns{T,CT} / sites[{id,pos,radius}] / waypoints[]`
+**waypoints 是导航路点**，格式 `[x, z]`（地面）或 `[x, y, z]`（有高度时），必须显式穿过门洞。
+
+> ⚠️ **必做校验**：加完跑 `node test/navdiag.js`，三张图连通分量必须都是 100%。
+> 若出现「不可达 / 孤立 / 卡在障碍里」，按诊断输出的编号改路点位置。
+> 掩体挪位时**极易切断路点图连通性**——这是本项目最容易踩的坑。
+
+### 4.3 加一层贴图
+编辑 `js/engine/textures.js`，在 `LAYERS` 映射表里加一条：
+```js
+my_tex(ctx) {
+  px(ctx, (x, y, c) => { c[0]=..; c[1]=..; c[2]=..; c[3]=255; });
+},
+```
+- 贴图是 1024×1024 的 `TEXTURE_2D_ARRAY` 层，**必须写 alpha 通道**（`c[3]`），否则会渲染成灰方块
+- 名字即图层名，用法：`R.addInstance(m, 'my_tex', [1,1,1,1], {view:true})`
+- 现有 30 层：sand_wall / sandstone / sand_floor / ceiling / concrete / brick / crate / metal / dark_metal / tile_floor / gravel / plank / accent_t / accent_ct / hazard / glass / skin / shirt_t / shirt_ct / pants / gun_metal / steel / gun_wood / gun_polymer / site_a / site_b / flash / hole / smoke / blood / glow
+
+### 4.4 加一个音效
+编辑 `js/audio/audio.js`，在 `A.play(name, arg)` 的 switch 里加分支，用 WebAudio 合成波形。
+
+### 4.5 加一个 UI 界面元素
+1. `index.html` 加 DOM（注意给 `id`）
+2. `styles.css` 加样式（每个区块都有分区注释）
+3. `js/ui/menu.js` 或 `js/ui/hud.js` 里 `this.el.xxx = document.getElementById('xxx')` 并渲染
+
+### 4.6 改玩法数值
+| 想改什么 | 改哪里 |
+|---|---|
+| 回合时长 / 购买时长 / 回合数 | `js/game/match.js` 顶部（`roundTimeLimit` / `buyTime` / `opts.maxRounds`） |
+| 武器价格/伤害/后坐力 | `js/game/weapons.js` |
+| Bot 难度参数 | `js/game/bots.js` 顶部 `DIFF` |
+| C4 杀伤半径 | `js/game/match.js` 的 `explodeBomb()` 里 `RADIUS` |
+| 经济数值 | `js/game/match.js` 的 `endRound()` / `botBuy()` |
+
+---
+
+## 5. 渲染与性能（改渲染前必读）
+
+### 5.1 三层批处理（决定 draw call 数量）
+| 批次 | 内容 | draw call |
+|---|---|---|
+| 静态关卡 | 整张地图箱体合并成 1 个 VBO（顶点 AO 烘焙期算完） | 1 |
+| 实例化立方体 | 角色、枪模、曳光弹、掉落物 | 1 |
+| 精灵（带 alpha） | 枪口火焰 / 弹孔 / 血迹 / 烟雾 / 爆炸 | 1 |
+| 天空 + 视角模型 | | 2 |
+
+**全场景 5~6 次 draw call。** 新增可见物体时优先复用这三条通道，别自己开新 draw call。
+
+### 5.2 性能预算
+- 每帧 JS：渲染 ~1.3ms + 逻辑 ~3.5ms（10 实体含 Bot AI）
+- 逻辑固定 60Hz 步进，最多 5 子步，掉帧不失控
+- 画质预设（低/中/高 = 渲染缩放 60%/85%/100%）+ 分辨率滑杆
+- 碰撞与射线走 4m 空间哈希，复杂度与场景大小无关
+- **Bot 感知必须保持节流**（12.5 次/秒），改成每帧全场射线会立刻掉帧
+
+### 5.3 渲染性能自检
+```bash
+node test/browsercheck.js http://127.0.0.1:8787/
+```
+会输出每帧 JS 耗时、draw call 数、canvas 尺寸，并生成截图。
+
+---
+
+## 6. 测试体系
+
+| 命令 | 作用 | 期望结果 |
+|---|---|---|
+| `node tools/syntax-check.js` | 全量语法检查 | 全部通过 |
+| `node test/smoke.js` | 逻辑冒烟测试（71 断言） | 「全部通过 ✅」 |
+| `node test/navdiag.js` | 三图导航连通性 + 卡墙点诊断 | 56/56、75/75、66/66，无「卡在障碍里」 |
+| `node test/botdiag.js` | Bot 行为质量与模拟性能 | 每图有击杀、回合推进 |
+| `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
+| `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
+
+也可以用 npm 脚本：`npm test` / `npm run test:nav` / `npm run test:browser` / `npm run lint`。
+
+### 6.1 测试是怎么写的（无头运行浏览器逻辑）
+`test/smoke.js` 用 Node 的 `vm` 模块 + 手写 DOM 桩加载游戏模块，无需浏览器即可测逻辑：
+```js
+const window = { document: {...}, localStorage: {...}, devicePixelRatio: 1, addEventListener(){} };
+const ctx = vm.createContext(window);
+for (const f of FILES) vm.runInContext(fs.readFileSync(path.join(ROOT,f),'utf8'), ctx, {filename:f});
+const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
+```
+**改动了 `js/` 下的全局符号名，测试会立刻报错**——这是好事，说明测试在盯着你。
+
+### 6.2 真实浏览器验证（`test/browsercheck.js`）
+零依赖 CDP 客户端：启动 Edge 无头 → 连接 DevTools 协议 → 导航 → 等引擎就绪 →
+发真实键鼠事件 → 读控制台报错 → 截屏。
+
+关键技巧：
+- 用 `Page.navigate` 显式导航；等待 `window.App && window.Renderer && Renderer.gl` 就绪再操作
+- 无头软件渲染**很慢**，测试里要把 `phaseTimer` 拉长做稳定化
+- 无头环境没有音频设备，`AudioContext` 报错属于正常（已过滤）
+
+---
+
+## 7. 已知问题 & 下一步（重要）
+
+### 7.1 当前**未完成**的部分
+| 项 | 现状 | 下一步建议 |
+|---|---|---|
+| **局域网联机主体** | 传输层 / 房间层 / 协议 / 中继服务器**已完成并测通**；但**主机权威状态同步与客户端插值没做**——两个客户端能建房间、能聊天，但还打不了对方 | 实现 `state` / `input` 消息的收发与插值；`Match` 已经预留 `entities` 状态导出位 |
+| Bot 高级行为 | 规则式战术，没有声音定位、没有烟幕规避、没有丢雷预判 | 可在 `bots.js` 的 `decide()` 里扩展 |
+| 角色模型 | 方块低多边形风格 | 可换更精细的程序化模型 |
+| 地图 | 3 张 | `maps.js` 里按 §4.2 的套路加 |
+| 观战 | 死亡后自动切到队友视角 | 可加自由观察/自由摄像机 |
+
+### 7.2 已知小瑕疵（不影响玩）
+- Bot 语音/击杀语音没有（角色是静音的）
+- 霰弹枪的 8 弹丸命中判定略粗（用锥形散布近似）
+- 手雷投掷轨迹是简化的抛物线，未做反弹
+- 联机时房间设置是主机说了算，客户端改设置不会生效（设计如此）
+
+---
+
+## 8. 踩过的坑清单（**改代码前务必看一眼**）
+
+这几条都是本项目实际踩过并修好的，重犯会浪费时间：
+
+1. **开火顺序**：必须**先算弹道再叠加后坐力**。反过来第一枪就偏离准星。
+2. **命中判定要跳过自己**：`traceShot(eye, dir, maxDist, ignore)` 必须传 `ignore`，否则开枪者自己被击中（表现为武器凭空消失）。
+3. **回合计时不能在每帧重置**：`phaseTimer` 只在进入阶段时赋值一次，每帧重置会让回合永不结束。
+4. **Bot 局部坐标换算**：世界向量 → 实体局部(前/右)必须用点积分解：
+   `forward=(sin yaw, -cos yaw)`，`right=(cos yaw, sin yaw)`。写错会导致 Bot 全员原地不动。
+5. **实例批次类必须继承原型**：`InstBatch.prototype = Object.create(Batch.prototype)`，否则 `reset/upload` 方法丢失。
+6. **精灵贴图必须有 alpha**：弹孔/枪火/烟雾的贴图不写 `c[3]` 会渲染成灰色方块。
+7. **导航路点必须显式穿过门洞**：隐式连线会被墙挡；改掩体位置极易切断路点图连通性 → 用 `navdiag.js` 的 BFS 检查定位。
+8. **购买菜单打开时不能抢鼠标**：`main.js` 的全局 `mousedown` 里若菜单开着要**直接 return**，否则会立刻 `lockPointer()` 把点击吃掉（表现为"买不了装备"）。
+9. **视角模型分支要提前 return**：匕首/手雷分支必须在画通用枪身盒体**之前** `return`，否则模型上会多粘一个方块。
+10. **`Audio.play(name)` 允许省略第二参数**：内部要 `arg = arg || {}`。
+11. **测试文件是 CRLF 换行**：用 Python 做字符串补丁时要先 `replace('\r\n','\n')` 归一化再写回，否则补丁匹配不上。
+12. **不要写随机性断言**：Bot 是否相遇取决于随机选点，写死断言会间歇性失败。要么放宽，要么构造确定性场景（如两 Bot 在开阔处正对放置）。
+
+---
+
+## 9. 版本控制状态
+
+已在 `offline-fps/` 内初始化 git 仓库并提交基线：
+- 分支：`main`
+- 基线提交信息：`TACTICAL STRIKE v0.1.0 — 离线网页版 CS 风格 FPS 基线交接`
+- `.gitignore` 已排除 `dist/`、`node_modules/`、编辑器文件
+
+换机器后建议：
+```bash
+git clone <你的远程仓库>     # 如果推到了远程
+# 或直接解压 tar.gz，然后：
+git status && git log        # 确认基线在
+```
+
+---
+
+## 10. 常见问题速查
+
+**Q：双击 index.html 打不开游戏 / 黑屏？**
+A：检查浏览器控制台。多半是 WebGL2 不可用（老显卡或禁用硬件加速）。换 Chrome/Edge 最新版，或在设置里开硬件加速。测试里可用 `node test/browsercheck.js` 复现并拿到堆栈。
+
+**Q：想加联机，但不知道怎么开始？**
+A：看 §3 的协议表和 `js/net/transport.js`。新增传输方式只需实现 `send/on` 两个接口；上层 `Room` 不用改。当前缺的是 `state`/`input` 的实际同步逻辑，入口在 `Match` 里。
+
+**Q：改完代码不确定有没有坏？**
+A：`node tools/syntax-check.js` → `node test/smoke.js` → `node test/navdiag.js` → 改到渲染/UI 再跑 `node test/browsercheck.js`。四个都过基本就安全。
+
+**Q：帧率掉了？**
+A：先用 `npm run test:browser` 看每帧 JS 耗时和 draw call 数。常见原因：① 新增物体没走实例化通道而是单独 draw；② Bot 感知改成每帧全场射线了；③ 贴图层数暴增导致纹理数组过大。
+
+**Q：贴图看着不对（糊/串色/黑块）？**
+A：WebGL2 `TEXTURE_2D_ARRAY` 每层独立 mipmap，不会串色。黑块通常是贴图没写 alpha 或尺寸不是 1024。
+
+---
+
+## 11. 联系方式 / 上下文续接
+
+如果后续需要 AI 助手继续协助，本项目在 WorkBuddy 工作区的记忆文件里保留了完整开发上下文：
+- 路径：`<工作区>/.workbuddy/memory/2026-11-12.md`
+- 内容：三轮迭代的决策记录、每个 bug 的根因与修复方案、性能实测数据
+
+把它一并带走，换机器后放到新工作区的 `.workbuddy/memory/` 下即可无缝续接。

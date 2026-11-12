@@ -1,0 +1,274 @@
+/* ============================================================
+   buymenu.js — 购买菜单（CS 风格分类 + 快捷购买）
+   全局命名空间: BUYMENU
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const B = {
+    open: false,
+    category: 'rifle',
+    entity: null,
+    match: null,
+    el: {},
+    // 两级数字快捷键：'idle' 等待选分类 → 'cat' 等待选物品
+    keyState: 'idle',
+    keyCat: 0,
+
+    init() {
+      this.el.root = document.getElementById('buy-menu');
+      this.el.cats = document.getElementById('buy-cats');
+      this.el.items = document.getElementById('buy-items');
+      this.el.money = document.getElementById('buy-money');
+      this.el.time = document.getElementById('buy-time');
+      this.el.hint = document.getElementById('buy-hint');
+      this.renderCats();
+    },
+
+    setContext(entity, match) { this.entity = entity; this.match = match; },
+
+    canBuy() {
+      if (!this.entity || !this.match) return false;
+      const p = this.match.phase;
+      return p === 'freeze' || p === 'warmup';
+    },
+
+    show() {
+      if (!this.canBuy()) {
+        if (this.entity && this.match && this.match.phase === 'live') {
+          if (global.Audio) Audio.play('ui');
+          HUD.banner('购买时间已结束', '只能在前 15 秒的购买阶段购买装备', '#ff9f6b', 2.2);
+        }
+        return false;
+      }
+      this.open = true;
+      this.keyState = 'idle';
+      this.el.root.classList.remove('hidden');
+      this.render();
+      return true;
+    },
+    hide() {
+      this.open = false;
+      this.keyState = 'idle';
+      this.el.root.classList.add('hidden');
+    },
+    toggle() {
+      if (this.open) { this.hide(); return false; }
+      return this.show();
+    },
+
+    renderCats() {
+      const frag = document.createDocumentFragment();
+      WEAPONS.CATEGORIES.forEach((c, i) => {
+        const d = document.createElement('div');
+        d.className = 'cat' + (c.id === B.category ? ' on' : '');
+        d.innerHTML = '<b>' + (i + 1) + '</b>' + c.name;
+        d.dataset.cat = c.id;
+        d.dataset.idx = i;
+        d.addEventListener('click', () => {
+          B.category = c.id;
+          B.keyCat = i;
+          B.keyState = 'cat';       // 点分类后可直接按数字选物品
+          B.render();
+          if (global.Audio) Audio.play('ui');
+        });
+        frag.appendChild(d);
+      });
+      this.el.cats.innerHTML = '';
+      this.el.cats.appendChild(frag);
+    },
+
+    render() {
+      if (!this.el.items) return;
+      const e = this.entity;
+      if (e) this.el.money.textContent = e.money;
+      if (this.el.hint) {
+        if (this.keyState === 'cat') {
+          const cat = WEAPONS.CATEGORIES[this.keyCat];
+          this.el.hint.innerHTML = '已选 <b>' + cat.name + '</b> → 再按数字键选物品（1-' + cat.items.length + '）';
+          this.el.hint.className = 'buy-hint active';
+        } else {
+          this.el.hint.innerHTML = '按 <b>1-' + WEAPONS.CATEGORIES.length + '</b> 选分类，再按数字键买';
+          this.el.hint.className = 'buy-hint';
+        }
+      }
+      if (this.el.time && this.match) {
+        const left = Math.max(0, Math.ceil(this.match.phaseTimer));
+        this.el.time.textContent = this.match.phase === 'warmup' ? '练习' : (left + 's');
+        this.el.time.style.color = left <= 5 ? '#ff6b6b' : '#f0a04a';
+      }
+      const cat = WEAPONS.CATEGORIES.find(c => c.id === B.category) || WEAPONS.CATEGORIES[0];
+      const frag = document.createDocumentFragment();
+      cat.items.forEach((item, i) => {
+        const owned = B.owns(item.id);
+        const poor = e && e.money < item.price;
+        const div = document.createElement('div');
+        div.className = 'buy-item' + (poor ? ' poor' : '');
+        div.title = poor ? '金钱不足（需要 $' + item.price + '）' : '点击购买';
+        div.innerHTML =
+          '<div class="bi-name">' + item.name + (owned ? ' <span style="color:#8fd6a6">· 已装备</span>' : '') + '</div>' +
+          '<div class="bi-price">$' + item.price + '</div>' +
+          '<div class="bi-desc">' + item.desc + '</div>' +
+          '<div class="bi-bar"><i style="width:' + Math.min(100, item.price / 5200 * 100) + '%"></i></div>' +
+          '<div class="bi-key">按 ' + (i + 1) + ' 购买</div>';
+        if (!poor) div.addEventListener('click', () => B.buy(item.id));
+        frag.appendChild(div);
+      });
+      this.el.items.innerHTML = '';
+      this.el.items.appendChild(frag);
+    },
+
+    owns(id) {
+      const e = this.entity;
+      if (!e) return false;
+      const w = WEAPONS.get(id);
+      if (!w) {
+        const g = WEAPONS.gear(id);
+        if (!g) return false;
+        if (g.armor && e.armor > 0) return true;
+        if (g.defuse && e.hasDefuse) return true;
+        return false;
+      }
+      if (w.cls === 'grenade') return (e.grenades[w.id] || 0) > 0;
+      for (const k in e.weapons) if (e.weapons[k].id === id) return true;
+      return false;
+    },
+
+    /**
+     * 冻结时间的数字键快速购买（CS 风格）
+     * 1 主武器 / 2 手枪 / 3 装备 / 4 手雷 / 5 拆弹器 / 6 投掷物
+     */
+    quickBuySlot(n) {
+      const e = this.entity;
+      if (!e || !this.canBuy()) return false;
+      const team = e.team;
+      let bought = false;
+      switch (n) {
+        case 1: {
+          // 主武器：按预算从高到低挑
+          const list = team === 'CT'
+            ? ['m4', 'ak47', 'galil', 'mp9']
+            : ['ak47', 'm4', 'galil', 'mp9'];
+          for (const id of list) {
+            const w = WEAPONS.get(id);
+            if (w && e.money >= w.price) { bought = this.buy(id); break; }
+          }
+          break;
+        }
+        case 2: {
+          const list = team === 'CT' ? ['usp', 'deagle', 'glock'] : ['glock', 'deagle', 'usp'];
+          for (const id of list) {
+            const w = WEAPONS.get(id);
+            if (w && e.money >= w.price) { bought = this.buy(id); break; }
+          }
+          break;
+        }
+        case 3: {
+          // 装备：优先防弹衣+头盔
+          if (!e.helmet && e.money >= WEAPONS.gear('kevlar_helmet').price) bought = this.buy('kevlar_helmet');
+          else if (e.armor <= 0 && e.money >= WEAPONS.gear('kevlar').price) bought = this.buy('kevlar');
+          else if (team === 'CT' && !e.hasDefuse && e.money >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
+          break;
+        }
+        case 4:
+          if ((e.grenades.he || 0) < 1 && e.money >= WEAPONS.get('he').price) bought = this.buy('he');
+          if ((e.grenades.smoke || 0) < 1 && e.money >= WEAPONS.get('smoke').price) bought = this.buy('smoke');
+          break;
+        case 5:
+          if (team === 'CT' && !e.hasDefuse && e.money >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
+          break;
+        case 6:
+          if ((e.grenades.flash || 0) < 1 && e.money >= WEAPONS.get('flash').price) bought = this.buy('flash');
+          break;
+      }
+      if (bought && global.Audio) Audio.play('buy');
+      return bought;
+    },
+
+    /**
+     * 两级数字快捷键：B → 1（选分类）→ 1（选物品购买）
+     * @param n 数字键 1..9
+     */
+    handleHotkey(n) {
+      const cats = WEAPONS.CATEGORIES;
+      if (this.keyState === 'idle') {
+        // 第一级：选分类
+        if (n < 1 || n > cats.length) return false;
+        this.keyCat = n - 1;
+        this.category = cats[n - 1].id;
+        this.keyState = 'cat';
+        this.render();
+        if (global.Audio) Audio.play('ui');
+        return true;
+      }
+      // 第二级：选物品
+      const cat = cats[this.keyCat];
+      if (n >= 1 && n <= cat.items.length) {
+        const item = cat.items[n - 1];
+        this.keyState = 'idle';
+        this.buy(item.id);
+        return true;
+      }
+      // 数字超出该分类物品数 → 视为切换分类
+      if (n >= 1 && n <= cats.length) {
+        this.keyCat = n - 1;
+        this.category = cats[n - 1].id;
+        this.keyState = 'cat';
+        this.render();
+        if (global.Audio) Audio.play('ui');
+        return true;
+      }
+      this.keyState = 'idle';
+      this.render();
+      return false;
+    },
+
+    /** 分类内数字快捷键（单级，保留兼容） */
+    quickBuy(index) {
+      const cat = WEAPONS.CATEGORIES.find(c => c.id === B.category) || WEAPONS.CATEGORIES[0];
+      const item = cat.items[index];
+      if (item) this.buy(item.id);
+    },
+
+    /** 重置两级快捷键状态 */
+    resetKeys() { this.keyState = 'idle'; },
+
+    buy(id) {
+      const e = this.entity;
+      if (!e || !this.canBuy()) return false;
+      const w = WEAPONS.get(id);
+      if (w) {
+        if (e.money < w.price) return false;
+        e.money -= w.price;
+        if (w.cls === 'grenade') {
+          e.grenades[w.id] = (e.grenades[w.id] || 0) + 1;
+          if (!e.weapons[w.slot]) e.weapons[w.slot] = { id: w.id, ammo: 0, reserve: 0 };
+        } else {
+          const slot = w.slot;
+          const old = e.weapons[slot];
+          if (old && slot === 1) {
+            // 换枪：丢弃旧枪
+            const ow = WEAPONS.get(old.id);
+            if (ow) e.money = Math.min(16000, e.money + Math.floor(ow.price * 0.3));
+          }
+          e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve };
+          e.slot = slot;
+          e.reloading = 0;
+          e.deployTimer = 0.35;
+          e.fireTimer = 0.35;
+        }
+      } else {
+        const g = WEAPONS.gear(id);
+        if (!g || e.money < g.price) return false;
+        e.money -= g.price;
+        if (g.armor) { e.armor = g.armor; e.helmet = !!g.helmet; }
+        if (g.defuse) e.hasDefuse = true;
+      }
+      this.render();
+      if (global.Audio) Audio.play('buy');
+      return true;
+    }
+  };
+
+  global.BUYMENU = B;
+})(window);

@@ -1,0 +1,678 @@
+/* ============================================================
+   main.js — 应用入口：状态机 / 输入 / 主循环 / 渲染 / 观战
+   全局命名空间: App
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const App = {
+    state: 'menu',            // menu | lobby | playing | paused
+    match: null,
+    room: null,
+    canvas: null,
+    keys: Object.create(null),
+    mouseDX: 0, mouseDY: 0,
+    mouseDown: false,
+    rightDown: false,
+    pointerLocked: false,
+    lastTime: 0,
+    acc: 0,
+    fixed: 1 / 60,
+    fps: 60, fpsAcc: 0, fpsCount: 0,
+    spec: { yaw: 0, pitch: 0, pos: [0, 0, 0], target: null },
+    freeCam: false,
+
+    /* ============================================================
+       启动
+       ============================================================ */
+    init() {
+      this.canvas = document.getElementById('gl');
+      const ok = Renderer.init(this.canvas);
+      if (!ok) {
+        document.getElementById('menu-status').textContent = 'WebGL2 不可用，无法启动渲染器';
+        return;
+      }
+      HUD.init();
+      Menu.init({
+        onQuickPlay: () => this.quickPlay(),
+        onCreateRoom: () => this.createRoom(),
+        onJoinRoom: (o) => this.joinRoom(o),
+        onLobbyBack: () => {
+          if (this.room) { this.room.pushChat('房间已解散', '系统', true); this.room.close(); }
+          this.room = null;
+          this.state = 'menu';
+          Menu.showMenu();
+        },
+        onStartMatch: () => this.startMatch(),
+        onAddBot: (team) => this.addBot(team),
+        onRemovePlayer: (id) => this.removePlayer(id),
+        onMoveSelf: (team) => this.moveSelf(team),
+        onMapSelect: (id) => { if (this.room) this.room.setMap(id); },
+        onRoomMap: (id) => { if (this.room) { this.room.setMap(id); Menu.renderRoom(this.room); } },
+        onRoomName: (v) => { if (this.room) { this.room.name = v || '新建房间'; } },
+        onRoomSetting: (k, v) => { if (this.room) { this.room.setSetting(k, v); Menu.renderRoom(this.room); } },
+        onFillBots: () => this.fillBots(),
+        onRemoveBots: () => this.removeBots(),
+        onRoomReady: () => this.toggleReady(),
+        onChatSend: (t) => this.sendChat(t),
+        onSetting: (k, v) => this.onSetting(k, v),
+        onResume: () => this.resume(),
+        onQuit: () => this.quitToMenu()
+      });
+      BUYMENU.init();
+      this.bindInput();
+      global.addEventListener('resize', () => Renderer.resize());
+      Menu.showMenu();
+      this.lastTime = performance.now();
+      requestAnimationFrame((t) => this.loop(t));
+    },
+
+    /* ============================================================
+       输入
+       ============================================================ */
+    bindInput() {
+      const canvas = this.canvas;
+
+      document.addEventListener('keydown', (e) => {
+        if (e.repeat) return;
+        const k = e.code;
+        this.keys[k] = true;
+        if (k === 'Escape') {
+          e.preventDefault();
+          if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); return; }
+          if (this.state === 'playing') this.pause();
+          else if (this.state === 'paused') this.resume();
+          return;
+        }
+        if (this.state !== 'playing') return;
+        if (k === 'KeyB') {
+          e.preventDefault();
+          if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); }
+          else if (BUYMENU.show()) { document.exitPointerLock && document.exitPointerLock(); }
+          return;
+        }
+        if (k === 'Tab') { e.preventDefault(); this.toggleScoreboard = true; return; }
+        if (BUYMENU.open) {
+          if (k.startsWith('Digit')) {
+            const n = parseInt(k.slice(5), 10);
+            if (n >= 1 && n <= 9) BUYMENU.handleHotkey(n);   // 两级：先选分类，再选物品
+          }
+          return;
+        }
+        const m = this.match;
+        if (!m || !m.local) return;
+        const e2 = m.local;
+        // 冻结时间：数字键 = 快速购买（与 CS 一致）；其余时间 = 切换武器
+        if ((m.phase === 'freeze' || m.phase === 'warmup') && k.startsWith('Digit')) {
+          const n = parseInt(k.slice(5), 10);
+          if (n >= 1 && n <= 6) { BUYMENU.quickBuySlot(n); e.preventDefault(); return; }
+        }
+        switch (k) {
+          case 'Digit1': this.selectSlot(1); break;
+          case 'Digit2': this.selectSlot(2); break;
+          case 'Digit3': this.selectSlot(3); break;
+          case 'Digit4': this.selectSlot(4); break;
+          case 'Digit5': this.selectSlot(5); break;
+          case 'Digit6': this.selectSlot(6); break;
+          case 'KeyR': e2.reload(); break;
+          case 'KeyG': e2.wish.throwGrenade = true; break;
+          case 'KeyF': e2.flashlight = !e2.flashlight; break;
+          case 'F1':
+            e.preventDefault();
+            this.toggleBot();
+            break;
+        }
+      });
+
+      document.addEventListener('keyup', (e) => { this.keys[e.code] = false; });
+      document.addEventListener('mousemove', (e) => {
+        if (this.pointerLocked) {
+          this.mouseDX += e.movementX || 0;
+          this.mouseDY += e.movementY || 0;
+        }
+      });
+      document.addEventListener('mousedown', (e) => {
+        if (this.state !== 'playing') return;
+        // 购买菜单打开时指针已解锁，点击必须留给 UI，否则会重新锁定指针导致买不了
+        if (BUYMENU.open) return;
+        if (!this.pointerLocked) { this.lockPointer(); return; }
+        if (e.button === 0) this.mouseDown = true;
+        if (e.button === 2) { this.rightDown = true; this.toggleScope(); }
+      });
+      document.addEventListener('mouseup', (e) => {
+        if (e.button === 0) this.mouseDown = false;
+        if (e.button === 2) this.rightDown = false;
+      });
+      document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      document.addEventListener('pointerlockchange', () => {
+        this.pointerLocked = (document.pointerLockElement === this.canvas);
+        if (!this.pointerLocked && this.state === 'playing' && !BUYMENU.open) {
+          this.pause();
+        }
+      });
+    },
+
+    lockPointer() {
+      if (this.state !== 'playing') return;
+      const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
+      if (p && p.catch) p.catch(() => { });
+    },
+
+    onSetting(key, v) {
+      switch (key) {
+        case 'quality': Renderer.setQuality(v); break;
+        case 'res': Renderer.setRenderScale(v / 100); break;
+        case 'vol': if (global.Audio) Audio.setVolume(v / 100); break;
+        case 'cross': HUD.setCrosshairSize(v); break;
+        case 'ff':
+          // 友军伤害开关实时生效
+          if (this.match) this.match.friendlyFire = !!v;
+          if (this.room) this.room.setSetting('friendlyFire', !!v);
+          break;
+        case 'fov': break;   // 运行时读取
+      }
+    },
+
+    /* ============================================================
+       房间 / 比赛
+       ============================================================ */
+    createRoom() {
+      this.room = Rooms.createLocal({ name: '新建房间', mapId: Menu.selectedMapId });
+      this.room.localId = 'local';
+      this.room.addPlayer({ id: 'local', name: '玩家', team: 'T', ready: true });
+      this.bindRoom();
+      this.room.pushChat('房间已创建，Bot 已按空位自动补齐', '系统', true);
+      this.state = 'lobby';
+      Menu.renderRoom(this.room);
+      Menu.showLobby();
+      if (global.Audio) Audio.play('ui');
+    },
+
+    bindRoom() {
+      const r = this.room;
+      if (!r || r._bound) return;
+      r._bound = true;
+      r.on('roster', () => { if (this.state === 'lobby') Menu.renderRoom(r); });
+      r.on('chat', () => { if (this.state === 'lobby') Menu.renderChat(r); });
+      r.on('map', () => { if (this.state === 'lobby') Menu.renderRoom(r); });
+      r.on('settings', () => { if (this.state === 'lobby') Menu.renderRoom(r); });
+    },
+
+    /** 按空位补齐 Bot */
+    fillBots() {
+      if (!this.room) return;
+      this.room.fillBots();
+      Menu.renderRoom(this.room);
+      this.room.pushChat('Bot 已补齐', '系统', true);
+      if (global.Audio) Audio.play('ui');
+    },
+
+    removeBots() {
+      if (!this.room) return;
+      const n = this.room.removeBots();
+      Menu.renderRoom(this.room);
+      this.room.pushChat('已移除 ' + n + ' 个 Bot', '系统', true);
+    },
+
+    toggleReady() {
+      if (!this.room) return;
+      const me = this.room.players.find(p => p.id === this.room.localId);
+      if (!me) return;
+      this.room.setReady(me.id, !me.ready);
+      Menu.renderRoom(this.room);
+    },
+
+    sendChat(text) {
+      if (!this.room || !text) return;
+      const me = this.room.players.find(p => p.id === this.room.localId);
+      this.room.pushChat(text, me ? me.name : '玩家', false);
+    },
+
+    joinRoom(opt) {
+      if (opt.mode === 'lan') {
+        if (!opt.host) { alert('请填写主机地址，例如 ws://192.168.1.10:8787'); return; }
+        const tr = Transport.create('websocket', { url: opt.host });
+        this.room = Rooms.joinLan({ name: opt.name, code: opt.code, mapId: MAPS[0].id, transport: tr });
+        this.room.localId = 'local';
+        tr.connect().then(() => {
+          tr.send({ t: 'hello', name: opt.name, room: opt.code, ver: Transport.PROTOCOL_VERSION });
+        }).catch((e) => {
+          alert('连接失败：' + (e && e.message ? e.message : '无法连接主机') + '\n请确认主机已运行 server/relay.js 且地址正确。');
+          Menu.showMenu();
+          this.state = 'menu';
+        });
+      } else {
+        this.room = Rooms.createLocal({ name: opt.name + ' 的房间', code: opt.code, mapId: MAPS[0].id });
+        this.room.localId = 'local';
+        this.room.addPlayer({ id: 'local', name: opt.name, team: 'T' });
+      }
+      this.room.addPlayer({ id: 'local', name: opt.name || '玩家', team: 'T', ready: true });
+      this.bindRoom();
+      this.room.pushChat('加入房间 ' + (this.room.code || ''), '系统', true);
+      this.state = 'lobby';
+      Menu.renderRoom(this.room);
+      Menu.showLobby();
+    },
+
+    addBot(team) {
+      if (!this.room) return;
+      const max = this.room.settings.maxPlayers || 5;
+      const n = this.room.players.filter(p => p.team === team).length;
+      if (n >= max) return;
+      this.room.addBot(team);
+      Menu.renderRoom(this.room);
+      if (global.Audio) Audio.play('ui');
+    },
+
+    removePlayer(id) {
+      if (!this.room) return;
+      this.room.removePlayer(id);
+      Menu.renderRoom(this.room);
+    },
+
+    moveSelf(team) {
+      if (!this.room) return;
+      this.room.setTeam(this.room.localId, team);
+      Menu.renderRoom(this.room);
+    },
+
+    quickPlay() {
+      // 单人练习：直接建房间并自动补齐 Bot，然后立即开局
+      this.createRoom();
+      this.startMatch();
+    },
+
+    startMatch(mapArg) {
+      const room = this.room;
+      const map = typeof mapArg === 'string' ? MAPS.get(mapArg)
+        : (mapArg || (room ? MAPS.get(room.mapId) : MAPS.get(Menu.selectedMapId)));
+      Menu.showLoading();
+      Menu.setLoading(15, '正在生成地图几何…');
+      setTimeout(() => {
+        this.buildMatch(map);
+        Menu.setLoading(70, '正在编译着色器与贴图…');
+        setTimeout(() => {
+          Menu.setLoading(100, '准备就绪');
+          setTimeout(() => {
+            Menu.hideLoading();
+            HUD.show();
+            this.state = 'playing';
+            this.lockPointer();
+            if (global.Audio) { Audio.init(); Audio.resume(); }
+          }, 120);
+        }, 30);
+      }, 30);
+    },
+
+    buildMatch(map) {
+      const rs = (this.room && this.room.settings) ? this.room.settings : {};
+      const m = new Match(map, {
+        maxRounds: rs.maxRounds || 16,
+        difficulty: rs.botDifficulty || Menu.settings.botDifficulty || 'normal',
+        friendlyFire: rs.friendlyFire !== undefined ? !!rs.friendlyFire : !!Menu.settings.ff,
+        buyTime: rs.buyTime || 15
+      });
+      m.audio = global.Audio;
+      this.match = m;
+
+      // 队伍配置
+      const room = this.room;
+      const localTeam = (room && room.localId && room.players.find(p => p.id === room.localId)) ?
+        room.players.find(p => p.id === room.localId).team : 'T';
+      const local = m.addLocal(localTeam, '玩家');
+
+      // Bot
+      const wanted = { T: 0, CT: 0 };
+      if (room) {
+        for (const p of room.players) {
+          if (p.bot) wanted[p.team]++;
+        }
+      } else {
+        wanted.T = 4; wanted.CT = 5;
+      }
+      const diff = Menu.settings.botDifficulty || 'normal';
+      for (let i = 0; i < wanted.T; i++) m.addBot('T', 'T_Bot_' + (i + 1));
+      for (let i = 0; i < wanted.CT; i++) m.addBot('CT', 'CT_Bot_' + (i + 1));
+
+      // 事件
+      m.on('banner', (b) => HUD.banner(b.title, b.sub, b.color, b.dur));
+      m.on('sfx', (s) => {
+        if (!global.Audio) return;
+        if (s.name === 'shot') Audio.play('shot', s);
+        else if (s.name === 'hurt') Audio.play('hurt', s);
+        else if (s.name === 'death') Audio.play('death', s);
+        else if (s.name === 'reload') Audio.play('reload', s);
+        else if (s.name === 'bombbeep') Audio.play('bombbeep', s);
+        else if (s.name === 'explosion') Audio.play('explosion', s);
+        else if (s.name === 'plant') Audio.play('plant');
+        else if (s.name === 'defuse') Audio.play('defuse');
+        else if (s.name === 'win') Audio.play('win');
+        else if (s.name === 'lose') Audio.play('lose');
+      });
+      m.on('buytimeover', () => {
+        if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); }
+      });
+      m.on('kill', (k) => {
+        if (k.attacker === m.local) {
+          HUD.hit(k.part === 'head');
+          if (global.Audio) { if (k.part === 'head') Audio.headshot(); else Audio.hitmarker(); }
+        }
+        if (k.victim === m.local && global.Audio) Audio.play('hurt', { pos: k.victim.pos, local: true });
+        if (k.victim === m.local && k.attacker) HUD.damageFrom(k.attacker.pos, m.local.pos);
+      });
+
+      m.setMap(map);
+      HUD.setMap(map);
+      BUYMENU.setContext(local, m);
+      m.startMatch();
+
+      // 练习模式：热身
+      if (!room && Menu.settings.warmupOnly) {
+        m.phase = 'warmup';
+      }
+    },
+
+    toggleBot() {
+      const m = this.match;
+      if (!m) return;
+      if (m.phase !== 'warmup') {
+        HUD.banner('仅热身阶段可增删 Bot', '按 F1 回到练习模式', '#ff9f6b', 2);
+        return;
+      }
+      const bots = m.entities.filter(e => e.isBot);
+      if (bots.length >= 9) { HUD.banner('Bot 数量已达上限', '', '#ff9f6b', 1.6); return; }
+      const team = m.local ? (Math.random() < 0.5 ? 'T' : 'CT') : 'T';
+      m.addBot(team, 'Bot_' + (bots.length + 1));
+      HUD.banner('已加入 Bot（' + team + '）', '', '#8fd6a6', 1.4);
+    },
+
+    pause() {
+      if (this.state !== 'playing') return;
+      this.state = 'paused';
+      Menu.showPause(true);
+      if (document.exitPointerLock) document.exitPointerLock();
+    },
+    resume() {
+      if (this.state !== 'paused') return;
+      this.state = 'playing';
+      Menu.showPause(false);
+      this.lockPointer();
+    },
+    quitToMenu() {
+      this.state = 'menu';
+      this.match = null;
+      HUD.hide();
+      Menu.showPause(false);
+      Menu.showMenu();
+      if (document.exitPointerLock) document.exitPointerLock();
+    },
+
+    /* ============================================================
+       武器槽位
+       ============================================================ */
+    selectSlot(slot) {
+      const m = this.match;
+      if (!m || !m.local) return;
+      const e = m.local;
+      if (slot >= 4) {
+        const type = { 4: 'he', 5: 'smoke', 6: 'flash' }[slot];
+        if ((e.grenades[type] || 0) > 0) {
+          e.weapons[slot] = e.weapons[slot] || { id: type, ammo: 0, reserve: 0 };
+          e.weapons[slot].id = type;
+          e.switchSlot(slot);
+          return;
+        }
+        // 没有该种投掷物时切到现有的
+        const alt = e.grenadeSlot();
+        if (alt) {
+          const t2 = { 4: 'he', 5: 'smoke', 6: 'flash' }[alt];
+          e.weapons[alt] = e.weapons[alt] || { id: t2, ammo: 0, reserve: 0 };
+          e.switchSlot(alt);
+        }
+        return;
+      }
+      e.switchSlot(slot);
+    },
+
+    toggleScope() {
+      const m = this.match;
+      if (!m || !m.local) return;
+      const e = m.local;
+      const w = e.weapon();
+      if (!w || !w.scope) return;
+      if (e.scoped) { e.scoped = false; e.zoom = 1; }
+      else {
+        e.scoped = true;
+        e.zoom = w.scope.zoom;
+        if (w.cls === 'sniper') e.fireTimer = Math.max(e.fireTimer, 0.3);
+      }
+    },
+
+    /* ============================================================
+       主循环
+       ============================================================ */
+    loop(now) {
+      requestAnimationFrame((t) => this.loop(t));
+      let dt = (now - this.lastTime) / 1000;
+      this.lastTime = now;
+      if (dt > 0.25) dt = 0.25;
+
+      // FPS
+      this.fpsAcc += dt; this.fpsCount++;
+      if (this.fpsAcc >= 0.5) {
+        this.fps = this.fpsCount / this.fpsAcc;
+        this.fpsAcc = 0; this.fpsCount = 0;
+      }
+
+      if (this.state === 'playing' && this.match) {
+        this.acc += dt;
+        let steps = 0;
+        while (this.acc >= this.fixed && steps < 5) {
+          this.step(this.fixed);
+          this.acc -= this.fixed;
+          steps++;
+        }
+        if (steps === 5) this.acc = 0;
+        this.render(dt);
+      } else if (this.match && this.state === 'paused') {
+        this.render(dt);
+      }
+    },
+
+    step(dt) {
+      const m = this.match;
+      const e = m.local;
+      const input = this.readInput(e);
+      m.update(dt, input);
+      // 脚步声 / 落地音效
+      if (global.Audio) {
+        Audio.setListener(this.cameraPos ? this.cameraPos : [0, 0, 0]);
+      }
+    },
+
+    readInput(e) {
+      const k = this.keys;
+      const sens = (Menu.settings.sens / 100) * 0.0022;
+      const inv = Menu.settings.invert ? -1 : 1;
+      if (e && e.alive) {
+        e.yaw += this.mouseDX * sens;
+        e.pitch -= this.mouseDY * sens * inv;
+        e.pitch = M.clamp(e.pitch, -1.553, 1.553);
+      } else {
+        this.spec.yaw += this.mouseDX * sens;
+        this.spec.pitch = M.clamp(this.spec.pitch - this.mouseDY * sens * inv, -1.553, 1.553);
+      }
+      this.mouseDX = 0; this.mouseDY = 0;
+
+      const input = {
+        f: 0, r: 0,
+        jump: false, crouch: false, walk: false,
+        fire: false, firePressed: false, use: false,
+        yaw: e ? e.yaw : this.spec.yaw,
+        pitch: e ? e.pitch : this.spec.pitch
+      };
+      if (k['KeyW']) input.f += 1;
+      if (k['KeyS']) input.f -= 1;
+      if (k['KeyD']) input.r += 1;
+      if (k['KeyA']) input.r -= 1;
+      if (k['Space']) input.jump = true;
+      if (k['ControlLeft'] || k['ControlRight']) input.crouch = true;
+      if (k['ShiftLeft'] || k['ShiftRight']) input.walk = true;
+      if (k['KeyE']) input.use = true;
+      input.fire = this.mouseDown && !BUYMENU.open;
+      input.firePressed = input.fire && !this.prevMouseDown;
+      this.prevMouseDown = input.fire;
+      return input;
+    },
+
+    /* ============================================================
+       渲染
+       ============================================================ */
+    render(dt) {
+      const m = this.match;
+      if (!m) return;
+      const R = Renderer;
+      const local = m.local;
+
+      // ---- 相机 ----
+      let cam;
+      if (local && local.alive) {
+        const eye = local.eyePos();
+        const bobX = Math.sin(local.bob * 2) * 0.035 * local.bobAmount;
+        const bobY = Math.abs(Math.cos(local.bob * 2)) * 0.028 * local.bobAmount;
+        const land = local.landDip;
+        const zoom = local.scoped ? (local.weapon().scope ? local.weapon().scope.fov : Menu.settings.fov) : Menu.settings.fov;
+        cam = {
+          pos: [eye[0] + bobX, eye[1] + bobY - land, eye[2]],
+          yaw: local.yaw,
+          pitch: local.pitch + local.recoilPitch,
+          roll: (local.landDip * 0.6) + (local.onGround ? 0 : 0),
+          fov: zoom
+        };
+      } else {
+        // 观战
+        const target = this.findSpectateTarget(m, local);
+        if (target) {
+          const eye = target.eyePos();
+          cam = { pos: eye, yaw: target.yaw, pitch: target.pitch, roll: 0, fov: Menu.settings.fov };
+        } else {
+          this.spec.pos[1] = 1.7;
+          cam = { pos: this.spec.pos, yaw: this.spec.yaw, pitch: this.spec.pitch, roll: 0, fov: Menu.settings.fov };
+          // 自由移动
+          const sp = 8 * dt;
+          const f = [Math.sin(this.spec.yaw) * Math.cos(this.spec.pitch), Math.sin(this.spec.pitch), -Math.cos(this.spec.yaw) * Math.cos(this.spec.pitch)];
+          const r = [Math.cos(this.spec.yaw), 0, Math.sin(this.spec.yaw)];
+          if (this.keys['KeyW']) { this.spec.pos[0] += f[0] * sp; this.spec.pos[1] += f[1] * sp; this.spec.pos[2] += f[2] * sp; }
+          if (this.keys['KeyS']) { this.spec.pos[0] -= f[0] * sp; this.spec.pos[1] -= f[1] * sp; this.spec.pos[2] -= f[2] * sp; }
+          if (this.keys['KeyD']) { this.spec.pos[0] += r[0] * sp; this.spec.pos[2] += r[2] * sp; }
+          if (this.keys['KeyA']) { this.spec.pos[0] -= r[0] * sp; this.spec.pos[2] -= r[2] * sp; }
+        }
+      }
+      this.cameraPos = cam.pos;
+      if (global.Audio) Audio.setListener(cam.pos);
+
+      R.setCamera(cam);
+      R.beginFrame();
+
+      // ---- 实体 ----
+      for (const e of m.entities) {
+        if (e === local && e.alive) continue;
+        e.drawModel(R);
+      }
+      // ---- 投掷物与烟雾 ----
+      GRENADES.draw(R);
+
+      // ---- 曳光弹 ----
+      const mat = M.mat4();
+      for (const tr of m.tracers) {
+        const dx = tr.to[0] - tr.from[0], dy = tr.to[1] - tr.from[1], dz = tr.to[2] - tr.from[2];
+        const len = Math.hypot(dx, dy, dz) || 0.001;
+        const yaw = Math.atan2(dx, dz);
+        const pitch = -Math.asin(M.clamp(dy / len, -1, 1));
+        const cx = (tr.from[0] + tr.to[0]) / 2, cy = (tr.from[1] + tr.to[1]) / 2, cz = (tr.from[2] + tr.to[2]) / 2;
+        M.mat4compose(mat, [cx, cy, cz], yaw, pitch, 0, 0.018, 0.018, len);
+        R.addInstance(mat, 'glow', [1, 0.92, 0.6, 0.9 * (1 - tr.t / 0.07)], { transparent: true });
+      }
+
+      // ---- 弹孔 / 血迹 / 爆炸 ----
+      for (const fx of m.effects) {
+        if (fx.type === 'hole') {
+          const p = fx.pos || fx.point;
+          const n = fx.normal || [0, 1, 0];
+          R.addSprite([p[0] + n[0] * 0.012, p[1] + n[1] * 0.012, p[2] + n[2] * 0.012], 0.09, 'hole', [1, 1, 1, 1]);
+        } else if (fx.type === 'blood') {
+          R.addSprite(fx.pos, 0.22, 'blood', [1, 1, 1, Math.max(0, 1 - fx.t / 0.4)]);
+        } else if (fx.type === 'explosion') {
+          const life = fx.life || 0.4;
+          const k = Math.max(0, 1 - fx.t / life);
+          const s = (fx.big ? 1.4 : 0.6) + fx.t * (fx.big ? 7 : 5);
+          R.addSprite(fx.pos, s, 'flash', [1, 0.86, 0.52, k]);
+          R.addSprite(fx.pos, s * 1.5, 'glow', [1, 0.45, 0.15, k * 0.85]);
+          R.addSprite(fx.pos, s * 0.7, 'glow', [1, 0.95, 0.7, k]);
+        } else if (fx.type === 'flash') {
+          R.addSprite(fx.pos, 1.2, 'flash', [1, 1, 1, Math.max(0, 1 - fx.t / 0.5)]);
+        }
+      }
+
+      // ---- 炸弹模型 ----
+      if (m.bomb.planted && m.bomb.pos) {
+        M.mat4compose(mat, [m.bomb.pos[0], m.bomb.pos[1] + 0.12, m.bomb.pos[2]], m.time * 0.4, 0, 0, 0.3, 0.16, 0.22);
+        R.addInstance(mat, 'gun_polymer', [0.9, 0.8, 0.25, 1]);
+        const blink = (Math.sin(m.time * (m.bomb.timer < 10 ? 22 : 8)) > 0) ? 1 : 0.15;
+        R.addSprite([m.bomb.pos[0], m.bomb.pos[1] + 0.26, m.bomb.pos[2]], 0.10, 'glow', [1, 0.2, 0.1, blink]);
+      }
+
+      // ---- 视角模型 ----
+      if (local && local.alive && !local.scoped) {
+        const kick = Math.max(0, 1 - (m.time - (local.lastFireVisual || -9)) / 0.08);
+        local.drawViewModel(R, {
+          recoilKick: kick,
+          swayX: 0, swayY: 0
+        });
+        // 枪口火焰
+        if (kick > 0.05) {
+          const w = local.weapon();
+          const len = (w && w.shape) ? ({ pistol: 0.30, smg: 0.52, rifle: 0.78, sniper: 0.98, shotgun: 0.76, lmg: 0.90, knife: 0.34, grenade: 0.10 }[w.shape] || 0.6) * 0.62 : 0.4;
+          const near = (w && w.cls === 'melee') ? 0.46 : 0.50;
+          R.addSprite([0.15, -0.15, -(near + len * 0.5 + 0.08)], 0.11 + kick * 0.10, 'flash', [1, 0.9, 0.6, kick], 0, true);
+        }
+      }
+
+      R.render();
+
+      // ---- HUD ----
+      HUD.update(dt, m, local, this.fps);
+      // 闪白效果
+      if (local && local.flash > 0) {
+        document.body.style.background = 'rgba(255,255,255,' + Math.min(0.95, local.flash * 0.9) + ')';
+        requestAnimationFrame(() => { document.body.style.background = ''; });
+      }
+    },
+
+    findSpectateTarget(m, local) {
+      if (!local) return null;
+      const team = local.team;
+      const mates = m.teams[team].filter(e => e.alive && e !== local);
+      if (!mates.length) return null;
+      let best = mates[0], bd = Infinity;
+      for (const e of mates) {
+        const d = M.v3dist(e.pos, local.pos);
+        if (d < bd) { bd = d; best = e; }
+      }
+      return best;
+    }
+  };
+
+  global.App = App;
+
+  document.addEventListener('DOMContentLoaded', () => {
+    try {
+      App.init();
+    } catch (err) {
+      console.error(err);
+      const s = document.getElementById('menu-status');
+      if (s) s.textContent = '启动失败：' + err.message;
+    }
+  });
+})(window);

@@ -1,0 +1,681 @@
+/* ============================================================
+   match.js — 比赛核心：回合流程 / 经济 / 战斗 / 炸弹
+   全局命名空间: Match
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const PHASE = {
+    warmup: 'warmup',   // 练习（可加 Bot）
+    freeze: 'freeze',   // 购买时间
+    live: 'live',       // 回合进行
+    end: 'end',         // 回合结算
+    over: 'over'        // 全场结束
+  };
+
+  function Match(map, opts) {
+    opts = opts || {};
+    this.map = map;
+    this.opts = opts;
+    this.entities = [];
+    this.teams = { T: [], CT: [] };
+    this.local = null;
+    this.phase = PHASE.warmup;
+    this.phaseTimer = 0;
+    this.score = { T: 0, CT: 0 };
+    this.round = 0;
+    this.maxRounds = opts.maxRounds || 16;
+    this.lossStreak = { T: 0, CT: 0 };
+    this.bomb = {
+      planted: false, pos: null, timer: 0, carrier: null,
+      plantProgress: 0, planter: null, defuseProgress: 0, defuser: null,
+      beep: 0, defused: false, exploded: false, dropped: false
+    };
+    this.effects = [];
+    this.tracers = [];
+    this.killFeed = [];
+    this.events = [];
+    this.botDifficulty = opts.difficulty || 'normal';
+    this.friendlyFire = !!opts.friendlyFire;     // 友军伤害（默认关闭）
+    this.time = 0;
+    this.roundTimeLimit = 115;
+    this.buyTime = 15;
+    this.listeners = {};
+    this.spectateTarget = null;
+    this.stats = { shotsFired: 0, shotsHit: 0 };
+  }
+
+  // 便捷访问
+  Object.defineProperty(Match.prototype, 'bombPlanted', { get: function () { return this.bomb.planted; } });
+  Object.defineProperty(Match.prototype, 'bombPos', { get: function () { return this.bomb.pos; } });
+
+  Match.PHASE = PHASE;
+
+  /* ---------------- 事件 ---------------- */
+  Match.prototype.on = function (ev, fn) {
+    (this.listeners[ev] || (this.listeners[ev] = [])).push(fn);
+    return this;
+  };
+  Match.prototype.emit = function (ev, data) {
+    const arr = this.listeners[ev];
+    if (!arr) return;
+    for (const fn of arr) { try { fn(data); } catch (e) { console.error(e); } }
+  };
+
+  /* ---------------- 初始化 ---------------- */
+  Match.prototype.setMap = function (map) {
+    this.map = map;
+    COL.init(map);
+    NAV.build(map);
+    GRENADES.reset();
+    COL.smokeBlocker = GRENADES.blocksLine;
+    if (global.Renderer && Renderer.gl) {
+      Renderer.buildLevel(map);
+      Renderer.setEnv(map.env);
+    }
+  };
+
+  Match.prototype.addBot = function (team, name) {
+    const e = new Entity({
+      name: name || ('Bot_' + (this.teams[team].length + 1)),
+      team, isBot: true
+    });
+    e.bot = new BotController(e, this, { difficulty: this.botDifficulty });
+    // 分站偏好：避免所有 Bot 挤在同一个点
+    e.bot.sitePref = this.teams[team].length % 2;
+    e.bot.spread = Math.random() * Math.PI * 2;
+    e.money = 800;
+    this.entities.push(e);
+    this.teams[team].push(e);
+    this.emit('roster', this);
+    return e;
+  };
+
+  Match.prototype.addLocal = function (team, name) {
+    const e = new Entity({ name: name || '玩家', team, isLocal: true });
+    e.money = 800;
+    this.entities.push(e);
+    this.teams[team].push(e);
+    this.local = e;
+    this.emit('roster', this);
+    return e;
+  };
+
+  Match.prototype.removeBot = function (id) {
+    const i = this.entities.findIndex(e => e.id === id);
+    if (i < 0) return false;
+    const e = this.entities[i];
+    this.entities.splice(i, 1);
+    for (const t of ['T', 'CT']) {
+      const j = this.teams[t].indexOf(e);
+      if (j >= 0) this.teams[t].splice(j, 1);
+    }
+    if (this.bomb.carrier === e) this.bomb.carrier = null;
+    this.emit('roster', this);
+    return true;
+  };
+
+  Match.prototype.setTeam = function (entity, team) {
+    for (const t of ['T', 'CT']) {
+      const j = this.teams[t].indexOf(entity);
+      if (j >= 0) this.teams[t].splice(j, 1);
+    }
+    entity.team = team;
+    this.teams[team].push(entity);
+    this.emit('roster', this);
+  };
+
+  /* ---------------- 比赛流程 ---------------- */
+  Match.prototype.startMatch = function () {
+    this.round = 0;
+    this.score.T = 0; this.score.CT = 0;
+    this.lossStreak.T = 0; this.lossStreak.CT = 0;
+    this.nextRound();
+  };
+
+  Match.prototype.nextRound = function () {
+    this.round++;
+    // 半局交换阵营
+    if (this.round === Math.floor(this.maxRounds / 2) + 1) {
+      const t = this.teams.T; this.teams.T = this.teams.CT; this.teams.CT = t;
+      for (const e of this.entities) {
+        e.team = e.team === 'T' ? 'CT' : 'T';
+      }
+      this.emit('teamswap', this);
+    }
+    // 重置炸弹
+    this.bomb = {
+      planted: false, pos: null, timer: 0, carrier: null,
+      plantProgress: 0, planter: null, defuseProgress: 0, defuser: null,
+      beep: 0, defused: false, exploded: false, dropped: false
+    };
+    // 重置实体
+    for (const team of ['T', 'CT']) {
+      const list = this.teams[team];
+      const spawns = this.map.spawns[team];
+      list.forEach((e, i) => {
+        const sp = spawns[i % spawns.length];
+        e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[1];
+        e.vel[0] = e.vel[1] = e.vel[2] = 0;
+        e.health = 100; e.armor = 0; e.helmet = false;
+        e.alive = true; e.deadTime = 0;
+        // T 在南面向北(yaw=0)，CT 在北面向南(yaw=PI)
+        e.yaw = team === 'T' ? 0 : Math.PI;
+        e.pitch = 0;
+        e.recoilPitch = 0; e.recoilYaw = 0; e.spread = 0;
+        e.fireTimer = 0; e.reloading = 0; e.deployTimer = 0;
+        e.scoped = false; e.zoom = 1; e.flash = 0;
+        e.damagedBy = new Map();
+        e.hasBomb = false; e.hasDefuse = false;
+        // 存活保留装备，死亡丢失
+        if (!e.keepLoadout) {
+          e.resetLoadout();
+          e.money = 800;
+          // 默认手枪（CS 规则：出生即持有）
+          const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
+          if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve };
+        }
+        e.keepLoadout = false;
+      });
+    }
+    // 分配炸弹给一名 T
+    const ts = this.teams.T.filter(e => e.alive);
+    if (ts.length) {
+      const carrier = ts[Math.floor(Math.random() * ts.length)];
+      carrier.hasBomb = true;
+      this.bomb.carrier = carrier;
+    }
+    // 购买阶段
+    this.phase = PHASE.freeze;
+    this.phaseTimer = this.buyTime;
+    this.effects.length = 0;
+    this.tracers.length = 0;
+    this.killFeed.length = 0;
+    // Bot 自行购买
+    for (const e of this.entities) if (e.isBot) this.botBuy(e);
+    this.emit('phase', { phase: this.phase, round: this.round });
+    this.emit('banner', {
+      title: '第 ' + this.round + ' 回合',
+      sub: '购买阶段 · 按 B 打开购买菜单', dur: 3
+    });
+  };
+
+  Match.prototype.endRound = function (winner, reason) {
+    if (this.phase === PHASE.end || this.phase === PHASE.over) return;
+    this.phase = PHASE.end;
+    this.phaseTimer = 5.5;
+    this.score[winner]++;
+    this.lossStreak[winner] = 0;
+    this.lossStreak[winner === 'T' ? 'CT' : 'T'] = Math.min(4, this.lossStreak[winner === 'T' ? 'CT' : 'T'] + 1);
+    // 经济结算
+    const winMoney = 3250;
+    const loseBase = 1400 + this.lossStreak[winner === 'T' ? 'CT' : 'T'] * 500;
+    for (const e of this.entities) {
+      if (e.team === winner) e.money = Math.min(16000, e.money + winMoney);
+      else e.money = Math.min(16000, e.money + loseBase);
+    }
+    if (this.bomb.planted && winner === 'T') {
+      for (const e of this.teams.T) e.money = Math.min(16000, e.money + 800);
+    }
+    this.emit('banner', {
+      title: (winner === 'T' ? 'T 方' : 'CT 方') + ' 获胜',
+      sub: reason || '', dur: 4.5, color: winner === 'T' ? '#e0a03a' : '#6cb6f0'
+    });
+    this.emit('roundend', { winner, reason });
+    // 胜负音
+    this.emit('sfx', { name: winner === (this.local ? this.local.team : 'T') ? 'win' : 'lose' });
+  };
+
+  Match.prototype.finishMatch = function () {
+    this.phase = PHASE.over;
+    this.emit('banner', { title: '比赛结束', sub: this.score.T + ' : ' + this.score.CT, dur: 8 });
+  };
+
+  /* ---------------- 主更新 ---------------- */
+  Match.prototype.update = function (dt, input) {
+    this.time += dt;
+
+    // 阶段计时
+    if (this.phase === PHASE.freeze) {
+      this.phaseTimer -= dt;
+      if (this.phaseTimer <= 0) {
+        this.phase = PHASE.live;
+        this.phaseTimer = this.roundTimeLimit;
+        this.emit('phase', { phase: this.phase });
+        this.emit('banner', { title: '回合开始', sub: '购买时间结束', dur: 1.8 });
+        this.emit('buytimeover', this);
+      }
+    } else if (this.phase === PHASE.live) {
+      if (this.bomb.planted) {
+        this.bomb.timer -= dt;
+        // 滴答加速
+        const rate = 0.28 + (1 - Math.max(0, this.bomb.timer) / 40) * 0.9;
+        this.bomb.beep -= dt;
+        if (this.bomb.beep <= 0) {
+          this.bomb.beep = rate;
+          this.emit('sfx', { name: 'bombbeep' });
+        }
+        if (this.bomb.timer <= 0) {
+          this.bomb.exploded = true;
+          this.explodeBomb();
+          this.endRound('T', 'C4 已引爆');
+        }
+      } else {
+        this.phaseTimer -= dt;
+        if (this.phaseTimer <= 0) this.endRound('CT', '时间耗尽');
+      }
+    } else if (this.phase === PHASE.end) {
+      this.phaseTimer -= dt;
+      if (this.phaseTimer <= 0) {
+        if (this.score.T >= Math.ceil(this.maxRounds / 2) || this.score.CT >= Math.ceil(this.maxRounds / 2)) {
+          this.finishMatch();
+        } else {
+          this.nextRound();
+        }
+      }
+    }
+
+    // 实体更新
+    const ctx = {
+      entities: this.entities, match: this, local: this.local,
+      audio: this.audio, effects: this.effects
+    };
+
+    for (const e of this.entities) {
+      if (e.isLocal) {
+        if (input) this.applyLocalInput(e, input);
+      } else if (e.bot) {
+        e.bot.update(dt, ctx);
+      }
+      e.update(dt, ctx);
+      // 换弹完成
+      if (e.reloading === 0 && e._wasReloading) { e.finishReload(); this.emit('sfx', { name: 'reload', pos: e.pos }); }
+      e._wasReloading = e.reloading > 0;
+      // 开火
+      if (e.wish.fire && e.alive) {
+        const w = e.weapon();
+        if (w && (w.fire === 'auto' || e.firePressed)) this.fire(e);
+      }
+      e.firePressed = false;
+      // 投掷物
+      this.updateThrowables(e, dt);
+      // 炸弹交互
+      if (e.alive && e.wish.use) this.updateBombInteraction(e, dt);
+      else if (this.bomb.planted && this.bomb.defuser === e) {
+        this.bomb.defuser = null; this.bomb.defuseProgress = 0;
+      }
+    }
+
+    GRENADES.update(dt, ctx);
+
+    // 效果
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      const fx = this.effects[i];
+      fx.t += dt;
+      if (fx.t > (fx.life || 0.35)) this.effects.splice(i, 1);
+    }
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const tr = this.tracers[i];
+      tr.t += dt;
+      if (tr.t > 0.07) this.tracers.splice(i, 1);
+    }
+    for (let i = this.killFeed.length - 1; i >= 0; i--) {
+      this.killFeed[i].age += dt;
+      if (this.killFeed[i].age > 6) this.killFeed.splice(i, 1);
+    }
+
+    // 胜负判定
+    if (this.phase === PHASE.live) this.checkWinConditions();
+  };
+
+  Match.prototype.applyLocalInput = function (e, input) {
+    e.wish.f = input.f; e.wish.r = input.r;
+    e.wish.jump = input.jump; e.wish.crouch = input.crouch;
+    e.wish.walk = input.walk; e.wish.fire = input.fire;
+    e.wish.use = input.use;
+    e.firePressed = !!input.firePressed;
+    e.yaw = input.yaw; e.pitch = input.pitch;
+  };
+
+  /* ---------------- 战斗 ---------------- */
+  Match.prototype.currentSpread = function (e) {
+    const w = e.weapon();
+    let s = w ? w.spread : 1;
+    if (e.speed() > 0.8) s *= 1 + Math.min(1.6, e.speed() / 3.2);
+    if (!e.onGround) s *= 2.2;
+    if (e.crouching) s *= 0.72;
+    if (e.walking) s *= 0.82;
+    s += e.spread;
+    return s;
+  };
+
+  Match.prototype.aimDir = function (e) {
+    const yaw = e.yaw + (e.isBot ? 0 : e.recoilYaw);
+    const pitch = e.pitch + (e.isBot ? 0 : e.recoilPitch);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    return [Math.sin(yaw) * cp, sp, -Math.cos(yaw) * cp];
+  };
+
+  Match.prototype.fire = function (e) {
+    if (!e.canFire()) return false;
+    const w = e.weapon();
+    const st = e.weaponState();
+    st.ammo--;
+    e.fireTimer = w.cls === 'sniper' ? 0.95 : WEAPONS.interval(w);
+    if (w.cls === 'sniper') { e.scoped = false; e.zoom = 1; }
+    e.shotsFired++;
+    this.stats.shotsFired++;
+    e.lastFireVisual = this.time;
+
+    // 弹道在"当前后坐力"下计算，开火后才叠加新的后坐力（与 CS 一致：第一枪精准，后续上跳）
+    const eye = e.eyePos();
+    const base = this.aimDir(e);
+    const spreadDeg = this.currentSpread(e);
+    const pellets = w.pellets || 1;
+    const maxRange = w.cls === 'melee' ? 2.3 : 300;
+    let anyHit = false, hitEnt = null, hitPart = null;
+
+    for (let p = 0; p < pellets; p++) {
+      const dir = this.coneDir(base, spreadDeg);
+      const res = this.traceShot(eye, dir, maxRange, e);
+      // 曳光
+      this.tracers.push({
+        from: [eye[0] + dir[0] * 0.4, eye[1] + dir[1] * 0.4 - 0.1, eye[2] + dir[2] * 0.4],
+        to: res.point, t: 0
+      });
+      if (res.type === 'entity') {
+        anyHit = true;
+        hitEnt = res.ent; hitPart = res.part;
+        let dmg = WEAPONS.damage(w, res.part, res.ent.armor > 0, res.ent.helmet);
+        if (w.cls === 'melee') {
+          // 背后刺杀伤害更高
+          const dot = (res.ent.forward()[0] * -dir[0] + res.ent.forward()[2] * -dir[2]);
+          dmg = Math.round(dmg * (dot > 0.4 ? 2.2 : 1.0));
+        }
+        // 距离衰减
+        const fall = Math.max(0.55, 1 - res.dist / 90);
+        dmg = Math.round(dmg * fall);
+        this.applyDamage(res.ent, dmg, res.part, e, w);
+        this.effects.push({ type: 'blood', pos: res.point.slice(), t: 0, life: 0.4, normal: res.normal });
+      } else if (res.point) {
+        this.effects.push({ type: 'hole', pos: res.point.slice(), t: 0, life: 24, normal: res.normal, size: 0.14 });
+        this.emit('sfx', { name: 'impact', pos: res.point });
+      }
+    }
+    if (anyHit) this.stats.shotsHit++;
+
+    // 后坐力（影响后续射击与视角）
+    const rec = e.isBot ? 0.35 : 1.0;
+    e.recoilPitch += w.recoilV * rec * (0.85 + Math.random() * 0.3);
+    e.recoilYaw += (Math.random() - 0.5) * w.recoilH * 2 * rec;
+    e.spread += w.recoilH * 0.55 * rec;
+
+    this.emit('sfx', { name: 'shot', weapon: w, pos: e.pos, local: e === this.local });
+    return true;
+  };
+
+  Match.prototype.coneDir = function (dir, deg) {
+    if (!deg) return dir.slice();
+    const rad = deg * M.DEG;
+    // 构造正交基
+    const up = Math.abs(dir[1]) > 0.95 ? [1, 0, 0] : [0, 1, 0];
+    const rx = dir[1] * up[2] - dir[2] * up[1];
+    const ry = dir[2] * up[0] - dir[0] * up[2];
+    const rz = dir[0] * up[1] - dir[1] * up[0];
+    const rl = Math.hypot(rx, ry, rz) || 1;
+    const r = [rx / rl, ry / rl, rz / rl];
+    const u = [
+      r[1] * dir[2] - r[2] * dir[1],
+      r[2] * dir[0] - r[0] * dir[2],
+      r[0] * dir[1] - r[1] * dir[0]
+    ];
+    const a = Math.random() * Math.PI * 2;
+    const r2 = Math.sqrt(Math.random()) * Math.tan(rad);
+    const x = Math.cos(a) * r2, y = Math.sin(a) * r2;
+    return [
+      dir[0] + r[0] * x + u[0] * y,
+      dir[1] + r[1] * x + u[1] * y,
+      dir[2] + r[2] * x + u[2] * y
+    ];
+  };
+
+  Match.prototype.traceShot = function (eye, dir, maxDist, ignore) {
+    const wh = COL.raycast(eye, dir, maxDist);
+    let best = { type: 'world', dist: wh.hit ? wh.dist : maxDist, point: null, normal: null };
+    if (wh.hit) { best.point = wh.point.slice(); best.normal = wh.normal.slice(); }
+    for (const o of this.entities) {
+      if (!o.alive) continue;
+      if (ignore && o === ignore) continue;      // 不命中自己
+      if (!this.friendlyFire && o.team === (ignore ? ignore.team : null)) continue;   // 不伤害队友
+      const hbs = o.hitboxes();
+      for (const hb of hbs) {
+        const t = M.rayAABB(eye, dir, hb.min, hb.max);
+        if (t > 0.01 && t < best.dist) {
+          best = {
+            type: 'entity', ent: o, part: hb.part, dist: t,
+            point: [eye[0] + dir[0] * t, eye[1] + dir[1] * t, eye[2] + dir[2] * t],
+            normal: null
+          };
+        }
+      }
+    }
+    if (!best.point) {
+      best.point = [eye[0] + dir[0] * best.dist, eye[1] + dir[1] * best.dist, eye[2] + dir[2] * best.dist];
+    }
+    return best;
+  };
+
+  Match.prototype.applyDamage = function (target, dmg, part, attacker, weapon) {
+    if (!target.alive) return;
+    if (!this.friendlyFire && attacker && attacker.team === target.team) return;  // 关闭友军伤害
+    const before = target.health;
+    target.applyDamage(dmg, part, attacker, this);
+    const dealt = before - target.health;
+    if (attacker && attacker !== target) {
+      attacker.score += Math.round(dealt);
+    }
+    this.emit('sfx', { name: 'hurt', pos: target.pos, local: target === this.local });
+    if (!target.alive) this.onKill(target, attacker, part, weapon);
+  };
+
+  Match.prototype.onKill = function (victim, attacker, part, weapon) {
+    const w = weapon || (attacker && attacker.weapon());
+    // 击杀奖励
+    if (attacker && attacker !== victim) {
+      const reward = w ? WEAPONS.killReward(w) : 300;
+      attacker.money = Math.min(16000, attacker.money + reward);
+      attacker.kills++;
+      // 助攻
+      for (const [id, dmg] of victim.damagedBy) {
+        if (id === attacker.id) continue;
+        const helper = this.entities.find(e => e.id === id);
+        if (helper && helper.team === attacker.team) {
+          helper.assists++; helper.money = Math.min(16000, helper.money + 100);
+        }
+      }
+    }
+    victim.deaths++;
+    // 掉落武器
+    victim.weapons = {};
+    victim.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
+    victim.keepLoadout = false;
+    if (victim.hasBomb) {
+      victim.hasBomb = false;
+      if (this.bomb.carrier === victim) {
+        this.bomb.carrier = null;
+        this.bomb.dropped = true;
+        this.bomb.pos = [victim.pos[0], 0.2, victim.pos[2]];
+      }
+    }
+    this.killFeed.push({
+      killer: attacker ? attacker.name : null,
+      killerTeam: attacker ? attacker.team : null,
+      victim: victim.name, victimTeam: victim.team,
+      weapon: w ? w.short : '炸弹',
+      headshot: part === 'head',
+      age: 0
+    });
+    this.emit('sfx', { name: 'death', pos: victim.pos });
+    this.emit('kill', { victim, attacker, part, weapon: w });
+  };
+
+  /* ---------------- 投掷物 ---------------- */
+  Match.prototype.updateThrowables = function (e, dt) {
+    if (!e.alive) return;
+    if (e.wish.throwGrenade && e.grenadeCooldown <= 0) {
+      const type = e.grenadeSlot();
+      if (type) {
+        const wname = { 4: 'he', 5: 'smoke', 6: 'flash' }[type];
+        if (e.grenades[wname] > 0) {
+          e.grenades[wname]--;
+          const dir = this.aimDir(e);
+          GRENADES.throw(e, wname, e.eyePos(), dir, 18);
+          e.grenadeCooldown = 0.75;
+          e.wish.throwGrenade = false;
+          this.emit('sfx', { name: 'throw' });
+        }
+      } else e.wish.throwGrenade = false;
+    }
+  };
+
+  /* ---------------- 炸弹 ---------------- */
+  Match.prototype.updateBombInteraction = function (e, dt) {
+    // 安放
+    if (e.team === 'T' && e.hasBomb) {
+      const site = this.siteAt(e.pos);
+      if (site && e.onGround) {
+        this.bomb.plantProgress += dt;
+        this.bomb.planter = e;
+        if (this.bomb.plantProgress >= 3.2) {
+          this.bomb.planted = true;
+          this.bomb.pos = [e.pos[0], e.pos[1] + 0.1, e.pos[2]];
+          this.bomb.timer = 40;
+          this.bomb.carrier = null;
+          e.hasBomb = false;
+          this.emit('banner', { title: 'C4 已安放', sub: '炸弹倒计时 40 秒', dur: 3, color: '#ff7a45' });
+          this.emit('sfx', { name: 'plant' });
+          this.emit('bombplanted', this.bomb);
+        }
+      }
+    }
+    // 拆除
+    if (this.bomb.planted && e.team === 'CT' && !this.bomb.exploded) {
+      const d = M.v3dist(e.pos, this.bomb.pos);
+      if (d < 1.7 && e.onGround) {
+        if (this.bomb.defuser !== e) { this.bomb.defuser = e; this.bomb.defuseProgress = 0; }
+        this.bomb.defuseProgress += dt;
+        const need = e.hasDefuse ? 5 : 10;
+        if (this.bomb.defuseProgress >= need) {
+          this.bomb.defused = true;
+          this.emit('sfx', { name: 'defuse' });
+          this.endRound('CT', '炸弹已被拆除');
+        }
+      } else if (this.bomb.defuser === e) {
+        this.bomb.defuser = null; this.bomb.defuseProgress = 0;
+      }
+    }
+  };
+
+  Match.prototype.siteAt = function (pos) {
+    for (const s of this.map.sites) {
+      const d = Math.hypot(pos[0] - s.pos[0], pos[2] - s.pos[2]);
+      if (d <= s.radius) return s;
+    }
+    return null;
+  };
+
+  /**
+   * C4 爆炸：范围内人员直接被炸死（CS 规则），并产生爆炸特效
+   */
+  Match.prototype.explodeBomb = function () {
+    const pos = this.bomb.pos || [0, 0, 0];
+    const RADIUS = 13.0;      // 杀伤半径（米）
+    const planter = this.bomb.planter || null;
+    this.emit('sfx', { name: 'explosion', pos: pos });
+    for (const e of this.entities) {
+      if (!e.alive) continue;
+      const d = Math.hypot(e.pos[0] - pos[0], e.pos[1] - pos[1], e.pos[2] - pos[2]);
+      if (d > RADIUS) continue;
+      // C4 爆炸无视友伤开关，范围内一律炸死（与 CS 一致）
+      e.health = 0;
+      e.alive = false;
+      e.deaths++;
+      e.deadTime = 0;
+      e.vel[0] = e.vel[2] = 0;
+      if (planter && planter.team !== e.team) {
+        // 敌方算击杀（安放者拿人头）
+        this.onKill(e, planter, 'chest', null);
+      } else {
+        // 自家算自杀，不给击杀奖励
+        this.killFeed.push({
+          killer: null, killerTeam: null, victim: e.name, victimTeam: e.team,
+          weapon: 'C4', headshot: false, age: 0
+        });
+        if (e.hasBomb) { e.hasBomb = false; }
+      }
+    }
+    this.effects.push({ type: 'explosion', pos: [pos[0], pos[1] + 0.6, pos[2]], t: 0, life: 0.9, big: true });
+  };
+
+  /* ---------------- 胜负判定 ---------------- */
+  Match.prototype.checkWinConditions = function () {
+    const aliveT = this.teams.T.filter(e => e.alive);
+    const aliveCT = this.teams.CT.filter(e => e.alive);
+    if (this.bomb.exploded) return;
+    if (this.bomb.defused) return;
+    if (!aliveT.length && !aliveCT.length) return;
+    if (this.bomb.planted) {
+      if (!aliveT.length) this.endRound('CT', 'T 方全部阵亡');
+      return;
+    }
+    if (!aliveCT.length) this.endRound('T', 'CT 方全部阵亡');
+    else if (!aliveT.length) this.endRound('CT', 'T 方全部阵亡');
+  };
+
+  /* ---------------- Bot 购买策略 ---------------- */
+  Match.prototype.botBuy = function (e) {
+    if (this.phase !== PHASE.freeze) return;
+    if (!e.alive) return;
+    const money = e.money;
+    const buy = (id) => {
+      const w = WEAPONS.get(id);
+      if (!w || money < w.price) return false;
+      e.money -= w.price;
+      if (w.cls === 'grenade') { e.grenades[w.id] = (e.grenades[w.id] || 0) + 1; return true; }
+      const slot = w.slot;
+      if (e.weapons[slot]) e.weapons[slot].reserve += w.reserve;
+      else e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve };
+      if (slot === 1 || slot === 2) e.slot = slot;
+      return true;
+    };
+    const buyGear = (id) => {
+      const g = WEAPONS.gear(id);
+      if (!g || money < g.price) return false;
+      e.money -= g.price;
+      if (g.armor) { e.armor = g.armor; e.helmet = !!g.helmet; }
+      if (g.defuse) e.hasDefuse = true;
+      return true;
+    };
+
+    // 主武器
+    if (!e.weapons[1]) {
+      if (money >= 3100) buy(e.team === 'CT' ? 'm4' : 'ak47');
+      else if (money >= 2700) buy('ak47');
+      else if (money >= 1800) buy('galil');
+      else if (money >= 1250) buy('mp9');
+    }
+    // 手枪
+    if (!e.weapons[2]) buy(e.team === 'CT' ? 'usp' : 'glock');
+    // 护甲
+    if (e.armor <= 0) {
+      if (money >= 1000) buyGear('kevlar_helmet');
+      else if (money >= 650) buyGear('kevlar');
+    }
+    // 拆弹器
+    if (e.team === 'CT' && !e.hasDefuse && money >= 400) buyGear('defuse');
+    // 手雷
+    if (money >= 600) { buy('he'); buy('smoke'); }
+  };
+
+  global.Match = Match;
+})(window);

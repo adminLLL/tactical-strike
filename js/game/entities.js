@@ -1,0 +1,554 @@
+/* ============================================================
+   entities.js — 玩家 / Bot 实体（移动、武器、命中盒、模型渲染）
+   全局命名空间: Entity
+   ============================================================ */
+(function (global) {
+  'use strict';
+
+  const PHYS = {
+    radius: 0.42,
+    height: 1.80,
+    crouchHeight: 1.25,
+    eye: 1.62,
+    crouchEye: 1.08,
+    runSpeed: 6.0,
+    walkSpeed: 2.6,
+    crouchSpeed: 2.1,
+    accel: 58,
+    airAccel: 7,
+    friction: 8.5,
+    gravity: 16.0,
+    jumpVel: 5.2,
+    stepHeight: 0.46
+  };
+
+  let NEXT_ID = 1;
+
+  function Entity(opts) {
+    opts = opts || {};
+    this.id = NEXT_ID++;
+    this.name = opts.name || 'Player';
+    this.team = opts.team || 'T';
+    this.isBot = !!opts.isBot;
+    this.isLocal = !!opts.isLocal;
+    this.remote = !!opts.remote;
+
+    this.pos = M.v3(opts.x || 0, opts.y || 0, opts.z || 0);
+    this.vel = M.v3();
+    this.yaw = opts.yaw || 0;
+    this.pitch = 0;
+    this.roll = 0;
+
+    this.health = 100;
+    this.armor = 0;
+    this.helmet = false;
+    this.money = opts.money === undefined ? 800 : opts.money;
+    this.alive = true;
+    this.deadTime = 0;
+
+    this.crouching = false;
+    this.walking = false;
+    this.onGround = true;
+    this.bob = 0;
+    this.bobAmount = 0;
+    this.landDip = 0;
+
+    this.weapons = {};         // slot -> {id, ammo, reserve}
+    this.slot = 3;             // 当前槽位 1主武 2手枪 3刀 4-6 投掷物
+    this.reloading = 0;
+    this.fireTimer = 0;
+    this.deployTimer = 0;
+    this.shotsFired = 0;
+    this.lastShotTime = -99;
+    this.spread = 0;
+    this.recoilPitch = 0;
+    this.recoilYaw = 0;
+    this.recoilVel = 0;
+    this.zoom = 1;
+    this.scoped = false;
+    this.flash = 0;            // 闪光致盲计时
+    this.burning = 0;
+
+    this.hasBomb = false;
+    this.hasDefuse = false;
+    this.grenades = { he: 0, smoke: 0, flash: 0 };
+    this.grenadeCooldown = 0;
+
+    this.kills = 0; this.deaths = 0; this.assists = 0; this.score = 0;
+
+    // 控制器写入的意图
+    this.wish = { f: 0, r: 0, jump: false, crouch: false, walk: false, fire: false, reload: false, use: false, throwGrenade: false };
+    this.firePressed = false;
+    this.aimAt = null;         // Bot 目标
+    this.desiredYaw = null;
+    this.desiredPitch = 0;
+
+    this.footstepAcc = 0;
+    this.lastDamageTime = -99;
+    this.lastAttacker = null;
+    this.damagedBy = new Map();
+
+    this.walkCycle = 0;
+    this.punchTime = 0;
+
+    if (opts.weapons) this.loadout(opts.weapons);
+    else this.resetLoadout();
+  }
+
+  Entity.PHYS = PHYS;
+
+  Entity.prototype.resetLoadout = function () {
+    this.weapons = {};
+    this.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
+    this.slot = 3;
+  };
+
+  Entity.prototype.loadout = function (list) {
+    this.weapons = {};
+    this.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
+    for (const item of list) {
+      const w = WEAPONS.get(item.id);
+      if (!w) continue;
+      if (w.cls === 'grenade') {
+        this.grenades[w.id] = (this.grenades[w.id] || 0) + (item.count || 1);
+        continue;
+      }
+      const slot = w.slot;
+      if (!this.weapons[slot]) this.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve };
+      else this.weapons[slot].reserve += w.reserve;
+    }
+    this.slot = this.weapons[1] ? 1 : (this.weapons[2] ? 2 : 3);
+  };
+
+  Entity.prototype.weapon = function () {
+    const s = this.weapons[this.slot];
+    return s ? WEAPONS.get(s.id) : WEAPONS.get('knife');
+  };
+  Entity.prototype.weaponState = function () { return this.weapons[this.slot] || null; };
+
+  Entity.prototype.eyePos = function () {
+    return [this.pos[0], this.pos[1] + (this.crouching ? PHYS.crouchEye : PHYS.eye), this.pos[2]];
+  };
+
+  Entity.prototype.forward = function () {
+    const cp = Math.cos(this.pitch), sp = Math.sin(this.pitch);
+    return [Math.sin(this.yaw) * cp, sp, -Math.cos(this.yaw) * cp];
+  };
+
+  Entity.prototype.right = function () { return [Math.cos(this.yaw), 0, Math.sin(this.yaw)]; };
+
+  Entity.prototype.speed = function () { return Math.hypot(this.vel[0], this.vel[2]); };
+
+  /* ---------------- 主更新 ---------------- */
+  Entity.prototype.update = function (dt, ctx) {
+    if (!this.alive) {
+      this.deadTime += dt;
+      this.flash = Math.max(0, this.flash - dt);
+      return;
+    }
+    this.fireTimer = Math.max(0, this.fireTimer - dt);
+    this.reloading = Math.max(0, this.reloading - dt);
+    this.deployTimer = Math.max(0, this.deployTimer - dt);
+    this.grenadeCooldown = Math.max(0, this.grenadeCooldown - dt);
+    this.flash = Math.max(0, this.flash - dt);
+    this.burning = Math.max(0, this.burning - dt);
+    this.punchTime = Math.max(0, this.punchTime - dt);
+
+    if (this.reloading === 0 && this.deployTimer === 0) this.handleAutoReload(ctx);
+
+    this.updateMovement(dt, ctx);
+    this.updateWeaponTimers(dt, ctx);
+  };
+
+  Entity.prototype.updateMovement = function (dt, ctx) {
+    const w = this.weapon();
+    const wish = this.wish;
+
+    // 蹲下状态（有空间才能站起）
+    if (wish.crouch) {
+      if (!this.crouching) {
+        this.crouching = true;
+      }
+    } else if (this.crouching) {
+      // 尝试站起
+      const tmp = [this.pos[0], this.pos[1], this.pos[2]];
+      const hits = [];
+      COL.overlap(
+        [this.pos[0] - PHYS.radius, this.pos[1] + PHYS.crouchHeight, this.pos[2] - PHYS.radius],
+        [this.pos[0] + PHYS.radius, this.pos[1] + PHYS.height, this.pos[2] + PHYS.radius], hits);
+      let blocked = false;
+      for (const b of hits) if (b.min[1] < this.pos[1] + PHYS.height - 0.02 && b.max[1] > this.pos[1] + PHYS.crouchHeight + 0.05) blocked = true;
+      if (!blocked) this.crouching = false;
+    }
+    const height = this.crouching ? PHYS.crouchHeight : PHYS.height;
+
+    // 期望速度
+    let maxSpeed = PHYS.runSpeed;
+    if (w && w.moveMul) maxSpeed *= w.moveMul;
+    if (this.scoped) maxSpeed *= 0.45;
+    if (this.crouching) maxSpeed = PHYS.crouchSpeed;
+    else if (wish.walk) maxSpeed = PHYS.walkSpeed;
+    if (this.burning > 0) maxSpeed *= 0.85;
+
+    const f = wish.f, r = wish.r;
+    const flen = Math.hypot(f, r);
+    let wx = 0, wz = 0;
+    if (flen > 0.01) {
+      const nf = f / Math.max(1, flen), nr = r / Math.max(1, flen);
+      const fx = Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+      const rx = Math.cos(this.yaw), rz = Math.sin(this.yaw);
+      wx = (fx * nf + rx * nr) * maxSpeed;
+      wz = (fz * nf + rz * nr) * maxSpeed;
+    }
+
+    const accel = this.onGround ? PHYS.accel : PHYS.airAccel;
+    if (this.onGround) {
+      // 摩擦
+      const sp = Math.hypot(this.vel[0], this.vel[2]);
+      if (sp > 0.01) {
+        const drop = Math.max(sp, 2.5) * PHYS.friction * dt;
+        const k = Math.max(0, sp - drop) / sp;
+        this.vel[0] *= k; this.vel[2] *= k;
+      }
+    }
+    // 加速（仅在有输入时）
+    if (flen > 0.01) {
+      const cur = [this.vel[0], this.vel[2]];
+      const want = [wx, wz];
+      const dvx = want[0] - cur[0], dvz = want[1] - cur[1];
+      const dl = Math.hypot(dvx, dvz);
+      if (dl > 0.001) {
+        const add = Math.min(dl, accel * dt);
+        this.vel[0] += dvx / dl * add;
+        this.vel[2] += dvz / dl * add;
+      }
+    }
+
+    // 重力 / 跳跃
+    if (this.onGround && wish.jump) {
+      this.vel[1] = PHYS.jumpVel;
+      this.onGround = false;
+      this.wish.jump = false;
+    }
+    this.vel[1] -= PHYS.gravity * dt;
+    if (this.vel[1] < -40) this.vel[1] = -40;
+
+    const wasGround = this.onGround;
+    const fallSpeed = this.vel[1];
+    COL.setDelta(dt);
+    const res = COL.move(this.pos, this.vel, PHYS.radius, height, PHYS.stepHeight);
+    this.onGround = res.onGround;
+    if (!wasGround && res.onGround && fallSpeed < -3) {
+      this.landDip = Math.min(0.18, -fallSpeed * 0.018);
+      if (ctx && ctx.onLand) ctx.onLand(this, -fallSpeed);
+    }
+    this.landDip = Math.max(0, this.landDip - dt * 0.8);
+
+    // 视角摇摆
+    const sp = this.speed();
+    this.bobAmount = M.damp(this.bobAmount, this.onGround ? Math.min(1, sp / 5.5) : 0, 8, dt);
+    this.bob += dt * sp * 1.5;
+    this.walkCycle += dt * sp * 1.35;
+
+    // 脚步声
+    if (this.onGround && sp > 0.6) {
+      this.footstepAcc += sp * dt;
+      const stride = this.crouching ? 2.2 : (wish.walk ? 1.9 : 1.35);
+      if (this.footstepAcc > stride) {
+        this.footstepAcc = 0;
+        if (ctx && ctx.onFootstep) ctx.onFootstep(this, wish.walk || this.crouching);
+      }
+    }
+
+    // 后坐力回正
+    this.recoilPitch = M.damp(this.recoilPitch, 0, w && w.recover ? w.recover : 7, dt);
+    this.recoilYaw = M.damp(this.recoilYaw, 0, (w && w.recover ? w.recover : 7) * 0.8, dt);
+    this.spread = M.damp(this.spread, 0, 6.0, dt);
+  };
+
+  Entity.prototype.updateWeaponTimers = function (dt, ctx) {
+    // 拉栓等特殊机制在开火时统一处理
+  };
+
+  Entity.prototype.handleAutoReload = function (ctx) {
+    const st = this.weaponState();
+    if (!st) return;
+    const w = WEAPONS.get(st.id);
+    if (!w || w.mag === 0) return;
+    if (st.ammo <= 0 && st.reserve > 0) this.reload();
+  };
+
+  /* ---------------- 武器操作 ---------------- */
+  Entity.prototype.canFire = function () {
+    if (!this.alive || this.reloading > 0 || this.deployTimer > 0 || this.fireTimer > 0) return false;
+    const st = this.weaponState();
+    if (!st) return false;
+    const w = WEAPONS.get(st.id);
+    if (!w || w.cls === 'grenade') return false;
+    if (w.cls === 'melee') return true;          // 近战不需要弹药
+    if (st.ammo <= 0) { this.reload(); return false; }
+    return true;
+  };
+
+  Entity.prototype.reload = function () {
+    const st = this.weaponState();
+    if (!st) return false;
+    const w = WEAPONS.get(st.id);
+    if (!w || !w.mag) return false;
+    if (this.reloading > 0) return false;
+    if (st.ammo >= w.mag || st.reserve <= 0) return false;
+    this.reloading = w.reload;
+    this.reloadTotal = w.reload;
+    return true;
+  };
+
+  Entity.prototype.finishReload = function () {
+    const st = this.weaponState();
+    if (!st) return;
+    const w = WEAPONS.get(st.id);
+    if (!w) return;
+    const need = w.mag - st.ammo;
+    const take = Math.min(need, st.reserve);
+    st.ammo += take;
+    st.reserve -= take;
+  };
+
+  Entity.prototype.switchSlot = function (slot) {
+    if (slot === this.slot) return false;
+    const st = this.weapons[slot];
+    if (!st) return false;
+    this.slot = slot;
+    this.reloading = 0;
+    this.scoped = false;
+    this.zoom = 1;
+    const w = WEAPONS.get(st.id);
+    this.deployTimer = w ? (w.cls === 'sniper' ? 0.85 : 0.45) : 0.2;
+    this.fireTimer = this.deployTimer;
+    return true;
+  };
+
+  Entity.prototype.hasSlot = function (slot) { return !!this.weapons[slot]; };
+
+  /* ---------------- 命中盒 ---------------- */
+  Entity.prototype.hitboxes = function () {
+    const p = this.pos;
+    const r = PHYS.radius;
+    const h = this.crouching ? PHYS.crouchHeight : PHYS.height;
+    const headY = h - 0.30, headH = 0.30;
+    const chestTop = h - 0.30, chestBot = h * 0.56;
+    const stomBot = h * 0.32;
+    return [
+      { part: 'head', min: [p[0] - 0.16, p[1] + headY, p[2] - 0.16], max: [p[0] + 0.16, p[1] + headY + headH, p[2] + 0.16] },
+      { part: 'chest', min: [p[0] - r, p[1] + chestBot, p[2] - r], max: [p[0] + r, p[1] + chestTop, p[2] + r] },
+      { part: 'stomach', min: [p[0] - r, p[1] + stomBot, p[2] - r], max: [p[0] + r, p[1] + chestBot, p[2] + r] },
+      { part: 'leg', min: [p[0] - r, p[1], p[2] - r], max: [p[0] + r, p[1] + stomBot, p[2] + r] }
+    ];
+  };
+
+  /* ---------------- 受伤 ---------------- */
+  Entity.prototype.applyDamage = function (amount, part, attacker, ctx) {
+    if (!this.alive) return 0;
+    const dmg = Math.round(amount);
+    this.health -= dmg;
+    this.lastDamageTime = 0;
+    this.lastAttacker = attacker;
+    if (attacker && attacker !== this) {
+      this.damagedBy.set(attacker.id, (this.damagedBy.get(attacker.id) || 0) + dmg);
+      if (!attacker.damagedBy) attacker.damagedBy = new Map();
+      attacker.damagedBy.set(this.id, (attacker.damagedBy.get(this.id) || 0) + dmg);
+    }
+    if (this.health <= 0) {
+      this.health = 0;
+      this.alive = false;
+      this.deaths++;
+      this.deadTime = 0;
+      if (ctx && ctx.onDeath) ctx.onDeath(this, attacker, part);
+    }
+    return dmg;
+  };
+
+  /* ---------------- 模型渲染 ---------------- */
+  const TINT = {
+    T: [1, 1, 1, 1], CT: [1, 1, 1, 1]
+  };
+
+  /**
+   * 绘制角色模型（远端玩家 / Bot）
+   */
+  Entity.prototype.drawModel = function (R, opts) {
+    opts = opts || {};
+    const p = this.pos;
+    const yaw = this.yaw;
+    const crouch = this.crouching;
+    const m = M.mat4();
+    const tint = this.team === 'CT' ? [0.78, 0.86, 1.0, 1] : [1.0, 0.86, 0.72, 1];
+
+    const legH = crouch ? 0.42 : 0.86;
+    const bodyY = crouch ? 0.42 : 0.86;
+    const bodyH = crouch ? 0.52 : 0.60;
+    const headY = bodyY + bodyH;
+
+    // 死亡后倒地
+    let deadFlat = 0;
+    if (!this.alive) deadFlat = Math.min(1, this.deadTime * 3);
+
+    const swing = Math.sin(this.walkCycle) * 0.32 * Math.min(1, this.speed() / 4.5) * (this.onGround ? 1 : 0);
+
+    const put = (px, py, pz, sx, sy, sz, layer, t, pitch, roll) => {
+      M.mat4compose(m, [px, py, pz], yaw, pitch || 0, roll || 0, sx, sy, sz);
+      R.addInstance(m, layer, t);
+    };
+
+    // 腿
+    const legOff = 0.13;
+    const legSwing = swing;
+    put(p[0] + Math.cos(yaw) * legOff, p[1] + legH / 2 - deadFlat * legH * 0.85, p[2] + Math.sin(yaw) * legOff,
+      0.24, legH, 0.26, 'pants', tint, 0, deadFlat * 1.2 + legSwing);
+    put(p[0] - Math.cos(yaw) * legOff, p[1] + legH / 2 - deadFlat * legH * 0.85, p[2] - Math.sin(yaw) * legOff,
+      0.24, legH, 0.26, 'pants', tint, 0, deadFlat * 1.2 - legSwing);
+
+    // 躯干
+    put(p[0], p[1] + bodyY + bodyH / 2 - deadFlat * 0.3, p[2], 0.54, bodyH, 0.32,
+      this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, 0, deadFlat * 1.2);
+
+    // 头
+    put(p[0], p[1] + headY + 0.15 - deadFlat * 0.55, p[2], 0.28, 0.30, 0.28,
+      'skin', [1, 1, 1, 1], 0, deadFlat * 1.4);
+
+    // 手臂
+    const armY = bodyY + bodyH * 0.72;
+    const armPitch = this.alive ? -0.9 : 0;
+    put(p[0] + Math.cos(yaw) * 0.34, armY - deadFlat * 0.3, p[2] + Math.sin(yaw) * 0.34,
+      0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch, deadFlat * 1.2);
+    put(p[0] - Math.cos(yaw) * 0.30, armY - deadFlat * 0.3, p[2] - Math.sin(yaw) * 0.30,
+      0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch + 0.25, deadFlat * 1.2);
+
+    // 手中的武器
+    if (this.alive) {
+      const w = this.weapon();
+      if (w && w.cls !== 'grenade') {
+        const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+        const rx = Math.cos(yaw), rz = Math.sin(yaw);
+        const gx = p[0] + fx * 0.42 + rx * 0.16;
+        const gy = p[1] + armY - 0.02;
+        const gz = p[2] + fz * 0.42 + rz * 0.16;
+        if (w.cls === 'melee') {
+          // 匕首：细长刀身
+          put(gx, gy, gz, 0.006, 0.022, 0.32, 'steel', [1, 1, 1, 1], 0, 0);
+          put(gx - 0.03, gy - 0.01, gz + 0.17, 0.030, 0.034, 0.09, 'gun_polymer', [0.2, 0.2, 0.22, 1], 0, 0);
+        } else {
+          const shape = WEAPON_SHAPE[w.shape] || WEAPON_SHAPE.rifle;
+          put(gx, gy, gz, shape.w, shape.h, shape.l, shape.layer || 'gun_metal', [1, 1, 1, 1], 0, 0);
+        }
+      }
+    }
+  };
+
+  /* ---------------- 视角模型（第一人称武器） ---------------- */
+  const WEAPON_SHAPE = {
+    pistol: { w: 0.075, h: 0.16, l: 0.30, layer: 'gun_metal' },
+    smg: { w: 0.085, h: 0.17, l: 0.52, layer: 'gun_polymer' },
+    rifle: { w: 0.09, h: 0.18, l: 0.78, layer: 'gun_metal' },
+    sniper: { w: 0.09, h: 0.19, l: 0.98, layer: 'gun_wood' },
+    shotgun: { w: 0.11, h: 0.20, l: 0.76, layer: 'gun_wood' },
+    lmg: { w: 0.14, h: 0.22, l: 0.90, layer: 'gun_metal' },
+    knife: { w: 0.03, h: 0.05, l: 0.34, layer: 'gun_metal' },
+    grenade: { w: 0.10, h: 0.14, l: 0.10, layer: 'gun_polymer' }
+  };
+
+  /**
+   * 第一人称武器模型
+   * @param view 视角状态 {bob, sway, recoil, ...}
+   */
+  Entity.prototype.drawViewModel = function (R, view) {
+    const w = this.weapon();
+    if (!w) return;
+    const shape = WEAPON_SHAPE[w.shape] || WEAPON_SHAPE.rifle;
+    const m = M.mat4();
+    const bobX = Math.sin(this.bob * 2) * 0.012 * this.bobAmount;
+    const bobY = Math.abs(Math.cos(this.bob * 2)) * 0.010 * this.bobAmount;
+    const kick = view.recoilKick || 0;
+
+    // 基础位姿（相机空间：x右 y上 -z前）
+    // 让枪身近端始终离相机约 0.34m，避免模型贴脸放大
+    const VS = 0.62;                       // 视角模型整体缩放
+    const near = (w.cls === 'melee' ? 0.46 : 0.50);
+    const sw = shape.w * VS, sh = shape.h * VS, sl = shape.l * VS;
+    const px = 0.13 + sw * 0.5 + bobX + (view.swayX || 0);
+    const py = -0.15 - sh * 0.5 + bobY + (view.swayY || 0) - kick * 0.04;
+    const pz = -(near + sl * 0.5) + kick * 0.05;
+
+    if (w.cls === 'melee') {
+      // ---- 战术匕首：手柄 + 护手 + 长而薄的刀身 + 刀尖（经典斜举姿势）----
+      const ky = 0.46, kp = 0.67, kr = 0.28;            // 刀身指向：左上前方
+      const cp = Math.cos(kp);
+      const fx = -Math.sin(ky) * cp, fy = Math.sin(kp), fz = -Math.cos(ky) * cp;
+      const hx = px + 0.08, hy = py - 0.10, hz = pz + 0.02;
+      const at = (d) => [hx + fx * d, hy + fy * d, hz + fz * d];
+      // 手柄（深色聚合物）
+      M.mat4compose(m, [hx, hy, hz], ky, kp, kr, 0.026, 0.030, 0.105);
+      R.addInstance(m, 'gun_polymer', [0.22, 0.22, 0.25, 1], { view: true });
+      // 护手
+      M.mat4compose(m, at(0.056), ky, kp, kr, 0.046, 0.013, 0.016);
+      R.addInstance(m, 'gun_metal', [0.55, 0.57, 0.60, 1], { view: true });
+      // 刀身（两段略有重叠，避免断裂感）
+      M.mat4compose(m, at(0.150), ky, kp, kr, 0.008, 0.030, 0.170);
+      R.addInstance(m, 'steel', [1.25, 1.25, 1.3, 1], { view: true });
+      M.mat4compose(m, at(0.258), ky, kp, kr, 0.006, 0.021, 0.120);
+      R.addInstance(m, 'steel', [1.3, 1.3, 1.35, 1], { view: true });
+      // 刀尖
+      M.mat4compose(m, at(0.320), ky, kp, kr, 0.005, 0.012, 0.055);
+      R.addInstance(m, 'steel', [1.35, 1.35, 1.4, 1], { view: true });
+      return;
+    }
+
+    if (w.cls === 'grenade') {
+      // 手雷：自带球体模型，不画枪身
+      M.mat4compose(m, [px + 0.02, py - 0.02, pz], 0.4, 0.3, 0, 0.085, 0.115, 0.085);
+      R.addInstance(m, 'gun_polymer', [0.5, 0.6, 0.45, 1], { view: true });
+      M.mat4compose(m, [px + 0.02, py + 0.045, pz], 0.4, 0.3, 0, 0.03, 0.03, 0.03);
+      R.addInstance(m, 'gun_metal', [0.7, 0.7, 0.72, 1], { view: true });
+      return;
+    }
+
+    // ---- 枪械通用主体（近战/手雷已单独返回）----
+    const vmLayer = w.vmLayer || shape.layer;
+    M.mat4compose(m, [px, py, pz], 0.05, -0.02, 0, sw, sh, sl);
+    R.addInstance(m, vmLayer, [1, 1, 1, 1], { view: true });
+
+    if (w.cls === 'rifle' || w.cls === 'smg' || w.cls === 'sniper' || w.cls === 'heavy') {
+      // 弹匣
+      M.mat4compose(m, [px + 0.008, py - 0.085, pz + sl * 0.06], 0, 0.35, 0, 0.042, 0.14, 0.075);
+      R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+      // 枪管
+      M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - 0.04], 0, 0, 0, 0.026, 0.026, 0.10);
+      R.addInstance(m, 'gun_metal', [1, 1, 1, 1], { view: true });
+      // 握把
+      M.mat4compose(m, [px - 0.016, py - 0.075, pz + sl * 0.30], 0.3, 0, 0, 0.038, 0.11, 0.06);
+      R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+    }
+    if (w.cls === 'sniper') {
+      // 瞄准镜
+      M.mat4compose(m, [px, py + 0.085, pz - 0.02], 0, 0, 0, 0.042, 0.042, 0.22);
+      R.addInstance(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
+    }
+    if (w.cls === 'pistol') {
+      // 握把
+      M.mat4compose(m, [px + 0.004, py - 0.06, pz + 0.075], 0.28, 0, 0, 0.038, 0.11, 0.06);
+      R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+    }
+  };
+
+  Entity.prototype.grenadeCount = function () {
+    return (this.grenades.he || 0) + (this.grenades.smoke || 0) + (this.grenades.flash || 0);
+  };
+
+  Entity.prototype.grenadeSlot = function () {
+    if ((this.grenades.he || 0) > 0) return 4;
+    if ((this.grenades.smoke || 0) > 0) return 5;
+    if ((this.grenades.flash || 0) > 0) return 6;
+    return 0;
+  };
+
+  global.Entity = Entity;
+})(window);

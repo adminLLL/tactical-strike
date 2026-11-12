@@ -1,0 +1,21 @@
+{
+  "name": "tactical-strike",
+  "version": "0.1.0",
+  "description": "离线网页版 CS 风格战术竞技 FPS —— TACTICAL STRIKE（零依赖，纯前端 + 零依赖中继服务器）",
+  "private": true,
+  "scripts": {
+    "start": "node server/relay.js 8787",
+    "test": "node test/smoke.js",
+    "test:nav": "node test/navdiag.js",
+    "test:bot": "node test/botdiag.js",
+    "test:net": "node test/wstest.js 8787",
+    "test:browser": "node test/browsercheck.js http://127.0.0.1:8787/",
+    "test:all": "node test/smoke.js && node test/navdiag.js && node test/botdiag.js",
+    "lint": "node tools/syntax-check.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": ["fps", "webgl2", "game", "offline", "csgo"],
+  "license": "MIT"
+}

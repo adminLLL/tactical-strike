@@ -1,0 +1,497 @@
+/* ============================================================
+   browsercheck.js — 用 Edge/Chrome DevTools Protocol 做真实浏览器验证
+   检查：WebGL 初始化、控制台报错、游戏启动、FPS、截图
+   用法: node test/browsercheck.js [url] [port]
+   ============================================================ */
+'use strict';
+const http = require('http');
+const https = require('https');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const { spawn } = require('child_process');
+
+const URL_ = process.argv[2] || 'http://127.0.0.1:8899/';
+const CDPPORT = 9333;
+const OUT = path.resolve(__dirname, '..', '..', 'shot.png');
+
+/* ---------------- 极简 WS 客户端 ---------------- */
+function wsConnect(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(wsUrl);
+    const key = crypto.randomBytes(16).toString('base64');
+    const mod = u.protocol === 'wss:' ? https : http;
+    const req = mod.request({
+      port: u.port, host: u.hostname, path: u.pathname + u.search, headers: {
+        'Connection': 'Upgrade', 'Upgrade': 'websocket',
+        'Sec-WebSocket-Key': key, 'Sec-WebSocket-Version': '13'
+      }
+    });
+    req.on('upgrade', (res, socket) => {
+      const enc = crypto.randomBytes(4);
+      let buf = Buffer.alloc(0);
+      const handlers = [];
+      socket.on('data', c => {
+        buf = Buffer.concat([buf, c]);
+        while (buf.length >= 2) {
+          let len = buf[1] & 0x7f, off = 2;
+          if (len === 126) { if (buf.length < 4) break; len = buf.readUInt16BE(2); off = 4; }
+          else if (len === 127) { if (buf.length < 10) break; len = Number(buf.readBigUInt64BE(2)); off = 10; }
+          if (buf.length < off + len) break;
+          const pl = buf.slice(off, off + len).toString('utf8');
+          buf = buf.slice(off + len);
+          try { const m = JSON.parse(pl); handlers.forEach(h => h(m)); } catch (e) { }
+        }
+      });
+      socket.on('error', reject);
+      resolve({
+        socket,
+        send(obj) {
+          const p = Buffer.from(JSON.stringify(obj), 'utf8');
+          let h;
+          if (p.length < 126) { h = Buffer.alloc(2); h[1] = 0x80 | p.length; }
+          else if (p.length < 65536) { h = Buffer.alloc(4); h[1] = 0x80 | 126; h.writeUInt16BE(p.length, 2); }
+          else { h = Buffer.alloc(10); h[1] = 0x80 | 127; h.writeBigUInt64BE(BigInt(p.length), 2); }
+          h[0] = 0x81;
+          const m = Buffer.from(p);
+          for (let i = 0; i < m.length; i++) m[i] ^= enc[i & 3];
+          socket.write(Buffer.concat([h, enc, m]));
+        },
+        on(fn) { handlers.push(fn); },
+        close() { try { socket.destroy(); } catch (e) { } }
+      });
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+/* ---------------- 找浏览器 ---------------- */
+const EDGE_CANDIDATES = [
+  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+  'C:/Program Files/Google/Chrome/Application/chrome.exe'
+];
+function findBrowser() {
+  for (const p of EDGE_CANDIDATES) if (fs.existsSync(p)) return p;
+  return null;
+}
+
+function getJSON(url) {
+  return new Promise((resolve, reject) => {
+    http.get(url, res => {
+      let d = ''; res.on('data', c => d += c); res.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { reject(e); } });
+    }).on('error', reject);
+  });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const exe = findBrowser();
+  if (!exe) { console.log('未找到浏览器，跳过'); process.exit(0); }
+  const profile = path.join(require('os').tmpdir(), 'ts_fps_profile_' + Date.now());
+  const child = spawn(exe, [
+    '--headless=new', '--remote-debugging-port=' + CDPPORT,
+    '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
+    '--window-size=1280,760', '--hide-scrollbars',
+    '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+    URL_
+  ], { stdio: 'ignore' });
+
+  let target = null;
+  for (let i = 0; i < 40 && !target; i++) {
+    await sleep(400);
+    try {
+      const list = await getJSON(`http://127.0.0.1:${CDPPORT}/json/list`);
+      target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+    } catch (e) { /* 还没起来 */ }
+  }
+  if (!target) { console.log('无法连接浏览器'); child.kill(); process.exit(1); }
+
+  const ws = await wsConnect(target.webSocketDebuggerUrl);
+  let id = 0;
+  const pending = new Map();
+  const errors = [], logs = [];
+  ws.on(m => {
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); return; }
+    if (m.method === 'Runtime.exceptionThrown') {
+      const d = m.params.exceptionDetails;
+      let txt = (d.exception && (d.exception.description || d.exception.value)) || d.text;
+      const st = d.stackTrace && d.stackTrace.callFrames ? d.stackTrace.callFrames.slice(0, 4)
+        .map(f => '    at ' + (f.functionName || '(anon)') + ' (' + (f.url || '').split('/').pop() + ':' + (f.lineNumber + 1) + ':' + f.columnNumber + ')').join('\n') : '';
+      errors.push(txt + '\n' + st);
+    }
+    if (m.method === 'Runtime.consoleAPICalled') {
+      const txt = (m.params.args || []).map(a => a.value !== undefined ? a.value : (a.description || a.type)).join(' ');
+      logs.push(m.params.type + ': ' + txt);
+      if (m.params.type === 'error') errors.push('console.error: ' + txt);
+    }
+    if (m.method === 'Log.entryAdded') {
+      const e = m.params.entry;
+      // 无头环境没有音频设备，忽略 AudioContext 设备报错
+      if (e.level === 'error' && !/AudioContext|audio device/i.test(e.text || '')) errors.push('log: ' + e.text);
+    }
+  });
+  const pressKey = async (code, key, vk) => {
+    await cmd('Input.dispatchKeyEvent', { type: 'keyDown', code: code, key: key, text: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+    await cmd('Input.dispatchKeyEvent', { type: 'keyUp', code: code, key: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
+    await sleep(160);
+  };
+  const clickAt = async (x, y) => {
+    await cmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    await sleep(250);
+  };
+  const clickSel = async (sel, idx) => {
+    const r = await evaluate(`(function(){
+      var els = document.querySelectorAll(${JSON.stringify(sel)});
+      var e = els[${idx || 0}];
+      if (!e) return null;
+      var b = e.getBoundingClientRect();
+      return JSON.stringify({x: b.x + b.width/2, y: b.y + b.height/2, txt: e.textContent.slice(0,20)});
+    })()`);
+    if (!r) return null;
+    const o = JSON.parse(r);
+    await clickAt(o.x, o.y);
+    return o;
+  };
+
+  const evaluate0 = async (expr) => {
+    const r = await cmd('Runtime.evaluate', { expression: expr, returnByValue: true });
+    return r.result && r.result.result ? r.result.result.value : undefined;
+  };
+
+  const cmd = (method, params) => new Promise(res => {
+    const mid = ++id;
+    pending.set(mid, res);
+    ws.send({ id: mid, method, params: params || {} });
+  });
+
+  await cmd('Runtime.enable');
+  await cmd('Log.enable');
+  await cmd('Page.enable');
+  // 显式导航并等待加载完成
+  await cmd('Page.navigate', { url: URL_ });
+  // 等待引擎初始化完成（贴图生成较慢）
+  for (let i = 0; i < 60; i++) {
+    await sleep(500);
+    const st = await evaluate0('(window.App && window.Renderer && Renderer.gl) ? 1 : 0');
+    if (st === 1) break;
+  }
+  await sleep(500);
+  const ready = await evaluate0('document.readyState + " | " + document.title + " | " + location.href');
+  console.log('  页面: ' + ready);
+
+  const evaluate = async (expr) => {
+    const r = await cmd('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true });
+    if (r.result && r.result.exceptionDetails) return { error: r.result.exceptionDetails.text };
+    return r.result && r.result.result ? r.result.result.value : undefined;
+  };
+
+  console.log('\n=== 浏览器验证 (' + URL_ + ') ===');
+  const boot = await evaluate(`JSON.stringify({
+    hasApp: typeof App!=='undefined', hasRenderer: typeof Renderer!=='undefined',
+    gl: !!(window.Renderer && Renderer.gl), state: window.App && App.state,
+    maps: window.MAPS ? MAPS.length : 0,
+    status: (document.getElementById('menu-status')||{}).textContent
+  })`);
+  console.log(' 启动状态: ' + boot);
+  const b = JSON.parse(boot || '{}');
+  console.log('  WebGL2: ' + (b.gl ? '✓ 正常' : '✗ 未初始化'));
+  console.log('  地图数: ' + b.maps);
+  console.log('  状态提示: ' + b.status);
+
+  // 进入游戏
+  await evaluate('window.App && App.quickPlay()');
+  await sleep(4000);
+  const game = await evaluate(`JSON.stringify({
+    state: App.state, phase: App.match && App.match.phase,
+    fps: Math.round(App.fps), draws: Renderer.stats.drawCalls,
+    inst: Renderer.stats.instances, tris: Renderer.stats.tris,
+    ents: App.match ? App.match.entities.length : 0,
+    alive: App.match ? App.match.entities.filter(e=>e.alive).length : 0,
+    hp: App.match && App.match.local ? App.match.local.health : -1,
+    pos: App.match && App.match.local ? App.match.local.pos.map(v=>Math.round(v)) : null,
+    score: App.match ? App.match.score : null
+  })`);
+  console.log('  游戏状态: ' + game);
+
+  // 模拟按键移动
+  await evaluate(`App.keys['KeyW']=true; App.mouseDown=true;`);
+  await sleep(1500);
+  const after = await evaluate(`JSON.stringify({
+    pos: App.match && App.match.local ? App.match.local.pos.map(v=>Math.round(v)) : null,
+    shots: App.match ? App.match.stats.shotsFired : 0,
+    fps: Math.round(App.fps),
+    vel: App.match && App.match.local ? App.match.local.vel.map(v=>v.toFixed(2)) : null,
+    gtime: App.match ? Math.round(App.match.time*10)/10 : null,
+    slot: App.match && App.match.local ? App.match.local.slot : null,
+    wname: App.match && App.match.local ? (App.match.local.weapon()||{}).name : null
+  })`);
+  console.log('  移动+射击 1.5s 后: ' + after);
+  await evaluate(`App.keys['KeyW']=false; App.mouseDown=false;`);
+  // 测量渲染与逻辑耗时（不含 GPU 光栅化）
+  const perf = await evaluate(`(function(){
+    var t0 = performance.now();
+    for (var i=0;i<60;i++) { App.render(1/60); }
+    var t1 = performance.now();
+    var s0 = performance.now();
+    for (var i=0;i<60;i++) { App.step(1/60); }
+    var s1 = performance.now();
+    return JSON.stringify({
+      renderMs: +((t1-t0)/60).toFixed(3),
+      simMs: +((s1-s0)/60).toFixed(3),
+      draws: Renderer.stats.drawCalls, inst: Renderer.stats.instances,
+      canvas: Renderer.canvas.width+'x'+Renderer.canvas.height
+    });
+  })()`);
+  console.log('  性能(每帧 JS): ' + perf);
+
+  // 购买菜单截图
+  await evaluate('App.match.phase = "freeze"; App.match.phaseTimer = 9999; BUYMENU.setContext(App.match.local, App.match); BUYMENU.show();');
+  await sleep(600);
+  const shotBuy = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotBuy.result && shotBuy.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_buy.png'), Buffer.from(shotBuy.result.data, 'base64'));
+    console.log('  购买菜单截图: ' + OUT.replace('.png', '_buy.png'));
+  }
+  // 真实鼠标点击：切到「装备」分类 → 点「防弹衣」
+  // （截图/评估在软件渲染下很慢，点击前重新拉满购买时间）
+  await evaluate('App.match.phase = "freeze"; App.match.phaseTimer = 9999;');
+  const catTxt = await clickSel('.buy-cats .cat', 5);      // 第 6 个分类 = 装备
+  await evaluate('App.match.phase = "freeze"; App.match.phaseTimer = 15;');
+  const armorBefore = await evaluate('App.match.local.armor');
+  const moneyBefore = await evaluate('App.match.local.money');
+  await sleep(250);                                      // 等分类切换后的重绘完成
+  await evaluate('App.match.phase = "freeze"; App.match.phaseTimer = 9999;');
+  const itemTxt = await clickSel('.buy-item', 0);          // 第一个物品 = 防弹衣
+  const buyRes = await evaluate(`JSON.stringify({
+    armor: App.match.local.armor, money: App.match.local.money,
+    cat: BUYMENU.category, open: BUYMENU.open,
+    phase: App.match.phase, timer: Math.round(App.match.phaseTimer),
+    canBuy: BUYMENU.canBuy()
+  })`);
+  console.log('  购买点击(装备分类=' + (catTxt && catTxt.txt) + ', 物品=' + (itemTxt && itemTxt.txt) + '): ' + buyRes);
+  const buyObj = JSON.parse(buyRes);
+  console.log('  → 防弹衣购买 ' + (buyObj.armor > armorBefore && buyObj.money < moneyBefore ? '成功 ✓' : '失败 ✗'));
+
+  // 两级数字快捷购买：按 B 打开 → 1（手枪）→ 1（格洛克）
+  await evaluate('App.match.phase = "freeze"; App.match.phaseTimer = 9999; BUYMENU.setContext(App.match.local, App.match); BUYMENU.hide();');
+  await sleep(150);
+  await pressKey('KeyB', 'b', 66);
+  const menuOpen = await evaluate('BUYMENU.open');
+  await pressKey('Digit1', '1', 49);
+  const afterCat = await evaluate('JSON.stringify({cat: BUYMENU.category, st: BUYMENU.keyState, hint: (document.getElementById("buy-hint")||{}).textContent})');
+  await pressKey('Digit1', '1', 49);
+  const afterBuy = await evaluate(`JSON.stringify({
+    pistol: App.match.local.weapons[2] && App.match.local.weapons[2].id,
+    money: App.match.local.money, st: BUYMENU.keyState
+  })`);
+  console.log('  两级数字购买: 菜单打开=' + menuOpen + ' | 按1后=' + afterCat + ' | 再按1后=' + afterBuy);
+
+  await evaluate('BUYMENU.hide();');
+
+  // 匕首模型截图
+  await evaluate(`(function(){
+    var e = App.match.local;
+    e.weapons[3] = {id:'knife', ammo:0, reserve:0};
+    e.slot = 3; e.deployTimer = 0; e.fireTimer = 0;
+    e.pitch = -0.12;
+  })()`);
+  await sleep(900);
+  const shotKnife = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotKnife.result && shotKnife.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_knife.png'), Buffer.from(shotKnife.result.data, 'base64'));
+    console.log('  匕首截图: ' + OUT.replace('.png', '_knife.png'));
+  }
+
+  // 换成步枪再看一次
+  await evaluate(`(function(){
+    var e = App.match.local;
+    e.weapons[1] = {id:'ak47', ammo:30, reserve:90};
+    e.armor = 100; e.helmet = true; e.money = 5200;
+    e.switchSlot(1); e.deployTimer = 0; e.fireTimer = 0;
+    e.yaw = 0.6; e.pitch = -0.05;
+  })()`);
+  await sleep(1200);
+  await evaluate('App.mouseDown=true');
+  await sleep(120);
+  await evaluate('App.mouseDown=false');
+  await sleep(200);
+  const shot2 = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shot2.result && shot2.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_rifle.png'), Buffer.from(shot2.result.data, 'base64'));
+    console.log('  步枪截图: ' + OUT.replace('.png', '_rifle.png'));
+  }
+
+  // 截图
+  const shot = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shot.result && shot.result.data) {
+    fs.writeFileSync(OUT, Buffer.from(shot.result.data, 'base64'));
+    console.log('  截图已保存: ' + OUT);
+  }
+
+  // 回合计时 / 回合结算验证：把倒计时压到 2 秒
+  const roundInfo = await evaluate(`(function(){
+    App.match.phase = 'live';
+    App.match.bomb.planted = false;
+    App.match.phaseTimer = 2;
+    App.match.score.T = 3; App.match.score.CT = 1;
+    return 'ok';
+  })()`);
+  await sleep(3000);
+  const after2 = await evaluate(`JSON.stringify({
+    phase: App.match.phase, score: App.match.score,
+    banner: document.getElementById('banner').textContent,
+    timer: document.getElementById('round-timer').textContent,
+    round: App.match.round
+  })`);
+  console.log('  回合结算: ' + after2);
+
+  // 炸弹安放验证（本地玩家）
+  const plantInfo = await evaluate(`(function(){
+    var m = App.match;
+    m.phase = 'live';
+    var site = m.map.sites[0];
+    var e = m.local;
+    e.team = 'T'; e.hasBomb = true; m.bomb.carrier = e;
+    e.pos = [site.pos[0], 0, site.pos[2]];
+    e.onGround = true;
+    App.keys['KeyE'] = true;
+    return 'ok';
+  })()`);
+  await sleep(4500);
+  await evaluate("App.keys['KeyE']=false;");
+  const plantState = await evaluate(`JSON.stringify({
+    planted: App.match.bomb.planted, timer: Math.round(App.match.bomb.timer),
+    banner: document.getElementById('banner').textContent
+  })`);
+  console.log('  炸弹安放: ' + plantState);
+
+  // 设置面板截图（含友军伤害开关）
+  await evaluate('Menu._settingsFrom = "menu"; Menu.showSettings();');
+  await sleep(500);
+  const shotSet = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotSet.result && shotSet.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_settings.png'), Buffer.from(shotSet.result.data, 'base64'));
+    console.log('  设置面板截图: ' + OUT.replace('.png', '_settings.png'));
+  }
+  await evaluate('Menu.showMenu();');
+
+  // 友军伤害开关（设置面板）
+  const ffTest = await evaluate(`(function(){
+    var cb = document.getElementById('set-ff');
+    if (!cb) return 'no checkbox';
+    var before = App.match.friendlyFire;
+    cb.checked = true;
+    cb.dispatchEvent(new Event('change', {bubbles:true}));
+    var after = App.match.friendlyFire;
+    cb.checked = false;
+    cb.dispatchEvent(new Event('change', {bubbles:true}));
+    var off = App.match.friendlyFire;
+    return JSON.stringify({before: before, on: after, off: off, saved: Menu.settings.ff});
+  })()`);
+  console.log('  友军伤害开关: ' + ffTest);
+
+  // C4 爆炸：把玩家和 Bot 聚到炸弹旁再引爆
+  await evaluate(`(function(){
+    var m = App.match;
+    m.phase = 'live';
+    m.phaseTimer = 9999;
+    m.bomb.planted = true;
+    m.bomb.pos = [App.match.local.pos[0], 0, App.match.local.pos[2] - 6];
+    m.bomb.planter = null;
+    m.bomb.timer = 0.05;
+  })()`);
+  await sleep(2200);
+  const bombRes = await evaluate(`JSON.stringify({
+    exploded: App.match.bomb.exploded,
+    aliveT: App.match.entities.filter(e=>e.alive&&e.team==='T').length,
+    aliveCT: App.match.entities.filter(e=>e.alive&&e.team==='CT').length,
+    banner: document.getElementById('banner').textContent
+  })`);
+  console.log('  C4 引爆结果: ' + bombRes);
+  // 重新触发一次爆炸特效以便抓图
+  await evaluate(`(function(){
+    var e = App.match.local;
+    var f = e.forward();
+    App.match.effects.push({type:'explosion', pos:[e.pos[0]+f[0]*6, e.pos[1]+0.9, e.pos[2]+f[2]*6], t:0.12, life:2.5, big:true});
+  })()`);
+  await sleep(150);
+  const boomFx = await evaluate(`JSON.stringify({
+    effects: App.match.effects.length,
+    sprites: Renderer.spriteBatch.count,
+    big: App.match.effects.some(function(f){return f.type==='explosion' && f.big;})
+  })`);
+  console.log('  爆炸特效渲染: ' + boomFx);
+
+  // ---------- 房间制流程 ----------
+  await evaluate('App.quitToMenu(); App.createRoom();');
+  await sleep(900);
+  const roomInfo = await evaluate(`JSON.stringify({
+    state: App.state, code: App.room.code,
+    total: App.room.players.length,
+    humans: App.room.players.filter(p=>!p.bot).length,
+    bots: App.room.players.filter(p=>p.bot).length,
+    t: App.room.players.filter(p=>p.team==='T').length,
+    ct: App.room.players.filter(p=>p.team==='CT').length,
+    map: App.room.mapId,
+    chat: App.room.chatLog.length
+  })`);
+  console.log('  创建房间: ' + roomInfo);
+
+  // 真实点击切换地图
+  const mapCard = await clickSel('#lobby-map-grid .map-card', 1);
+  await sleep(300);
+  const mapAfter = await evaluate('App.room.mapId');
+  console.log('  房间内点击地图卡 → ' + mapAfter + '（点击目标：' + (mapCard && mapCard.txt) + '）');
+
+  // 房间设置：改人数
+  await evaluate('App.room.setSetting("maxPlayers", 3);');
+  await sleep(300);
+  const afterMax = await evaluate(`JSON.stringify({
+    total: App.room.players.length, max: App.room.settings.maxPlayers
+  })`);
+  console.log('  改为每队 3 人后: ' + afterMax);
+  await evaluate('App.room.setSetting("maxPlayers", 5);');
+  await sleep(200);
+
+  const shotLobby = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotLobby.result && shotLobby.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_lobby.png'), Buffer.from(shotLobby.result.data, 'base64'));
+    console.log('  房间截图: ' + OUT.replace('.png', '_lobby.png'));
+  }
+
+  // 点「开始游戏」→ 正式开局
+  const startBtn = await clickSel('[data-act="start-match"]', 0);
+  await sleep(3500);
+  const gameStarted = await evaluate(`JSON.stringify({
+    state: App.state, phase: App.match && App.match.phase,
+    ents: App.match ? App.match.entities.length : 0,
+    bots: App.match ? App.match.entities.filter(e=>e.isBot).length : 0,
+    map: App.match ? App.match.map.id : null,
+    score: App.match ? App.match.score : null
+  })`);
+  console.log('  点开始游戏后: ' + gameStarted);
+  await evaluate('App.quitToMenu(); Menu.showMenu();');
+
+  // 主菜单截图
+  await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(900);
+  const shotMenu = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotMenu.result && shotMenu.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_menu.png'), Buffer.from(shotMenu.result.data, 'base64'));
+    console.log('  主菜单截图: ' + OUT.replace('.png', '_menu.png'));
+  }
+
+  console.log('\n  控制台错误 ' + errors.length + ' 条');
+  errors.slice(0, 4).forEach(e => console.log('   ! ' + String(e).slice(0, 500)));
+
+  ws.close();
+  child.kill();
+  try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { }
+  const ok = b.gl && errors.length === 0;
+  console.log(ok ? '\n浏览器验证通过 ✅' : '\n浏览器验证存在问题 ⚠️');
+  process.exit(ok ? 0 : 1);
+})();
