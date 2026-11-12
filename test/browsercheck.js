@@ -165,28 +165,32 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       if (e.level === 'error' && !/AudioContext|audio device/i.test(e.text || '')) errors.push('log: ' + e.text);
     }
   });
+  // ⚠️ 绝不使用 Input.dispatchMouseEvent：
+  //    CDP 的 mouseMoved 会真实移动**系统鼠标指针**（实测可从 (-248,979) 一路拖到
+  //    (997,321)），会打断用户正常使用电脑。
+  //    所有 UI 交互都是 DOM 'click' 监听器，直接在页内派发 click 即可，
+  //    既能真实触发业务逻辑，又完全绕开系统鼠标。
   const pressKey = async (code, key, vk) => {
     await cmd('Input.dispatchKeyEvent', { type: 'keyDown', code: code, key: key, text: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
     await cmd('Input.dispatchKeyEvent', { type: 'keyUp', code: code, key: key, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk });
     await sleep(160);
   };
-  const clickAt = async (x, y) => {
-    await cmd('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
-    await cmd('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
-    await cmd('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
-    await sleep(250);
-  };
+  // 页内派发 click（bubbles=true 保证能命中 body 上的委托监听器）
   const clickSel = async (sel, idx) => {
     const r = await evaluate(`(function(){
       var els = document.querySelectorAll(${JSON.stringify(sel)});
       var e = els[${idx || 0}];
       if (!e) return null;
-      var b = e.getBoundingClientRect();
-      return JSON.stringify({x: b.x + b.width/2, y: b.y + b.height/2, txt: e.textContent.slice(0,20)});
+      var txt = e.textContent.slice(0,20);
+      e.dispatchEvent(new MouseEvent('click', {
+        bubbles: true, cancelable: true, view: window,
+        clientX: 0, clientY: 0, button: 0, detail: 1
+      }));
+      return JSON.stringify({txt: txt});
     })()`);
-    if (!r) return null;
+    if (!r || r.error) return null;
     const o = JSON.parse(r);
-    await clickAt(o.x, o.y);
+    await sleep(250);
     return o;
   };
 
@@ -205,10 +209,17 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await cmd('Log.enable');
   await cmd('Page.enable');
   // 页面脚本执行前就置上静音标记，让游戏完全不创建 AudioContext（不碰音频硬件）
+  // 同时中和指针锁定：requestPointerLock 会把真实系统鼠标指针锁进画面中心并隐藏，
+  // 测试期间绝不能让它生效（否则会抢走用户正在使用的鼠标）。
   await cmd('Page.addScriptToEvaluateOnNewDocument', {
     source: 'window.__TS_MUTE_AUDIO = true;' +
+      'window.__TS_NO_POINTER_LOCK = true;' +
       'try { Object.defineProperty(window, "AudioContext", { get: function(){ return undefined; }, configurable: true });' +
-      ' Object.defineProperty(window, "webkitAudioContext", { get: function(){ return undefined; }, configurable: true }); } catch (e) {}'
+      ' Object.defineProperty(window, "webkitAudioContext", { get: function(){ return undefined; }, configurable: true }); } catch (e) {}' +
+      'try { Element.prototype.requestPointerLock = function(){ return Promise.resolve(); };' +
+      ' Element.prototype.setPointerCapture = function(){};' +
+      ' Document.prototype.exitPointerLock = function(){};' +
+      ' Document.prototype.releasePointerCapture = function(){}; } catch (e) {}'
   });
   // 显式导航并等待加载完成
   await cmd('Page.navigate', { url: URL_ });
@@ -719,13 +730,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const muted = /"muteFlag":true/.test(audioState) && /"ctx":false/.test(audioState);
   console.log('  音频自检: ' + audioState + (muted ? ' ✅ 已静音（未创建音频上下文）' : ' ❌ 仍在出声'));
 
+  // 鼠标自检：确认指针锁定被中和、没有接管系统鼠标
+  const cursorState = await evaluate(`JSON.stringify({
+  noLock: window.__TS_NO_POINTER_LOCK === true,
+  locked: !!document.pointerLockElement,
+  el: document.pointerLockElement ? document.pointerLockElement.tagName : null
+})`);
+  const cursorSafe = /"noLock":true/.test(cursorState) && /"locked":false/.test(cursorState);
+  console.log('  鼠标自检: ' + cursorState + (cursorSafe ? ' ✅ 未接管系统鼠标' : ' ❌ 指针可能被锁定'));
+
   // 先用 CDP 优雅关闭浏览器（Browser.close 会带走整棵子进程树），再兜底强扫
   try { await cmd('Browser.close', {}); } catch (e) { /* ignore */ }
   await sleep(1200);
   try { ws.close(); } catch (e) { /* ignore */ }
   killBrowser();
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { }
-  const ok = b.gl && errors.length === 0;
+  const ok = b.gl && errors.length === 0 && cursorSafe;
   console.log(ok ? '\n浏览器验证通过 ✅' : '\n浏览器验证存在问题 ⚠️');
   process.exit(ok ? 0 : 1);
 })();

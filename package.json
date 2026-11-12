@@ -11,6 +11,7 @@
     "test:bot": "node test/botdiag.js",
     "test:net": "node test/wstest.js 8787",
     "test:browser": "node test/browsercheck.js http://127.0.0.1:8787/",
+    "test:browser:safe": "python tools/cursor-guard.py watch 300 node test/browsercheck.js http://127.0.0.1:8787/",
     "test:all": "node test/smoke.js && node test/navdiag.js && node test/waypoint-diag.js && node test/botdiag.js",
     "lint": "node tools/syntax-check.js",
     "demo": "node tools/gen-arsenal-demo.js"

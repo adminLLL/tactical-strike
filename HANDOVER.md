@@ -430,7 +430,7 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 
 ### 6.2 真实浏览器验证（`test/browsercheck.js`）
 零依赖 CDP 客户端：启动 Edge 无头 → 连接 DevTools 协议 → 导航 → 等引擎就绪 →
-发真实键鼠事件 → 读控制台报错 → 截屏。
+在**页内**派发 DOM 事件 → 读控制台报错 → 截屏。
 
 > ⚠️ **这个脚本会开一个真实的浏览器实例**（`--headless=new` 不是"无音频"的沙箱），
 > WebAudio 会真的接上系统默认输出设备 —— 在你正常用电脑时会把枪声/爆炸声播出来。
@@ -441,7 +441,28 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 > 3. `js/audio/audio.js` 的 `init()` 识别 `__TS_MUTE_AUDIO` 后**完全不创建音频上下文**
 >
 > 测试结束会打印「音频自检」，必须看到 `"ctx":false` 才说明确实没出声。
+
+> ⚠️⚠️ **绝不要用 `Input.dispatchMouseEvent`**：
+> CDP 的 `mouseMoved` **会真实移动操作系统的鼠标指针**（实测可把光标从
+> `(-248,979)` 一路拖到 `(997,321)`），会直接抢走用户正在使用的鼠标。
+> 无头浏览器仍是完整实例，事件注入走的是系统级输入路径。
+> **正确做法**：所有 UI 交互都是 DOM `click` 监听器，在页内派发即可
+> ```js
+> el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+> ```
+> `bubbles:true` 能命中 `document.body` 上的委托监听器（`[data-act]` / `[data-part]` 等）。
+> 游戏本身不依赖 `clientX/clientY`，安全。
 >
+> 同样要小心 **`requestPointerLock()`**：游戏开局会调用它，会把真实鼠标锁进画面并隐藏。
+> 测试里已通过注入脚本把 `requestPointerLock` / `exitPointerLock` /
+> `setPointerCapture` / `releasePointerCapture` 全部中和为 no-op，
+> 并置 `window.__TS_NO_POINTER_LOCK = true` 标记，测试结束会打印「鼠标自检」。
+
+> ✅ **光标守卫**：`python tools/cursor-guard.py watch <秒> <命令...>`
+> 用 ctypes 只读采样系统光标位置，测试期间持续比对，结束后给出
+> 「光标是否被移动」的明确结论。npm 脚本：`npm run test:browser:safe`。
+> 该脚本用临时文件接子进程输出（**不要用 `subprocess.PIPE`**——管道缓冲写满会死锁）。
+
 > ⚠️ **清理浏览器进程有个坑**：Edge 启动后会把真正的浏览器进程换到另一个 PID
 > （`spawn()` 拿到的 pid 立刻就退出），所以 `child.kill()` / `taskkill /PID` 都杀不到子进程，
 > 会留下一整棵孤儿进程树持续占内存。正确做法是
@@ -503,6 +524,15 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
     - 大面（地面 68×54）必须细分，否则顶点 AO / 雾距离只能从地图四角插值，整块地面被压暗
     - 排查这类问题时，**别相信"看起来像地面"的颜色**——用 `tools/pngsample.js` 采样像素，
       若像素值恰好等于 `skyBottom` 就说明那是天空而不是地面
+15. **后台测试不得干扰用户正在用的电脑**：无头 Edge（`--headless=new`）是**完整浏览器实例**，
+    有两条通道会真的动到用户机器：
+    - `Input.dispatchMouseEvent`（尤其 `mouseMoved`）→ **真实移动系统鼠标指针**
+    - `requestPointerLock()` → **把真实鼠标锁进画面并隐藏**
+    - `AudioContext` → 真实播放音效（见 §6.2 的三重静音）
+    结论：**无头 ≠ 沙箱**。凡是要"动"用户设备的 API 都要在测试里显式封死，
+    而不是假设无头环境天然隔离。验证手段不能靠感觉 ——
+    `tools/cursor-guard.py` 用 ctypes 只读采样光标位置，把"有没有动用户鼠标"
+    变成可自动判定的事实（1290 次采样零位移才算过）。
 
 ---
 
