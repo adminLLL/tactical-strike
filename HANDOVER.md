@@ -27,18 +27,18 @@
 ## 1. 换机器后怎么继续（重要）
 
 ### 1.1 传过去
-本目录已打包成 `dist/` 下的四个产物：
+本目录已打包成 `dist/` 下的五个产物：
 
 | 文件 | 大小 | 用途 |
 |---|---|---|
-| `tactical-strike-2026-11-12.zip` | ~1.9 MB | **主交付**（含代码 + 截图 + 文档），Windows 双击解压 |
-| `tactical-strike-2026-11-12.tar.gz` | ~1.9 MB | 同上，Linux / macOS 用 `tar -xzf` |
-| `tactical-strike-2026-11-12-code.tar.gz` | ~113 KB | **纯代码包**（不含 1.9MB 截图），只想带走源码时用 |
-| `tactical-strike-2026-11-12.bundle` | ~2 MB | **git 历史包**，换机器后 `git clone` 即可恢复完整版本历史 |
+| `tactical-strike-2026-11-12.zip` | 1.9 MB | **主交付**（代码 + 截图 + 文档），Windows 双击解压 |
+| `tactical-strike-2026-11-12.tar.gz` | 1.9 MB | 同上，Linux / macOS 用 `tar -xzf` |
+| `tactical-strike-2026-11-12-code.zip` | 130 KB | **纯代码包**（不含 1.9MB 截图），只想带走源码时用 |
+| `tactical-strike-2026-11-12-code.tar.gz` | 114 KB | 同上，Linux / macOS 用 |
+| `tactical-strike-2026-11-12.bundle` | 2 MB | **git 历史包**，换机器后 `git clone` 即可恢复完整版本历史 |
 
 ```bash
-# Windows（PowerShell）：解压 zip
-Expand-Archive -Path tactical-strike-2026-11-12.zip -DestinationPath .
+# Windows（资源管理器 / PowerShell）：解压 zip
 # Windows 11 / Linux / macOS：解压 tar.gz
 tar -xzf tactical-strike-2026-11-12.tar.gz
 # 用 git bundle 恢复版本历史（会生成一个含完整历史的 tactical-strike 目录）
