@@ -183,7 +183,7 @@
     e.weapons = {};
     e.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
     const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
-    if (dp) { e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve }; e.slot = 2; }
+    if (dp) { e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null }; e.slot = 2; }
     else e.slot = 3;
   };
 
@@ -257,7 +257,7 @@
           e.money = 800;
           // 默认手枪（CS 规则：出生即持有）
           const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
-          if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve };
+          if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
         }
         e.keepLoadout = false;
       });
@@ -737,7 +737,7 @@
       if (w.cls === 'grenade') { e.grenades[w.id] = (e.grenades[w.id] || 0) + 1; return true; }
       const slot = w.slot;
       if (e.weapons[slot]) e.weapons[slot].reserve += w.reserve;
-      else e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve };
+      else e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
       if (slot === 1 || slot === 2) e.slot = slot;
       return true;
     };

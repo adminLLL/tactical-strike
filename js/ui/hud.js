@@ -12,6 +12,7 @@
     bannerTimer: 0,
     dmgMarks: [],
     lastHp: 100,
+    killCardTimer: 0,
 
     init() {
       const ids = ['hp-val', 'ap-val', 'money-val', 'equip-val', 'ammo-clip', 'ammo-reserve',
@@ -46,6 +47,11 @@
       this.updateHitmarker(dt);
       this.updateDamage(dt, local);
       this.updateRespawn(match, local);
+      // 击杀信息卡自动隐藏
+      if (this.killCardTimer > 0) {
+        this.killCardTimer -= dt;
+        if (this.killCardTimer <= 0) this.hideKillCard();
+      }
       if (this.el.fps) this.el.fps.textContent = (fps | 0) + ' FPS';
     },
 
@@ -59,6 +65,55 @@
         const left = Math.max(0, Math.ceil(match.respawnDelay - local.deadTime));
         this.el['respawn-sec'].textContent = left;
       }
+    },
+
+    /**
+     * 击杀信息卡（CF 风格）：显示击杀者的数据与枪械剪影
+     */
+    showKillCard(killer, match) {
+      const el = this.el['killcam-overlay'];
+      if (!el || !killer) return;
+      const w = killer.weapon ? killer.weapon() : null;
+      const svg = (w && global.MODS) ? MODS.gunSVG(w.shape, w.mods || {}, { simple: true, w: 300 }) : '';
+      const kills = killer.kills || 0;
+      const deaths = killer.deaths || 0;
+      const kd = deaths > 0 ? (kills / deaths).toFixed(2) : kills.toFixed(2);
+      const name = String(killer.name || '未知').replace(/[<>&"]/g, '');
+      const wname = w ? String(w.name) : '徒手';
+      const mods = [];
+      if (w && w.mods) {
+        for (const s of (global.MODS ? MODS.SLOTS : [])) {
+          const pid = w.mods[s.id];
+          if (pid) {
+            const part = MODS.getPart(s.id, pid);
+            if (part) mods.push(part.name);
+          }
+        }
+      }
+      el.innerHTML =
+        '<div class="kc-card">' +
+        '<div class="kc-head">你被 <b>' + name + '</b> 击杀</div>' +
+        '<div class="kc-body">' +
+        '<div class="kc-sil">' + svg + '</div>' +
+        '<div class="kc-info">' +
+        '<div class="kc-wname">' + wname + '</div>' +
+        (mods.length ? '<div class="kc-mods">' + mods.join(' · ') + '</div>' : '<div class="kc-mods none">原厂配置</div>') +
+        '<ul class="kc-stats">' +
+        '<li><span>击杀</span><b>' + kills + '</b></li>' +
+        '<li><span>死亡</span><b>' + deaths + '</b></li>' +
+        '<li><span>K/D</span><b>' + kd + '</b></li>' +
+        '<li><span>伤害</span><b>' + Math.round(killer.score || 0) + '</b></li>' +
+        '</ul></div></div>' +
+        '<div class="kc-foot">' + (match && match.mode === 'tdm' ? (match.respawnDelay || 5) + ' 秒后在出生点复活' : '观战中') + '</div>' +
+        '</div>';
+      el.classList.remove('hidden');
+      this.killCardTimer = match && match.mode === 'tdm' ? (match.respawnDelay || 5) + 0.6 : 4.5;
+    },
+
+    hideKillCard() {
+      const el = this.el['killcam-overlay'];
+      if (el) el.classList.add('hidden');
+      this.killCardTimer = 0;
     },
 
     updateStats(match, local) {

@@ -78,6 +78,11 @@
     showHelp() { this.showScreen('help'); },
     showLoading() { this.showScreen('loading'); },
     hideLoading() { this.el.loading.classList.add('hidden'); },
+    /** 打开武器仓库（from: 'menu' | 'lobby'） */
+    showArsenal(from) {
+      this.hideAll();
+      if (global.ARSENAL) ARSENAL.open(from || 'menu');
+    },
     showPause(v) { if (this.el.pause) this.el.pause.classList.toggle('hidden', !v); },
     showModalJoin(v) { this.el.modalJoin.classList.toggle('hidden', !v); },
 
@@ -342,6 +347,7 @@
           case 'resume': if (h.onResume) h.onResume(); break;
           case 'pause-settings': this._settingsFrom = 'pause'; this.showSettings(); break;
           case 'quit-to-menu': if (h.onQuit) h.onQuit(); break;
+          case 'arsenal': this.showArsenal(btn.dataset.from || 'menu'); break;
         }
       });
 

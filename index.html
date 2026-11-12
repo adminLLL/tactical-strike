@@ -87,6 +87,7 @@
           <button class="btn primary big" data-act="create-room">创建房间</button>
           <button class="btn primary big" data-act="join-room">加入房间</button>
           <button class="btn" data-act="quickplay">单人练习（快速开始）</button>
+          <button class="btn" data-act="arsenal" data-from="menu">武器仓库（改装）</button>
         </div>
 
         <div class="menu-card">
@@ -224,10 +225,51 @@
       <div class="room-foot">
         <div class="rf-left" id="lobby-info">准备就绪后可开始游戏</div>
         <div class="rf-right">
+          <button class="btn sm" data-act="arsenal" data-from="lobby">武器仓库</button>
           <button class="btn sm" data-act="fill-bots">立即补齐 Bot</button>
           <button class="btn sm" data-act="room-ready" id="btn-ready">准备</button>
           <button class="btn primary" data-act="start-match">开始游戏</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================= 武器仓库（改装） ======================= -->
+  <div id="screen-arsenal" class="screen hidden">
+    <div class="menu-bg"></div>
+    <div class="ars-inner">
+      <div class="ars-head">
+        <div class="ars-tabs">
+          <span class="on">改装</span>
+        </div>
+        <div class="ars-wtitle">
+          <b id="ars-wname">AK-47</b>
+          <span id="ars-wtag">步枪</span>
+        </div>
+        <div class="ars-head-right">
+          <button class="btn sm ghost" data-act="arsenal-reset">恢复原厂</button>
+          <button class="btn sm" data-act="arsenal-back">返回</button>
+        </div>
+      </div>
+
+      <div class="ars-body">
+        <div class="ars-col-list">
+          <div class="ars-col-title">武器</div>
+          <div class="ars-list" id="ars-list"></div>
+        </div>
+        <div class="ars-col-stage">
+          <div class="ars-stage" id="ars-stage"></div>
+        </div>
+        <div class="ars-col-side">
+          <div class="ars-stats" id="ars-stats"></div>
+          <div class="ars-installed" id="ars-installed"></div>
+        </div>
+      </div>
+
+      <div class="ars-foot">
+        <div class="ars-slot-tabs" id="ars-slots"></div>
+        <div class="ars-parts" id="ars-parts"></div>
+        <div class="ars-hint" id="ars-hint"></div>
       </div>
     </div>
   </div>
@@ -348,6 +390,7 @@
 <script src="js/engine/nav.js"></script>
 <script src="js/game/maps.js"></script>
 <script src="js/game/weapons.js"></script>
+<script src="js/game/mods.js"></script>
 <script src="js/game/collision.js"></script>
 <script src="js/game/entities.js"></script>
 <script src="js/game/bots.js"></script>
@@ -358,6 +401,7 @@
 <script src="js/net/transport.js"></script>
 <script src="js/net/room.js"></script>
 <script src="js/ui/hud.js"></script>
+<script src="js/ui/arsenal.js"></script>
 <script src="js/ui/menu.js"></script>
 <script src="js/main.js"></script>
 </body>

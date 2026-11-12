@@ -258,7 +258,7 @@
             const ow = WEAPONS.get(old.id);
             if (ow) e.money = Math.min(16000, e.money + Math.floor(ow.price * 0.3));
           }
-          e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve };
+          e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
           e.slot = slot;
           e.reloading = 0;
           e.deployTimer = 0.35;

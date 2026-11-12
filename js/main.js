@@ -60,6 +60,12 @@
         onQuit: () => this.quitToMenu()
       });
       BUYMENU.init();
+      if (global.ARSENAL) {
+        ARSENAL.init({
+          onClose: (from) => { if (from === 'lobby') Menu.showLobby(); else Menu.showMenu(); },
+          onChange: (weaponId) => this.refreshLoadout(weaponId)
+        });
+      }
       this.bindInput();
       global.addEventListener('resize', () => Renderer.resize());
       Menu.showMenu();
@@ -361,7 +367,10 @@
           if (global.Audio) { if (k.part === 'head') Audio.headshot(); else Audio.hitmarker(); }
         }
         if (k.victim === m.local && global.Audio) Audio.play('hurt', { pos: k.victim.pos, local: true });
-        if (k.victim === m.local && k.attacker) HUD.damageFrom(k.attacker.pos, m.local.pos);
+        if (k.victim === m.local && k.attacker) {
+          HUD.damageFrom(k.attacker.pos, m.local.pos);
+          HUD.showKillCard(k.attacker, m);   // CF 风格击杀信息卡
+        }
       });
 
       m.setMap(map);
@@ -372,6 +381,21 @@
       // 练习模式：热身
       if (!room && Menu.settings.warmupOnly) {
         m.phase = 'warmup';
+      }
+    },
+
+    /** 仓库里改了配置 → 同步到手上已经持有该武器的实体 */
+    refreshLoadout(weaponId) {
+      const m = this.match;
+      if (!m || !global.MODS) return;
+      const lo = MODS.getLoadout(weaponId);
+      for (const e of m.entities) {
+        for (const k in e.weapons) {
+          if (e.weapons[k].id === weaponId) {
+            e.weapons[k].mods = Object.assign({}, lo);
+            delete e.weapons[k]._derived;
+          }
+        }
       }
     },
 

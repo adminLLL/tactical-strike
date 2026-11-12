@@ -82,6 +82,7 @@ const FILES = [
   'js/engine/nav.js',
   'js/game/maps.js',
   'js/game/weapons.js',
+  'js/game/mods.js',
   'js/game/entities.js',
   'js/game/bots.js',
   'js/game/grenades.js',
@@ -108,7 +109,7 @@ function check(name, cond, extra) {
   else { failures++; console.log('  ✗ ' + name + (extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); }
 }
 
-const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS } = window;
+const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS, MODS } = window;
 const dt = 1 / 60;
 
 console.log('\n=== 1. 地图与碰撞 ===');
@@ -509,6 +510,72 @@ console.log('\n=== 10. 局域网接口 ===');
   bombMatch.startMatch();
   check('爆破模式仍是购买阶段开局', bombMatch.phase === 'freeze', bombMatch.phase);
   check('爆破模式会分配炸弹', !!bombMatch.bomb.carrier, !!bombMatch.bomb.carrier);
+
+  // ---- 武器仓库（改装） ----
+  console.log('\n=== 6. 武器仓库改装系统 ===');
+  check('改装位共 6 个', MODS.SLOTS.length === 6, MODS.SLOTS.length);
+  check('每个改装位都有默认件 + 至少 3 个改件', MODS.SLOTS.every(s =>
+    MODS.partsOf(s.id).some(p => p.def) && MODS.partsOf(s.id).filter(p => !p.def).length >= 3),
+    MODS.SLOTS.map(s => s.name + ':' + MODS.partsOf(s.id).length).join(' '));
+  const slotIds = MODS.SLOTS.map(s => s.id).join(',');
+  check('改装位包含枪管/前握把/瞄准镜/弹匣/枪托/后握把',
+    slotIds === 'barrel,foregrip,optic,magazine,stock,rearGrip', slotIds);
+
+  const ak = WEAPONS.get('ak47');
+  const stock = MODS.applyMods(ak, {});
+  check('全默认件 = 原厂属性', stock.damage === ak.damage && stock.rpm === ak.rpm &&
+    stock.recoilV === ak.recoilV && stock.mag === ak.mag, stock.damage + '/' + stock.rpm);
+
+  const longBarrel = MODS.applyMods(ak, { barrel: 'barrel_long' });
+  check('加长枪管：伤害↑ 后坐力↑ 射速↓',
+    longBarrel.damage > ak.damage && longBarrel.recoilV > ak.recoilV && longBarrel.rpm < ak.rpm,
+    longBarrel.damage + ' / ' + longBarrel.recoilV + ' / ' + longBarrel.rpm);
+
+  const shortBarrel = MODS.applyMods(ak, { barrel: 'barrel_short' });
+  check('缩短枪管：射速↑ 后坐力↑ 伤害↓',
+    shortBarrel.rpm > ak.rpm && shortBarrel.recoilV > ak.recoilV && shortBarrel.damage < ak.damage,
+    shortBarrel.damage + ' / ' + shortBarrel.recoilV + ' / ' + shortBarrel.rpm);
+
+  const flash = MODS.applyMods(ak, { barrel: 'barrel_flash' });
+  check('消焰器：后坐力↓ 枪声↑', flash.recoilV < ak.recoilV && flash.soundMul > 1,
+    flash.recoilV + ' / ' + flash.soundMul);
+
+  const sil = MODS.applyMods(ak, { barrel: 'barrel_silencer' });
+  check('消音器：伤害↓ 枪声↓', sil.damage < ak.damage && sil.soundMul < 1,
+    sil.damage + ' / ' + sil.soundMul);
+
+  const extMag = MODS.applyMods(ak, { magazine: 'mag_ext' });
+  check('扩容弹匣：容量↑ 换弹变慢', extMag.mag > ak.mag && extMag.reload > ak.reload,
+    extMag.mag + ' / ' + extMag.reload);
+
+  const combo = MODS.applyMods(ak, { barrel: 'barrel_long', optic: 'optic_x4', magazine: 'mag_ext' });
+  check('多件改装叠加生效', combo.modCount === 3 && combo.damage > longBarrel.damage &&
+    combo.rpm < longBarrel.rpm, combo.modCount + ' ' + combo.damage + ' ' + combo.rpm);
+
+  check('枪声倍率独立于音效类型字段', sil.sound === 'rifle' && sil.soundMul < 1,
+    sil.sound + ' / ' + sil.soundMul);
+
+  const glock = WEAPONS.get('glock');
+  check('手枪不适用前握把/枪托', !MODS.slotApplies('foregrip', glock) && !MODS.slotApplies('stock', glock) &&
+    MODS.slotApplies('barrel', glock), 'barrel/foregrip/stock 兼容性判定');
+  check('步枪适用全部 6 个改装位', MODS.SLOTS.every(s => MODS.slotApplies(s.id, ak)));
+
+  // 购买时带上改装配置
+  MODS.setPart('ak47', 'barrel', 'barrel_silencer');
+  const buyEnt = new Entity({ name: '测试', team: 'T' });
+  buyEnt.money = 9000;
+  const bought = MODS.getLoadout('ak47');
+  buyEnt.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: bought };
+  buyEnt.slot = 1;
+  const derived = buyEnt.weapon();
+  check('实体武器按仓库配置派生属性', derived.hasMods === true && derived.soundMul < 1 && derived.damage < ak.damage,
+    derived.damage + ' / ' + derived.soundMul);
+  MODS.resetLoadout('ak47');
+
+  // 剪影生成
+  const lay = MODS.gunLayout('rifle', { barrel: 'barrel_silencer', optic: 'optic_x4' }, {});
+  check('枪械剪影生成 6 个安装点', Object.keys(lay.anchors).length === 6 && lay.g.length > 200, lay.g.length);
+  check('剪影 SVG 可直接嵌入', MODS.gunSVG('rifle', {}, { simple: true, w: 200 }).indexOf('<svg') === 0, 'svg 前缀');
 
   const tr = Transport.create('loopback', {});
   tr.connect();

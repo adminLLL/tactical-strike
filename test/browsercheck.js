@@ -598,6 +598,84 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
   await sleep(600);
 
+  // ---- 武器仓库（改装） ----
+  await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(600);
+  await evaluate('Menu.showArsenal("menu");');
+  await sleep(900);
+  const arsState = await evaluate(`JSON.stringify({
+  open: !document.getElementById('screen-arsenal').classList.contains('hidden'),
+  wname: document.getElementById('ars-wname').textContent,
+  slotTabs: document.querySelectorAll('.ars-slot-tab').length,
+  parts: document.querySelectorAll('.ars-part').length,
+  statRows: document.querySelectorAll('.ars-stat-table tr').length,
+  slotBoxes: document.querySelectorAll('.ars-svg .ars-slot').length
+})`);
+  console.log('  仓库界面: ' + arsState);
+  const shotArs = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotArs.result && shotArs.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_arsenal.png'), Buffer.from(shotArs.result.data, 'base64'));
+    console.log('  仓库截图: ' + OUT.replace('.png', '_arsenal.png'));
+  }
+  // 装上加长枪管 + 4 倍镜，看属性与外形是否跟着变
+  await evaluate('ARSENAL.weaponId = "ak47"; ARSENAL.slotId = "barrel"; ARSENAL.render();');
+  await sleep(400);
+  await clickSel('.ars-part[data-part="barrel_long"]', 0);
+  await sleep(400);
+  await evaluate('ARSENAL.slotId = "optic"; ARSENAL.render();');
+  await sleep(300);
+  await clickSel('.ars-part[data-part="optic_x4"]', 0);
+  await sleep(500);
+  const afterMod = await evaluate(`JSON.stringify({
+  loadout: ARSENAL.loadout(),
+  slotsOn: document.querySelectorAll('.ars-slot-tab.on').length,
+  installed: document.querySelectorAll('.ars-inst li.on').length,
+  firstStat: (document.querySelector('.ars-stat-table tr')||{}).textContent
+})`);
+  console.log('  改装后: ' + afterMod);
+  const shotArs2 = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotArs2.result && shotArs2.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_arsenal2.png'), Buffer.from(shotArs2.result.data, 'base64'));
+    console.log('  改装后截图: ' + OUT.replace('.png', '_arsenal2.png'));
+  }
+  await evaluate('ARSENAL.close();');
+  await sleep(400);
+
+  // ---- 击杀信息卡（CF 风格） ----
+  await evaluate('App.createRoom(); App.room.setMap("canal_yard");');
+  await sleep(300);
+  await evaluate('App.startMatch("canal_yard");');
+  await sleep(3600);
+  await evaluate(`(function () {
+    var m = App.match;
+    if (!m) return;
+    var bot = m.entities.filter(function (e) { return e.isBot; })[0];
+    if (!bot) return;
+    MODS.setPart('ak47', 'barrel', 'barrel_silencer');
+    MODS.setPart('ak47', 'optic', 'optic_x4');
+    MODS.setPart('ak47', 'magazine', 'mag_ext');
+    MODS.setPart('ak47', 'stock', 'stock_tac');
+    bot.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: MODS.getLoadout('ak47') };
+    bot.slot = 1;
+    bot.kills = 7; bot.deaths = 3; bot.score = 1240;
+    HUD.showKillCard(bot, m);
+  })()`);
+  await sleep(700);
+  const kcState = await evaluate(`JSON.stringify({
+  shown: !document.getElementById('killcam-overlay').classList.contains('hidden'),
+  sil: !!document.querySelector('.kc-sil svg'),
+  stats: document.querySelectorAll('.kc-stats li').length,
+  mods: (document.querySelector('.kc-mods')||{}).textContent
+})`);
+  console.log('  击杀信息卡: ' + kcState);
+  const shotKC = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotKC.result && shotKC.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_killcard.png'), Buffer.from(shotKC.result.data, 'base64'));
+    console.log('  击杀卡截图: ' + OUT.replace('.png', '_killcard.png'));
+  }
+  await evaluate('HUD.hideKillCard(); App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(600);
+
   // ---- 地面渲染抽查：绿洲（tile_floor 带 64px 网格，网格正确 = UV 轴向正确）----
   await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
   await sleep(500);

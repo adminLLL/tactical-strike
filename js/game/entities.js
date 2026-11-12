@@ -122,7 +122,13 @@
 
   Entity.prototype.weapon = function () {
     const s = this.weapons[this.slot];
-    return s ? WEAPONS.get(s.id) : WEAPONS.get('knife');
+    if (!s) return WEAPONS.get('knife');
+    const base = WEAPONS.get(s.id);
+    if (!base) return WEAPONS.get('knife');
+    // 改装枪：按仓库配置派生属性（结果缓存，改配置时由 refreshLoadout 清掉）
+    if (!s.mods || !global.MODS) return base;
+    if (!s._derived) s._derived = MODS.applyMods(base, s.mods);
+    return s._derived;
   };
   Entity.prototype.weaponState = function () { return this.weapons[this.slot] || null; };
 
@@ -439,6 +445,35 @@
         } else {
           const shape = WEAPON_SHAPE[w.shape] || WEAPON_SHAPE.rifle;
           put(gx, gy, gz, shape.w, shape.h, shape.l, shape.layer || 'gun_metal', [1, 1, 1, 1], 0, 0);
+          // ---- 改装件：第三人称手持武器也要看得出来 ----
+          const mods = w.mods || {};
+          const MGet = (slot) => (global.MODS ? MODS.getPart(slot, mods[slot]) : null);
+          const bPart = MGet('barrel');
+          if (bPart && (bPart.id === 'barrel_long' || bPart.id === 'barrel_silencer' || bPart.id === 'barrel_flash')) {
+            const bLen = bPart.id === 'barrel_long' ? 0.17 : bPart.id === 'barrel_silencer' ? 0.15 : 0.08;
+            const bR = bPart.id === 'barrel_silencer' ? 0.031 : 0.026;
+            put(gx + fx * (shape.l * 0.5 + bLen * 0.5), gy, gz + fz * (shape.l * 0.5 + bLen * 0.5),
+              bR, bR, bLen, bPart.id === 'barrel_silencer' ? 'gun_polymer' : 'gun_metal',
+              bPart.id === 'barrel_silencer' ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], 0, 0);
+          }
+          const oPart = MGet('optic');
+          if (oPart && oPart.id !== 'optic_std') {
+            const isX = oPart.id === 'optic_x2' || oPart.id === 'optic_x4';
+            const oLen = oPart.id === 'optic_x4' ? 0.26 : oPart.id === 'optic_x2' ? 0.19 : 0.075;
+            const oR = isX ? 0.036 : 0.028;
+            put(gx, gy + shape.h * 0.56, gz, oR, oR, oLen, 'gun_metal', [0.72, 0.72, 0.78, 1], 0, 0);
+          }
+          const mPart = MGet('magazine');
+          if (mPart && (mPart.id === 'mag_ext' || mPart.id === 'mag_quick')) {
+            const mh = mPart.id === 'mag_ext' ? 0.17 : 0.10;
+            put(gx, gy - shape.h * 0.5 - mh * 0.5, gz, 0.036, mh, 0.05, 'gun_polymer', [1, 1, 1, 1], 0, 0);
+          }
+          const sPart = MGet('stock');
+          if (sPart && sPart.id !== 'stock_std' && sPart.id !== 'stock_none' && w.shape !== 'pistol') {
+            const stL = sPart.id === 'stock_fold' ? 0.10 : 0.16;
+            put(gx - fx * (shape.l * 0.5 + stL * 0.5), gy, gz - fz * (shape.l * 0.5 + stL * 0.5),
+              0.042, 0.062, stL, 'gun_polymer', [0.62, 0.64, 0.68, 1], 0, 0);
+          }
         }
       }
     }
@@ -513,29 +548,110 @@
 
     // ---- 枪械通用主体（近战/手雷已单独返回）----
     const vmLayer = w.vmLayer || shape.layer;
+    const mods = w.mods || {};
+    const MGet = (slot) => (global.MODS ? MODS.getPart(slot, mods[slot]) : null);
+
+    // 枪管改装：加长 / 缩短 / 消焰器 / 消音器
+    const barrelPart = MGet('barrel');
+    let barrelLen = 0.10, barrelR = 0.026, barrelOff = 0.04;
+    if (barrelPart) {
+      if (barrelPart.id === 'barrel_long') { barrelLen = 0.175; barrelOff = 0.085; }
+      else if (barrelPart.id === 'barrel_short') { barrelLen = 0.05; barrelOff = 0.02; }
+      else if (barrelPart.id === 'barrel_flash') { barrelLen = 0.115; barrelR = 0.033; barrelOff = 0.05; }
+      else if (barrelPart.id === 'barrel_silencer') { barrelLen = 0.145; barrelR = 0.036; barrelOff = 0.075; }
+    }
+    // 弹匣改装
+    let magH = 0.14;
+    const magPart = MGet('magazine');
+    if (magPart) {
+      if (magPart.id === 'mag_ext') magH = 0.195;
+      else if (magPart.id === 'mag_quick') magH = 0.105;
+    }
+    // 后握把改装
+    const rearPart = MGet('rearGrip');
+    const gripW = (rearPart && rearPart.id === 'rear_light') ? 0.032 : 0.038;
+    const gripH = (rearPart && rearPart.id === 'rear_light') ? 0.092 : 0.11;
+
     M.mat4compose(m, [px, py, pz], 0.05, -0.02, 0, sw, sh, sl);
     R.addInstance(m, vmLayer, [1, 1, 1, 1], { view: true });
 
     if (w.cls === 'rifle' || w.cls === 'smg' || w.cls === 'sniper' || w.cls === 'heavy') {
       // 弹匣
-      M.mat4compose(m, [px + 0.008, py - 0.085, pz + sl * 0.06], 0, 0.35, 0, 0.042, 0.14, 0.075);
+      M.mat4compose(m, [px + 0.008, py - 0.085, pz + sl * 0.06], 0, 0.35, 0, 0.042, magH, 0.075);
       R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
       // 枪管
-      M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - 0.04], 0, 0, 0, 0.026, 0.026, 0.10);
+      M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - barrelOff], 0, 0, 0, barrelR, barrelR, barrelLen);
       R.addInstance(m, 'gun_metal', [1, 1, 1, 1], { view: true });
-      // 握把
-      M.mat4compose(m, [px - 0.016, py - 0.075, pz + sl * 0.30], 0.3, 0, 0, 0.038, 0.11, 0.06);
+      // 枪口装置（消焰器 / 消音器）
+      if (barrelPart && (barrelPart.id === 'barrel_flash' || barrelPart.id === 'barrel_silencer')) {
+        const isSil = barrelPart.id === 'barrel_silencer';
+        const d = isSil ? 0.072 : 0.052;
+        const r = isSil ? 0.042 : 0.036;
+        M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - barrelOff - d], 0, 0, 0, r, r, isSil ? 0.15 : 0.055);
+        R.addInstance(m, isSil ? 'gun_polymer' : 'gun_metal',
+          isSil ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], { view: true });
+      }
+      // 后握把
+      M.mat4compose(m, [px - 0.016, py - 0.075, pz + sl * 0.30], 0.3, 0, 0, gripW, gripH, 0.06);
       R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+      // 前握把改装
+      const forePart = MGet('foregrip');
+      if (forePart && forePart.id !== 'grip_std') {
+        if (forePart.id === 'grip_laser') {
+          M.mat4compose(m, [px - 0.004, py - 0.052, pz - sl * 0.30], 0, 0, 0, 0.036, 0.036, 0.075);
+          R.addInstance(m, 'gun_metal', [0.35, 0.85, 0.80, 1], { view: true });
+        } else if (forePart.id === 'grip_bipod') {
+          M.mat4compose(m, [px - 0.020, py - 0.125, pz - sl * 0.30], 0, 0, 0, 0.020, 0.11, 0.020);
+          R.addInstance(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
+          M.mat4compose(m, [px + 0.010, py - 0.125, pz - sl * 0.30], 0, 0, 0, 0.020, 0.11, 0.020);
+          R.addInstance(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
+        } else {
+          // 垂直 / 斜角前握把
+          const ang = forePart.id === 'grip_angled' ? 0.42 : 0;
+          M.mat4compose(m, [px - 0.016, py - 0.105, pz - sl * 0.30], 0, ang, 0, 0.030, 0.105, 0.034);
+          R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+        }
+      }
+      // 枪托改装
+      const stockPart = MGet('stock');
+      if (stockPart && stockPart.id !== 'stock_std') {
+        const stLen = stockPart.id === 'stock_fold' ? 0.11 : stockPart.id === 'stock_none' ? 0 : 0.17;
+        if (stLen > 0) {
+          const stW = stockPart.id === 'stock_buffer' ? 0.058 : 0.048;
+          M.mat4compose(m, [px, py + 0.012, pz + sl * 0.5 + stLen * 0.5], 0, 0, 0, stW, 0.072, stLen);
+          R.addInstance(m, 'gun_polymer', [0.62, 0.64, 0.68, 1], { view: true });
+        }
+      }
     }
-    if (w.cls === 'sniper') {
+    // 瞄准镜改装（狙击枪默认自带瞄具，其余按改装件加）
+    const opticPart = MGet('optic');
+    if (opticPart && opticPart.id !== 'optic_std') {
+      const isX = opticPart.id === 'optic_x2' || opticPart.id === 'optic_x4';
+      const oLen = opticPart.id === 'optic_x4' ? 0.30 : opticPart.id === 'optic_x2' ? 0.22 : 0.085;
+      const oRad = isX ? 0.037 : 0.029;
+      M.mat4compose(m, [px, py + (isX ? 0.105 : 0.095), pz - (isX ? 0.03 : 0.005)], 0, 0, 0, oRad, oRad, oLen);
+      R.addInstance(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
+      if (!isX) {
+        M.mat4compose(m, [px, py + 0.082, pz - 0.005], 0, 0, 0, 0.020, 0.020, 0.020);
+        R.addInstance(m, 'gun_metal', [0.9, 0.92, 0.95, 1], { view: true });
+      }
+    } else if (w.cls === 'sniper') {
       // 瞄准镜
       M.mat4compose(m, [px, py + 0.085, pz - 0.02], 0, 0, 0, 0.042, 0.042, 0.22);
       R.addInstance(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
     }
     if (w.cls === 'pistol') {
       // 握把
-      M.mat4compose(m, [px + 0.004, py - 0.06, pz + 0.075], 0.28, 0, 0, 0.038, 0.11, 0.06);
+      M.mat4compose(m, [px + 0.004, py - 0.06, pz + 0.075], 0.28, 0, 0, gripW, gripH, 0.06);
       R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+      // 手枪改装：枪管 / 消音器
+      if (barrelPart && (barrelPart.id === 'barrel_flash' || barrelPart.id === 'barrel_silencer')) {
+        const isSil = barrelPart.id === 'barrel_silencer';
+        M.mat4compose(m, [px + 0.004, py + 0.012, pz - 0.15 - (isSil ? 0.06 : 0.03)], 0, 0, 0,
+          isSil ? 0.036 : 0.030, isSil ? 0.036 : 0.030, isSil ? 0.12 : 0.05);
+        R.addInstance(m, isSil ? 'gun_polymer' : 'gun_metal',
+          isSil ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], { view: true });
+      }
     }
   };
 

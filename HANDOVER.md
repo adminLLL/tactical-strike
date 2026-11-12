@@ -117,6 +117,7 @@ offline-fps/
 │  ├─ engine/nav.js        NAV    —— 路点图 + A* 寻路
 │  ├─ game/maps.js         MAPS / MapBuilder —— 3 张地图数据与关卡构建器
 │  ├─ game/weapons.js      WEAPONS —— 武器/装备数据表 + 伤害公式 + 分类
+│  ├─ game/mods.js         MODS   —— 改装件数据（6 位 × 5 件）+ 属性派生 + 枪械剪影 SVG
 │  ├─ game/collision.js    COL    —— 4m 空间哈希 + AABB 滑动 + 射线检测
 │  ├─ game/entities.js     Entity —— 玩家/Bot 共用实体（移动/武器/命中盒/模型）
 │  ├─ game/bots.js         BotController —— Bot AI（感知/决策/瞄准/交火）
@@ -126,7 +127,8 @@ offline-fps/
 │  ├─ audio/audio.js       Audio  —— WebAudio 实时合成音效
 │  ├─ net/transport.js     Transport —— 传输抽象（Loopback/WebSocket/BroadcastChannel）
 │  ├─ net/room.js          Rooms —— 房间（名单/队伍/地图/设置/聊天/自动补Bot）
-│  ├─ ui/hud.js            HUD    —— 血量/弹药/雷达/击杀信息/伤害指示
+│  ├─ ui/hud.js            HUD    —— 血量/弹药/雷达/击杀信息卡/伤害指示
+│  ├─ ui/arsenal.js        ARSENAL —— 武器仓库（改装）界面
 │  ├─ ui/menu.js           Menu   —— 主菜单/房间界面/设置/操作说明
 │  └─ main.js              App    —— 状态机/输入/主循环/渲染/观战
 ├─ server/relay.js         零依赖 RFC6455 WebSocket 中继 + 静态文件服务
@@ -233,7 +235,32 @@ warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合
   / `gameMode`（bomb | tdm）/ `killTarget`
 - 事件：`roster` / `chat` / `map` / `settings`
 
-### 3.8 团队竞技模式（TDM）
+### 3.8 武器仓库与改装系统
+入口：主菜单「武器仓库（改装）」与房间界面「武器仓库」都能进（`Menu.showArsenal(from)`）。
+
+**数据层 `js/game/mods.js`**：
+- `MODS.SLOTS` —— 6 个改装位：枪管 / 前握把 / 瞄准镜 / 弹匣 / 枪托 / 后握把
+  （前握把、瞄准镜、枪托按武器分类 `cls` 限制，手枪只有 4 个位可用，界面显示「不适用」）
+- `MODS.PARTS[slotId]` —— 每个位 1 个默认件（`def:true`）+ 4 个改件
+- 改件用**倍率**描述影响：`damage / rpm / recoilV / recoilH / spread / moveMul / mag /
+  reload / armorPen / soundMul / deploy`
+  > ⚠️ **`sound` 是武器的音效类型字段（'rifle'），不能拿来当音量倍率**，音量用 `soundMul`。
+- `MODS.applyMods(base, loadout)` —— 派生改装枪（倍率相乘后逐字段套用）
+- `MODS.getLoadout/setPart/resetLoadout` —— 配置存在 localStorage `ts_fps_loadouts`
+- `MODS.gunLayout(shape, mods)` —— 返回 `{g, anchors, scale}`，枪械剪影用 SVG 画；
+  `MODS.gunSVG(shape, mods, {simple})` —— 拼成可直接嵌入的 `<svg>`
+
+**属性如何生效**：
+- 购买时把配置挂到武器记录上：`e.weapons[slot] = {id, ammo, reserve, mods}`
+- `Entity.prototype.weapon()` 检测到 `s.mods` 就调 `MODS.applyMods()` 派生属性（结果缓存 `_derived`）
+- 改了配置要调 `App.refreshLoadout(weaponId)` 同步到已持有该武器的实体并清掉缓存
+
+**外形可视化**（改件在游戏里看得出来）：
+- 第一人称：`Entity.drawViewModel()` 按改装件改枪管长度/消焰器/消音器、弹匣高度、瞄具、枪托、前握把、后握把
+- 第三人称：角色手持武器同样加装这些盒体（枪管、瞄具、弹匣、枪托）
+- 击杀信息卡：`HUD.showKillCard(killer, match)` 显示击杀者数据 + 枪械剪影 + 改装件列表
+
+### 3.9 团队竞技模式（TDM）
 模式开关在 `Match` 构造参数 `opts.mode`（`'bomb'` 默认 / `'tdm'`），另有
 `opts.killTarget`（获胜杀敌数，默认 30）与 `opts.respawnDelay`（复活秒数，默认 5）。
 
@@ -319,7 +346,21 @@ my_tex(ctx) {
 2. `styles.css` 加样式（每个区块都有分区注释）
 3. `js/ui/menu.js` 或 `js/ui/hud.js` 里 `this.el.xxx = document.getElementById('xxx')` 并渲染
 
-### 4.6 改玩法数值
+### 4.6 加一个改装件
+编辑 `js/game/mods.js` 的 `PARTS`：
+```js
+barrel: [
+  { id: 'barrel_std', name: '普通枪管', def: true, desc: '原厂枪管，不增不减。', mul: {} },
+  { id: 'barrel_new', name: '新枪管', desc: '伤害 +10% · 枪声 -20%',
+    mul: { damage: 1.10, soundMul: 0.80 } }
+]
+```
+- `mul` 里能用的键：`damage / rpm / recoilV / recoilH / spread / moveMul / mag /
+  reload / armorPen / soundMul / deploy`
+- 想让外形跟着变，还要在 `MODS.gunLayout()` 里加对应的几何分支（消焰器/消音器/瞄具/枪托…）
+- 改完跑 `node test/smoke.js` 校验倍率方向
+
+### 4.7 改玩法数值
 | 想改什么 | 改哪里 |
 |---|---|
 | 回合时长 / 购买时长 / 回合数 | `js/game/match.js` 顶部（`roundTimeLimit` / `buyTime` / `opts.maxRounds`） |
