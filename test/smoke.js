@@ -463,7 +463,7 @@ console.log('\n=== 10. 局域网接口 ===');
   room.setSetting('maxPlayers', 10);
 
   // ---- 团队竞技模式 ----
-  console.log('\n=== 5. 团队竞技模式 ===');
+  console.log('\n=== 11. 团队竞技模式 ===');
   const tdmMap = MAPS.get('ice_world');
   check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 4, MAPS.length);
   check('冰封禁区炸弹点在正中',
@@ -512,7 +512,7 @@ console.log('\n=== 10. 局域网接口 ===');
   check('爆破模式会分配炸弹', !!bombMatch.bomb.carrier, !!bombMatch.bomb.carrier);
 
   // ---- 武器仓库（改装） ----
-  console.log('\n=== 6. 武器仓库改装系统 ===');
+  console.log('\n=== 12. 武器仓库改装系统 ===');
   check('改装位共 6 个', MODS.SLOTS.length === 6, MODS.SLOTS.length);
   check('每个改装位都有默认件 + 至少 3 个改件', MODS.SLOTS.every(s =>
     MODS.partsOf(s.id).some(p => p.def) && MODS.partsOf(s.id).filter(p => !p.def).length >= 3),
@@ -576,6 +576,88 @@ console.log('\n=== 10. 局域网接口 ===');
   const lay = MODS.gunLayout('rifle', { barrel: 'barrel_silencer', optic: 'optic_x4' }, {});
   check('枪械剪影生成 6 个安装点', Object.keys(lay.anchors).length === 6 && lay.g.length > 200, lay.g.length);
   check('剪影 SVG 可直接嵌入', MODS.gunSVG('rifle', {}, { simple: true, w: 200 }).indexOf('<svg') === 0, 'svg 前缀');
+
+  // ---- 后坐力 / 命中反馈 / 团队竞技修复 ----
+  console.log('\n=== 13. 后坐力与团队竞技修复 ===');
+  {
+    const rmap = MAPS.get('dust_rush');
+    const rm = new Match(rmap, { mode: 'tdm', killTarget: 3, respawnDelay: 5 });
+    rm.setMap(rmap);
+    rm.addLocal('T', '玩家');
+    rm.addBot('CT', 'bot');
+    rm.startMatch();
+    const re = rm.local;
+
+    // [问题1] 后坐力必须有上限
+    re.slot = 1;
+    re.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: null };
+    re.deployTimer = 0; re.fireTimer = 0; re.alive = true; re.health = 100;
+    re.recoilPitch = 0; re.recoilYaw = 0; re.spread = 0;
+    for (let i = 0; i < 30; i++) { re.fireTimer = 0; rm.fire(re); }
+    const peakDeg = re.recoilPitch * 180 / Math.PI;
+    check('后坐力有硬上限（连发 30 发不超过 12°）', peakDeg > 0.5 && peakDeg <= 12, peakDeg.toFixed(2) + '°');
+    check('后坐力不再失控（不再出现几百度的累积）', peakDeg < 60, peakDeg.toFixed(2) + '°');
+
+    // [问题2] 命中必须有反馈事件
+    let hitEvt = null;
+    rm.on('hit', h => { hitEvt = h; });
+    const victim = rm.entities.find(x => x.team === 'CT');
+    victim.alive = true; victim.health = 100;
+    rm.applyDamage(victim, 25, 'chest', re, WEAPONS.get('ak47'));
+    check('命中会发出 hit 事件（打不杀人也有反馈）', !!hitEvt && hitEvt.dmg > 0,
+      hitEvt ? hitEvt.dmg + ' 伤害 / ' + hitEvt.part : '未触发');
+
+    // [问题3] TDM 达到击杀数立即结束
+    const rm2 = new Match(rmap, { mode: 'tdm', killTarget: 2, respawnDelay: 5 });
+    rm2.setMap(rmap);
+    rm2.addLocal('T', '玩家');
+    rm2.addBot('CT', 'bot');
+    rm2.startMatch();
+    const v2 = rm2.entities.find(x => x.team === 'CT');
+    rm2.applyDamage(v2, 200, 'chest', rm2.local, WEAPONS.get('ak47'));
+    check('TDM 第 1 杀后仍在进行', rm2.phase === 'live' && rm2.score.T === 1,
+      rm2.phase + ' / ' + rm2.score.T);
+    v2.alive = true; v2.health = 100;
+    rm2.applyDamage(v2, 200, 'chest', rm2.local, WEAPONS.get('ak47'));
+    check('TDM 达到击杀数当帧即结束（不用等下一帧）', rm2.phase === 'over',
+      rm2.phase + ' / 分数 ' + rm2.score.T + ':' + rm2.score.CT);
+
+    // [问题4] 死亡后不能买枪
+    const rm3 = new Match(rmap, { mode: 'tdm', killTarget: 30, respawnDelay: 5 });
+    rm3.setMap(rmap);
+    rm3.addLocal('T', '玩家');
+    rm3.addBot('CT', 'bot');
+    rm3.startMatch();
+    BUYMENU.setContext(rm3.local, rm3);
+    check('活着时 TDM 可购买（购枪时间无限）', BUYMENU.canBuy() === true);
+    rm3.local.alive = false; rm3.local.health = 0;
+    check('阵亡后不能购买', BUYMENU.canBuy() === false);
+    const moneyBeforeDead = rm3.local.money;
+    const deadBuy = BUYMENU.buy('ak47');
+    check('阵亡时购买被拒绝且不扣钱', deadBuy === false && rm3.local.money === moneyBeforeDead,
+      '返回 ' + deadBuy + ' / 金钱 ' + moneyBeforeDead + '→' + rm3.local.money);
+
+    // [问题5] TDM 无限金钱
+    check('TDM 是无限金钱模式', rm3.unlimitedMoney === true);
+    check('TDM 余额显示为 ∞', rm3.moneyDisplay(rm3.local) === '∞', String(rm3.moneyDisplay(rm3.local)));
+    rm3.local.alive = true;
+    const moneyBeforeBuy = rm3.local.money;
+    const boughtTdm = BUYMENU.buy('ak47');
+    check('TDM 购买后余额不变（无限金钱）', boughtTdm === true && rm3.local.money === moneyBeforeBuy,
+      moneyBeforeBuy + '→' + rm3.local.money);
+    check('TDM 可支配金额为无穷', rm3.moneyOf(rm3.local) === Infinity);
+
+    // 爆破模式仍是有限经济（不能被 TDM 的改动污染）
+    const bm = new Match(rmap, { mode: 'bomb', maxRounds: 16 });
+    bm.setMap(rmap);
+    bm.addLocal('T', '玩家');
+    bm.addBot('CT', 'bot');
+    check('爆破模式仍是有限经济', bm.unlimitedMoney === false && bm.moneyOf(bm.local) !== Infinity);
+    bm.local.money = 100;
+    check('爆破模式加钱封顶 16000', (bm.addMoney(bm.local, 99999), bm.local.money === 16000), bm.local.money);
+    check('爆破模式扣钱生效', (bm.local.money = 100, bm.spendMoney(bm.local, 300) === false && bm.local.money === 100),
+      bm.local.money);
+  }
 
   const tr = Transport.create('loopback', {});
   tr.connect();

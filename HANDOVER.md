@@ -570,6 +570,28 @@ npm run pack
     ⚠️ 验证这类问题**不能靠观察光标**——用户自己动鼠标会让坐标同样变化，
     极易误判。必须用**确定性判据**：静态扫描代码里有没有禁用 API（§6.4 `scan`）
     + 运行时检查指针锁定状态（「鼠标自检」）。
+16. **后坐力必须有硬上限**：早期 `recoilPitch += w.recoilV * rec` **无限累加**，
+    只靠 `M.damp` 衰减回正 —— 连发 10 枪能累积到 **948°**，完全失控。
+    正确做法是「连发曲线 + 硬上限」：
+    - 第 N 发的抬枪量按递减曲线累加（不是每发固定值）
+    - `recoilPitch` 封顶 `RECOIL_PITCH_MAX`（11°）
+    - 停火后回正速度 ×2.1（CS 手感：松扳机枪口就压回来）
+    - `recoilIndex` 用「距上次开火 < 0.35s」判定是否同一连发
+    ⚠️ 曲线系数**不能太陡**，否则所有枪型都会撞到同一个上限、手感全一样。
+    校准工具：`node test/recoil-diag.js`（打印各枪型抬枪曲线）。
+17. **命中反馈不能只挂在击杀事件上**：早期 `HUD.hit()` 只在 `kill` 事件里调用，
+    于是**打中但没杀死时完全没有反馈**——玩家不知道子弹有没有打中。
+    正确做法：`applyDamage()` 每次命中都发 `hit` 事件（含 dmg / part / head），
+    由 `main.js` 统一转成 hitmarker + 伤害数字。
+    伤害数字需要世界坐标→屏幕投影：渲染器要暴露 `camFwd` / `fov`，
+    HUD 用相机基向量（`camRight`/`camUp`/`camFwd`）做透视投影
+    （比反矩阵 `invViewProj` 的列主序索引更不容易出错）。
+18. **经济数值不能散落在各处 `Math.min(16000, ...)`**：团队竞技要无限金钱时，
+    每个封顶点都要单独改，很容易漏。正确做法是统一走
+    `match.addMoney(e, n)` / `match.spendMoney(e, n)` / `match.moneyOf(e)` /
+    `match.moneyDisplay(e)`，由 `match.unlimitedMoney` 决定行为。
+    ⚠️ 还要注意**闭包缓存金钱**的坑：`botBuy` 里 `const money = e.money`
+    缓存后，购买扣钱不会更新这个变量 → 判定与实际余额脱节。必须用 getter。
 
 ---
 

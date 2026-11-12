@@ -13,13 +13,14 @@
     dmgMarks: [],
     lastHp: 100,
     killCardTimer: 0,
+    dmgNumbers: [],
 
     init() {
       const ids = ['hp-val', 'ap-val', 'money-val', 'equip-val', 'ammo-clip', 'ammo-reserve',
         'weapon-name', 'round-timer', 'score-t', 'score-ct', 'alive-t', 'alive-ct',
         'killfeed', 'banner', 'radar', 'fps-meter', 'grenade-row', 'hitmarker',
         'freeze-hint', 'damage-indicators', 'hud', 'killcam-overlay', 'crosshair',
-        'respawn-hint', 'respawn-sec'];
+        'respawn-hint', 'respawn-sec', 'dmg-numbers'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -125,7 +126,10 @@
         this.el['hp-val'].parentElement.classList.toggle('low', hp <= 25);
       }
       if (this.el['ap-val']) this.el['ap-val'].textContent = Math.round(e.armor);
-      if (this.el['money-val']) this.el['money-val'].textContent = e.money;
+      if (this.el['money-val']) {
+        // 团队竞技：无限金钱显示 ∞
+        this.el['money-val'].textContent = (match && match.moneyDisplay) ? match.moneyDisplay(e) : e.money;
+      }
       if (this.el['helm-ico']) this.el['helm-ico'].style.visibility = e.helmet ? 'visible' : 'hidden';
 
       // 装备栏
@@ -344,6 +348,80 @@
         this.hitTimer -= dt;
         if (this.hitTimer <= 0) this.el.hitmarker.style.opacity = '0';
       }
+      // 伤害数字飘字
+      for (let i = this.dmgNumbers.length - 1; i >= 0; i--) {
+        const n = this.dmgNumbers[i];
+        n.t -= dt;
+        n.y -= n.rise * dt;
+        if (n.el) {
+          n.el.style.transform = 'translate(-50%,-50%) translate(' +
+            n.x.toFixed(1) + 'px,' + n.y.toFixed(1) + 'px)';
+          n.el.style.opacity = String(Math.max(0, Math.min(1, n.t / 0.35)));
+        }
+        if (n.t <= 0) {
+          if (n.el && n.el.parentNode) n.el.parentNode.removeChild(n.el);
+          this.dmgNumbers.splice(i, 1);
+        }
+      }
+    },
+
+    /** 世界坐标 → 屏幕像素
+     *  用相机的 3D 基向量（camRight/camUp/camFwd）+ FOV 做透视投影。
+     *  比反矩阵更直观，也避免 invViewProj 的列主序索引出错。
+     *  返回 null 表示在相机背后或太远。
+     */
+    project(worldPos, out) {
+      const R = global.Renderer;
+      if (!R || !R.camPos) return null;
+      const p = worldPos;
+      const dx = p[0] - R.camPos[0], dy = p[1] - R.camPos[1], dz = p[2] - R.camPos[2];
+      // 相机基向量
+      const right = R.camRight, up = R.camUp;
+      if (!right || !up) return null;
+      // 相机朝向：从 camPos 指向目标的水平分量（R.fwd 若有则优先）
+      let fx = 0, fz = -1;
+      if (R.camFwd) { fx = R.camFwd[0]; fz = R.camFwd[2]; }
+      const flen = Math.hypot(fx, fz) || 1;
+      fx /= flen; fz /= flen;
+      // 目标点在相机空间的坐标
+      const camX = dx * right[0] + dy * right[1] + dz * right[2];
+      const camY = dx * up[0] + dy * up[1] + dz * up[2];
+      const camZ = dx * fx + dz * fz;              // 沿视线方向的深度（正值 = 在前方）
+      if (camZ <= 0.05) return null;               // 在相机背后
+      const cv = R.canvas;
+      if (!cv) return null;
+      // 垂直 FOV（渲染器用 cam.fov * DEG，这里取默认 75°；缩放时不敏感）
+      const fov = (R.fov || 75) * Math.PI / 180;
+      const h = cv.clientHeight || cv.height || 1;
+      const w = cv.clientWidth || cv.width || 1;
+      const tanHalf = Math.tan(fov * 0.5);
+      const ndcY = camY / (camZ * tanHalf);
+      const ndcX = camX / (camZ * tanHalf * (w / h));
+      if (!isFinite(ndcX) || !isFinite(ndcY)) return null;
+      out.x = (ndcX * 0.5 + 0.5) * w;
+      out.y = (1 - (ndcY * 0.5 + 0.5)) * h;
+      out.ok = true;
+      return out;
+    },
+
+    /** 命中伤害数字：在被击中目标头顶飘出伤害值 */
+    damageNumber(worldPos, dmg, head) {
+      if (!dmg || dmg <= 0) return;
+      const box = this.el['dmg-numbers'];
+      if (!box) return;
+      const p = this.project([worldPos[0], worldPos[1] + (head ? 1.9 : 1.55), worldPos[2]], {});
+      if (!p) return;
+      const div = document.createElement('div');
+      div.className = 'dmg-num' + (head ? ' head' : '');
+      div.textContent = String(Math.round(dmg));
+      div.style.left = '0px'; div.style.top = '0px';
+      div.style.transform = 'translate(-50%,-50%) translate(' + p.x.toFixed(1) + 'px,' + p.y.toFixed(1) + 'px)';
+      box.appendChild(div);
+      this.dmgNumbers.push({
+        el: div, x: p.x, y: p.y, t: 0.85,
+        rise: 46 + Math.random() * 22,
+        drift: (Math.random() - 0.5) * 26
+      });
     },
 
     damageFrom(worldPos, localPos) {

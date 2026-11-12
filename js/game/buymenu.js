@@ -27,8 +27,18 @@
 
     setContext(entity, match) { this.entity = entity; this.match = match; },
 
+    /** 可支配金额（团队竞技下无限） */
+    moneyOf(e) {
+      if (!e) return 0;
+      return (this.match && this.match.moneyOf) ? this.match.moneyOf(e) : e.money;
+    },
+
     canBuy() {
       if (!this.entity || !this.match) return false;
+      // 阵亡状态一律不能购买（团队竞技购枪时间无限，但死了就是死了）
+      if (this.entity.alive === false) return false;
+      // 比赛已结束不能购买
+      if (this.match.phase === 'over') return false;
       // 团队竞技：购枪时间无限，随时可购买
       if (this.match.mode === 'tdm') return true;
       const p = this.match.phase;
@@ -37,9 +47,14 @@
 
     show() {
       if (!this.canBuy()) {
-        if (this.entity && this.match && this.match.phase === 'live') {
-          if (global.Audio) Audio.play('ui');
-          HUD.banner('购买时间已结束', '只能在前 15 秒的购买阶段购买装备', '#ff9f6b', 2.2);
+        if (this.entity && this.match) {
+          if (this.entity.alive === false) {
+            if (global.Audio) Audio.play('ui');
+            HUD.banner('无法购买', '阵亡中，复活后才能购买装备', '#ff9f6b', 2.0);
+          } else if (this.match.phase === 'live') {
+            if (global.Audio) Audio.play('ui');
+            HUD.banner('购买时间已结束', '只能在前 15 秒的购买阶段购买装备', '#ff9f6b', 2.2);
+          }
         }
         return false;
       }
@@ -83,7 +98,7 @@
     render() {
       if (!this.el.items) return;
       const e = this.entity;
-      if (e) this.el.money.textContent = e.money;
+      if (e) this.el.money.textContent = (this.match && this.match.moneyDisplay) ? this.match.moneyDisplay(e) : e.money;
       if (this.el.hint) {
         if (this.keyState === 'cat') {
           const cat = WEAPONS.CATEGORIES[this.keyCat];
@@ -108,7 +123,7 @@
       const frag = document.createDocumentFragment();
       cat.items.forEach((item, i) => {
         const owned = B.owns(item.id);
-        const poor = e && e.money < item.price;
+        const poor = e && this.moneyOf(e) < item.price;
         const div = document.createElement('div');
         div.className = 'buy-item' + (poor ? ' poor' : '');
         div.title = poor ? '金钱不足（需要 $' + item.price + '）' : '点击购买';
@@ -158,7 +173,7 @@
             : ['ak47', 'm4', 'galil', 'mp9'];
           for (const id of list) {
             const w = WEAPONS.get(id);
-            if (w && e.money >= w.price) { bought = this.buy(id); break; }
+            if (w && this.moneyOf(e) >= w.price) { bought = this.buy(id); break; }
           }
           break;
         }
@@ -166,26 +181,26 @@
           const list = team === 'CT' ? ['usp', 'deagle', 'glock'] : ['glock', 'deagle', 'usp'];
           for (const id of list) {
             const w = WEAPONS.get(id);
-            if (w && e.money >= w.price) { bought = this.buy(id); break; }
+            if (w && this.moneyOf(e) >= w.price) { bought = this.buy(id); break; }
           }
           break;
         }
         case 3: {
           // 装备：优先防弹衣+头盔
-          if (!e.helmet && e.money >= WEAPONS.gear('kevlar_helmet').price) bought = this.buy('kevlar_helmet');
-          else if (e.armor <= 0 && e.money >= WEAPONS.gear('kevlar').price) bought = this.buy('kevlar');
-          else if (team === 'CT' && !e.hasDefuse && e.money >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
+          if (!e.helmet && this.moneyOf(e) >= WEAPONS.gear('kevlar_helmet').price) bought = this.buy('kevlar_helmet');
+          else if (e.armor <= 0 && this.moneyOf(e) >= WEAPONS.gear('kevlar').price) bought = this.buy('kevlar');
+          else if (team === 'CT' && !e.hasDefuse && this.moneyOf(e) >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
           break;
         }
         case 4:
-          if ((e.grenades.he || 0) < 1 && e.money >= WEAPONS.get('he').price) bought = this.buy('he');
-          if ((e.grenades.smoke || 0) < 1 && e.money >= WEAPONS.get('smoke').price) bought = this.buy('smoke');
+          if ((e.grenades.he || 0) < 1 && this.moneyOf(e) >= WEAPONS.get('he').price) bought = this.buy('he');
+          if ((e.grenades.smoke || 0) < 1 && this.moneyOf(e) >= WEAPONS.get('smoke').price) bought = this.buy('smoke');
           break;
         case 5:
-          if (team === 'CT' && !e.hasDefuse && e.money >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
+          if (team === 'CT' && !e.hasDefuse && this.moneyOf(e) >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
           break;
         case 6:
-          if ((e.grenades.flash || 0) < 1 && e.money >= WEAPONS.get('flash').price) bought = this.buy('flash');
+          if ((e.grenades.flash || 0) < 1 && this.moneyOf(e) >= WEAPONS.get('flash').price) bought = this.buy('flash');
           break;
       }
       if (bought && global.Audio) Audio.play('buy');
@@ -245,8 +260,8 @@
       if (!e || !this.canBuy()) return false;
       const w = WEAPONS.get(id);
       if (w) {
-        if (e.money < w.price) return false;
-        e.money -= w.price;
+        // 用 match.spendMoney / moneyOf：团队竞技下是无限金钱，不该真的扣钱
+        if (!this.match || !this.match.spendMoney(e, w.price)) return false;
         if (w.cls === 'grenade') {
           e.grenades[w.id] = (e.grenades[w.id] || 0) + 1;
           if (!e.weapons[w.slot]) e.weapons[w.slot] = { id: w.id, ammo: 0, reserve: 0 };
@@ -256,7 +271,7 @@
           if (old && slot === 1) {
             // 换枪：丢弃旧枪
             const ow = WEAPONS.get(old.id);
-            if (ow) e.money = Math.min(16000, e.money + Math.floor(ow.price * 0.3));
+            if (ow && this.match) this.match.addMoney(e, Math.floor(ow.price * 0.3));
           }
           e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
           e.slot = slot;
@@ -266,8 +281,7 @@
         }
       } else {
         const g = WEAPONS.gear(id);
-        if (!g || e.money < g.price) return false;
-        e.money -= g.price;
+        if (!g || !this.match || !this.match.spendMoney(e, g.price)) return false;
         if (g.armor) { e.armor = g.armor; e.helmet = !!g.helmet; }
         if (g.defuse) e.hasDefuse = true;
       }

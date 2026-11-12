@@ -38,6 +38,7 @@
     /* ---------------- 基础构件 ---------------- */
     noise(dur, gain, filterType, freq, q, dest) {
       const c = this.ctx;
+      if (!c) return null;      // 静音模式 / 未初始化：直接跳过
       const src = c.createBufferSource();
       src.buffer = this.noiseBuf;
       src.loop = true;
@@ -59,6 +60,9 @@
 
     tone(freq, dur, gain, type, dest, freqEnd) {
       const c = this.ctx;
+      // 音频上下文可能不存在（静音模式 / 未初始化 / 浏览器不支持）
+      // —— 没有它时直接跳过，绝不能抛异常打断游戏逻辑
+      if (!c) return null;
       const o = c.createOscillator();
       o.type = type || 'sine';
       const g = c.createGain();

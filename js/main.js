@@ -361,9 +361,15 @@
       m.on('buytimeover', () => {
         if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); }
       });
+      // 命中反馈：每次打中都触发 hitmarker（不只在击杀时）
+      m.on('hit', (h) => {
+        if (h.attacker !== m.local) return;
+        HUD.hit(h.head);
+        if (global.Audio) { if (h.head) Audio.headshot(); else Audio.hitmarker(); }
+        HUD.damageNumber(h.target.pos, h.dmg, h.head);
+      });
       m.on('kill', (k) => {
         if (k.attacker === m.local) {
-          HUD.hit(k.part === 'head');
           if (global.Audio) { if (k.part === 'head') Audio.headshot(); else Audio.hitmarker(); }
         }
         if (k.victim === m.local && global.Audio) Audio.play('hurt', { pos: k.victim.pos, local: true });

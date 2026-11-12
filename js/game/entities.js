@@ -61,9 +61,11 @@
     this.shotsFired = 0;
     this.lastShotTime = -99;
     this.spread = 0;
-    this.recoilPitch = 0;
+    this.recoilPitch = 0;       // 当前后坐力抬枪量（弧度）
     this.recoilYaw = 0;
     this.recoilVel = 0;
+    this.recoilIndex = 0;       // 连发计数：用于后坐力曲线（连射越久抬得越多但有上限）
+    this.recoilLastShot = -99;  // 上次开火时刻（用于判定是否同一连发）
     this.zoom = 1;
     this.scoped = false;
     this.flash = 0;            // 闪光致盲计时
@@ -267,9 +269,15 @@
     }
 
     // 后坐力回正
-    this.recoilPitch = M.damp(this.recoilPitch, 0, w && w.recover ? w.recover : 7, dt);
-    this.recoilYaw = M.damp(this.recoilYaw, 0, (w && w.recover ? w.recover : 7) * 0.8, dt);
-    this.spread = M.damp(this.spread, 0, 6.0, dt);
+    // 停火后回正更快（CS 的手感：松开扳机枪口就往下压回来）
+    const firing = wish.fire || this.fireTimer > 0;
+    const rec = (w && w.recover) ? w.recover : 7;
+    const k = firing ? rec : rec * 2.1;      // 停火时回正速度 ×2.1
+    this.recoilPitch = M.damp(this.recoilPitch, 0, k, dt);
+    this.recoilYaw = M.damp(this.recoilYaw, 0, k * 0.85, dt);
+    this.spread = M.damp(this.spread, 0, firing ? 5.0 : 9.0, dt);
+    // 停火一段时间后重置连发序号
+    if (!firing) this.recoilIndex = 0;
   };
 
   Entity.prototype.updateWeaponTimers = function (dt, ctx) {

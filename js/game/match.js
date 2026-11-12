@@ -13,6 +13,17 @@
     over: 'over'        // 全场结束
   };
 
+  /* ---------------- 后坐力上限（弧度 / 度数）----------------
+   * 后坐力必须有硬上限，否则连续扫射时抬枪量会累积到不可压。
+   * RECOIL_PITCH_MAX ≈ 11°：足以惩罚长按扫射，但一扣扳机就能压回来。
+   * 曲线系数经过实测校准（test/recoil-diag.js）：
+   *   格洛克 10 打到顶 / MP9 10 打到顶 / AK-47 约 5~6 发到顶 / 沙鹰 2 发到顶 / AWP 1 发到顶
+   */
+  const DEG = Math.PI / 180;
+  const RECOIL_PITCH_MAX = 11 * DEG;  // 最大抬枪 11°
+  const RECOIL_YAW_MAX = 3.2 * DEG;   // 最大横向 3.2°
+  const SPREAD_MAX = 2.6;             // 最大散布（度）
+
   function Match(map, opts) {
     opts = opts || {};
     this.map = map;
@@ -30,6 +41,8 @@
     this.mode = opts.mode === 'tdm' ? 'tdm' : 'bomb';
     this.killTarget = opts.killTarget || 30;     // 团队竞技：获胜所需击杀数
     this.respawnDelay = opts.respawnDelay || 5; // 团队竞技：阵亡后复活秒数
+    // 团队竞技：无限金钱（CF 团队竞技的规则 —— 随时买满装备，不受经济限制）
+    this.unlimitedMoney = this.mode === 'tdm';
     this.spawnCursor = { T: 0, CT: 0 };
     this.bomb = {
       planted: false, pos: null, timer: 0, carrier: null,
@@ -89,7 +102,7 @@
     // 分站偏好：避免所有 Bot 挤在同一个点
     e.bot.sitePref = this.teams[team].length % 2;
     e.bot.spread = Math.random() * Math.PI * 2;
-    e.money = 800;
+    e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 800;
     this.entities.push(e);
     this.teams[team].push(e);
     this.emit('roster', this);
@@ -98,7 +111,7 @@
 
   Match.prototype.addLocal = function (team, name) {
     const e = new Entity({ name: name || '玩家', team, isLocal: true });
-    e.money = 800;
+    e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 800;
     this.entities.push(e);
     this.teams[team].push(e);
     this.local = e;
@@ -141,20 +154,51 @@
 
   /* ---------------- 团队竞技（TDM）---------------- */
 
+  /** 团队竞技：无限金钱时的余额（实际不参与经济运算，只用于显示） */
+  const UNLIMITED_MONEY = 99999;
+
+  /** 加钱：爆破模式封顶 16000，团队竞技无限 */
+  Match.prototype.addMoney = function (e, amount) {
+    if (!e) return;
+    if (this.unlimitedMoney) { e.money = UNLIMITED_MONEY; return; }
+    e.money = Math.min(16000, e.money + amount);
+  };
+
+  /** 扣钱：团队竞技无限金钱时不实际扣（但仍要返回是否买得起） */
+  Match.prototype.spendMoney = function (e, amount) {
+    if (!e) return false;
+    if (this.unlimitedMoney) return true;
+    if (e.money < amount) return false;
+    e.money -= amount;
+    return true;
+  };
+
+  /** 当前可支配金额（无限金钱模式返回一个大数，供 UI 与购买判定使用） */
+  Match.prototype.moneyOf = function (e) {
+    if (!e) return 0;
+    return this.unlimitedMoney ? Infinity : e.money;
+  };
+
+  /** 界面显示的余额（无限金钱显示 ∞） */
+  Match.prototype.moneyDisplay = function (e) {
+    if (!e) return 0;
+    return this.unlimitedMoney ? '∞' : e.money;
+  };
+
   /** 开局：全员就位直接开战。没有回合阶段机，购枪时间无限（随时可开购买菜单） */
   Match.prototype.startTeamDeathmatch = function () {
     this.phase = PHASE.live;
     this.phaseTimer = 0;
     for (const e of this.entities) {
       this.resetEntityForTDM(e);
-      e.money = 16000;              // 团队竞技：开局资金充足，随时可买满装备
+      e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 16000;   // 团队竞技是无限金钱
       if (e.isBot) this.botBuy(e);
     }
     this.emit('phase', { phase: this.phase, round: this.round });
     this.emit('banner', {
       title: '团队竞技',
       sub: '先取得 ' + this.killTarget + ' 次击杀获胜 · 阵亡 ' + this.respawnDelay +
-        ' 秒后复活 · 随时可购枪',
+        ' 秒后复活 · 无限金钱随时买枪',
       dur: 4.5
     });
   };
@@ -254,7 +298,7 @@
         // 存活保留装备，死亡丢失
         if (!e.keepLoadout) {
           e.resetLoadout();
-          e.money = 800;
+          e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 800;
           // 默认手枪（CS 规则：出生即持有）
           const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
           if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
@@ -295,11 +339,11 @@
     const winMoney = 3250;
     const loseBase = 1400 + this.lossStreak[winner === 'T' ? 'CT' : 'T'] * 500;
     for (const e of this.entities) {
-      if (e.team === winner) e.money = Math.min(16000, e.money + winMoney);
-      else e.money = Math.min(16000, e.money + loseBase);
+      if (e.team === winner) this.addMoney(e, winMoney);
+      else this.addMoney(e, loseBase);
     }
     if (this.bomb.planted && winner === 'T') {
-      for (const e of this.teams.T) e.money = Math.min(16000, e.money + 800);
+      for (const e of this.teams.T) this.addMoney(e, 800);
     }
     this.emit('banner', {
       title: (winner === 'T' ? 'T 方' : 'CT 方') + ' 获胜',
@@ -494,10 +538,26 @@
     if (anyHit) this.stats.shotsHit++;
 
     // 后坐力（影响后续射击与视角）
+    // ⚠️ 不能无限累加：早期版本 recoilPitch 每发 +1.75 而只靠 damp 衰减，
+    //    连续扫射会累积到 900°+ 完全失控。改成「连发曲线 + 硬上限」：
+    //    第 N 发的抬枪量随连发序号递增但增速递减，累加值封顶在 RECOIL_PITCH_MAX。
     const rec = e.isBot ? 0.35 : 1.0;
-    e.recoilPitch += w.recoilV * rec * (0.85 + Math.random() * 0.3);
-    e.recoilYaw += (Math.random() - 0.5) * w.recoilH * 2 * rec;
-    e.spread += w.recoilH * 0.55 * rec;
+    // 同一连发（间隔 < 0.35s）序号递增，否则重新开始
+    if (this.time - e.recoilLastShot > 0.35) e.recoilIndex = 0;
+    e.recoilLastShot = this.time;
+    e.recoilIndex++;
+    // 曲线：第1发 0.30×，第2发 0.52×，第3发 0.68×，之后每发 +0.16× 递减到 0.10×
+    // 系数刻意做得平缓 —— 让不同枪型（手枪/步枪/狙击枪）能拉开手感差异，
+    // 而不是全部撞到同一个上限。
+    const idx = e.recoilIndex;
+    const curve = idx === 1 ? 0.30
+      : idx === 2 ? 0.52
+        : idx === 3 ? 0.68
+          : Math.max(0.10, 0.84 - (idx - 3) * 0.16);
+    e.recoilPitch = Math.min(RECOIL_PITCH_MAX, e.recoilPitch + w.recoilV * 0.052 * curve * rec);
+    e.recoilYaw = Math.max(-RECOIL_YAW_MAX, Math.min(RECOIL_YAW_MAX,
+      e.recoilYaw + (Math.random() - 0.5) * w.recoilH * 0.14 * rec));
+    e.spread = Math.min(SPREAD_MAX, e.spread + w.recoilH * 0.11 * rec);
 
     this.emit('sfx', { name: 'shot', weapon: w, pos: e.pos, local: e === this.local });
     return true;
@@ -562,6 +622,11 @@
     const dealt = before - target.health;
     if (attacker && attacker !== target) {
       attacker.score += Math.round(dealt);
+      // 命中反馈：每次打中都要有 hitmarker（打不杀人也要有），否则玩家不知道有没有打中
+      this.emit('hit', {
+        attacker: attacker, target: target, part: part,
+        dmg: Math.round(dealt), head: part === 'head', killed: !target.alive
+      });
     }
     this.emit('sfx', { name: 'hurt', pos: target.pos, local: target === this.local });
     if (!target.alive) this.onKill(target, attacker, part, weapon);
@@ -572,16 +637,20 @@
     // 击杀奖励
     if (attacker && attacker !== victim) {
       const reward = w ? WEAPONS.killReward(w) : 300;
-      attacker.money = Math.min(16000, attacker.money + reward);
+      this.addMoney(attacker, reward);
       attacker.kills++;
       // 团队竞技：队伍击杀数累加
-      if (this.mode === 'tdm') this.score[attacker.team]++;
+      if (this.mode === 'tdm') {
+        this.score[attacker.team]++;
+        // 立刻判定：不能等到下一帧 update，否则「达到杀敌数」会有明显延迟
+        this.checkTDMWin();
+      }
       // 助攻
       for (const [id, dmg] of victim.damagedBy) {
         if (id === attacker.id) continue;
         const helper = this.entities.find(e => e.id === id);
         if (helper && helper.team === attacker.team) {
-          helper.assists++; helper.money = Math.min(16000, helper.money + 100);
+          helper.assists++; this.addMoney(helper, 100);
         }
       }
     }
@@ -729,11 +798,12 @@
     // 团队竞技随时可以买枪（购枪时间无限）
     if (this.mode !== 'tdm' && this.phase !== PHASE.freeze) return;
     if (!e.alive) return;
-    const money = e.money;
+    // ⚠️ 不能在这里缓存 money —— 购买后金钱会变，缓存会导致判定与实际余额脱节
+    const moneyOf = () => this.moneyOf(e);
     const buy = (id) => {
       const w = WEAPONS.get(id);
-      if (!w || money < w.price) return false;
-      e.money -= w.price;
+      if (!w || moneyOf() < w.price) return false;
+      this.spendMoney(e, w.price);
       if (w.cls === 'grenade') { e.grenades[w.id] = (e.grenades[w.id] || 0) + 1; return true; }
       const slot = w.slot;
       if (e.weapons[slot]) e.weapons[slot].reserve += w.reserve;
@@ -743,8 +813,8 @@
     };
     const buyGear = (id) => {
       const g = WEAPONS.gear(id);
-      if (!g || money < g.price) return false;
-      e.money -= g.price;
+      if (!g || moneyOf() < g.price) return false;
+      this.spendMoney(e, g.price);
       if (g.armor) { e.armor = g.armor; e.helmet = !!g.helmet; }
       if (g.defuse) e.hasDefuse = true;
       return true;
@@ -752,22 +822,22 @@
 
     // 主武器
     if (!e.weapons[1]) {
-      if (money >= 3100) buy(e.team === 'CT' ? 'm4' : 'ak47');
-      else if (money >= 2700) buy('ak47');
-      else if (money >= 1800) buy('galil');
-      else if (money >= 1250) buy('mp9');
+      if (moneyOf() >= 3100) buy(e.team === 'CT' ? 'm4' : 'ak47');
+      else if (moneyOf() >= 2700) buy('ak47');
+      else if (moneyOf() >= 1800) buy('galil');
+      else if (moneyOf() >= 1250) buy('mp9');
     }
     // 手枪
     if (!e.weapons[2]) buy(e.team === 'CT' ? 'usp' : 'glock');
     // 护甲
     if (e.armor <= 0) {
-      if (money >= 1000) buyGear('kevlar_helmet');
-      else if (money >= 650) buyGear('kevlar');
+      if (moneyOf() >= 1000) buyGear('kevlar_helmet');
+      else if (moneyOf() >= 650) buyGear('kevlar');
     }
     // 拆弹器
-    if (e.team === 'CT' && !e.hasDefuse && money >= 400) buyGear('defuse');
+    if (e.team === 'CT' && !e.hasDefuse && moneyOf() >= 400) buyGear('defuse');
     // 手雷
-    if (money >= 600) { buy('he'); buy('smoke'); }
+    if (moneyOf() >= 600) { buy('he'); buy('smoke'); }
   };
 
   global.Match = Match;

@@ -256,6 +256,8 @@ void main(){
     R.proj = M.mat4(); R.view = M.mat4(); R.viewProj = M.mat4();
     R.vmProj = M.mat4(); R.invViewProj = M.mat4();
     R.camPos = M.v3(); R.camRight = M.v3(1, 0, 0); R.camUp = M.v3(0, 1, 0);
+    R.camFwd = M.v3(0, 0, -1);   // 相机朝向（供 HUD 做世界坐标→屏幕投影）
+    R.fov = 75;                  // 当前垂直 FOV（度）
 
     R.env = {
       sunDir: M.v3norm(M.v3(), M.v3(0.45, 0.80, 0.35)),
@@ -495,6 +497,8 @@ void main(){
     R.camPos[0] = cp[0]; R.camPos[1] = cp[1]; R.camPos[2] = cp[2];
     R.camRight[0] = right[0]; R.camRight[1] = right[1]; R.camRight[2] = right[2];
     R.camUp[0] = up[0]; R.camUp[1] = up[1]; R.camUp[2] = up[2];
+    R.camFwd[0] = fwd[0]; R.camFwd[1] = fwd[1]; R.camFwd[2] = fwd[2];
+    R.fov = cam.fov;
   };
 
   R.setEnv = function (env) {

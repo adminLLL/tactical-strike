@@ -586,6 +586,96 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  团队竞技中随时可购枪: ' + buyInTDM);
 
+  // ---- 本轮修复的端到端验证 ----
+  // 1) 命中反馈：打中（不杀人）也要有 hitmarker + 伤害数字
+  const hitFeedback = await evaluate(`(function(){
+    var m = App.match;
+    window.__hits = 0;
+    m.on('hit', function(){ window.__hits++; });
+    // 找一个敌方实体，模拟本地玩家命中它（不致命）
+    var foe = m.entities.filter(function(e){ return e.team !== m.local.team; })[0];
+    if (!foe) return JSON.stringify({err:'no foe'});
+    m.applyDamage(foe, 18, 'chest', m.local, m.local.weapon());
+    return JSON.stringify({
+      hits: window.__hits,
+      markerOpacity: getComputedStyle(document.getElementById('hitmarker')).opacity,
+      dmgNumCount: document.querySelectorAll('#dmg-numbers .dmg-num').length
+    });
+  })()`);
+  console.log('  命中反馈(打人不死人): ' + hitFeedback);
+
+  // 视觉验证：让伤害数字停留在屏幕上再截图
+  // 先把玩家恢复到存活状态并清掉击杀卡（前面的测试步骤可能让玩家被击杀）
+  await evaluate(`(function(){
+    var m = App.match;
+    m.local.alive = true; m.local.health = 100;
+    var kc = document.getElementById('killcam-overlay');
+    if (kc) { kc.classList.add('hidden'); kc.innerHTML = ''; }
+  })()`);
+  await sleep(150);
+  await evaluate(`(function(){
+    var m = App.match;
+    var foe = m.entities.filter(function(e){ return e.team !== m.local.team; })[0];
+    if (!foe) return;
+    // 放到本地玩家正前方 6 米，保证投影成功且在视野内
+    // 用 18 伤害（不致命）—— 只为看 hitmarker 与伤害数字，避免触发击杀卡挡住画面
+    var lp = m.local.pos;
+    foe.pos[0] = lp[0]; foe.pos[1] = lp[1]; foe.pos[2] = lp[2] - 6;
+    foe.alive = true; foe.health = 100;
+    m.applyDamage(foe, 18, 'chest', m.local, m.local.weapon());
+  })()`);
+  await sleep(200);
+  const hitShot = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (hitShot.result && hitShot.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_hit.png'), Buffer.from(hitShot.result.data, 'base64'));
+    console.log('  命中反馈截图: ' + OUT.replace('.png', '_hit.png'));
+  }
+
+  // 2) 阵亡后不能买枪
+  const deadBuy = await evaluate(`(function(){
+    var m = App.match;
+    m.local.alive = false; m.local.health = 0;
+    BUYMENU.setContext(m.local, m);
+    var can = BUYMENU.canBuy();
+    var money = m.local.money;
+    var bought = BUYMENU.buy('ak47');
+    return JSON.stringify({canBuy: can, bought: bought, moneyUnchanged: m.local.money === money});
+  })()`);
+  console.log('  阵亡后购买: ' + deadBuy);
+  await evaluate('App.match.local.alive = true; App.match.local.health = 100;');
+
+  // 3) 无限金钱
+  const tdmMoney = await evaluate(`(function(){
+    var m = App.match;
+    var before = m.local.money;
+    BUYMENU.setContext(m.local, m);
+    var ok = BUYMENU.buy('ak47');
+    return JSON.stringify({
+      unlimited: m.unlimitedMoney,
+      display: m.moneyDisplay(m.local),
+      bought: ok, moneyUnchanged: m.local.money === before,
+      hud: (document.getElementById('money-val')||{}).textContent
+    });
+  })()`);
+  console.log('  团队竞技无限金钱: ' + tdmMoney);
+
+  // 4) 达到击杀数立即结束
+  const tdmWin = await evaluate(`(function(){
+    var m = App.match;
+    var oldTarget = m.killTarget;
+    m.killTarget = 2;
+    var foe = m.entities.filter(function(e){ return e.team !== m.local.team; })[0];
+    for (var i = 0; i < 2; i++) {
+      foe.alive = true; foe.health = 100;
+      m.applyDamage(foe, 200, 'chest', m.local, m.local.weapon());
+    }
+    var r = JSON.stringify({phase: m.phase, score: m.score, target: m.killTarget});
+    m.killTarget = oldTarget;
+    return r;
+  })()`);
+  console.log('  达到击杀数: ' + tdmWin);
+  await evaluate('App.match.phase = "live"; App.match.score.T = 0; App.match.score.CT = 0;');
+
   // 阵亡 → 5 秒后复活（用 respawn 事件计数，避免被 Bot 二次击杀干扰）
   await evaluate(`window.__respawned = 0;
     App.match.on('respawn', function (r) { if (r.entity === App.match.local) window.__respawned++; });

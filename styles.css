@@ -236,6 +236,16 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #hitmarker path { stroke: #ff5b5b; stroke-width: 2.4; fill: none; }
 #hitmarker.head path { stroke: #ffd166; }
 
+/* 命中伤害数字（在被击中目标头顶飘出） */
+#dmg-numbers { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.dmg-num {
+  position: absolute; left: 0; top: 0;
+  font: 700 15px/1 "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #ffe9a8; text-shadow: 0 1px 3px rgba(0,0,0,.9), 0 0 8px rgba(0,0,0,.6);
+  letter-spacing: .02em; will-change: transform, opacity;
+}
+.dmg-num.head { color: #ff9d5b; font-size: 18px; text-shadow: 0 1px 4px rgba(0,0,0,.95), 0 0 10px rgba(255,120,40,.5); }
+
 #radar-wrap { position: absolute; left: 16px; top: 16px; width: 240px; height: 240px; }
 #radar { width: 240px; height: 240px; border-radius: 50%; border: 1px solid rgba(255,255,255,.12); background: rgba(8,11,15,.55); }
 #radar-label { position: absolute; left: 0; bottom: -16px; font-size: 9px; letter-spacing: .3em; color: #6f7a8a; }
