@@ -408,7 +408,9 @@
     // 实体更新
     const ctx = {
       entities: this.entities, match: this, local: this.local,
-      audio: this.audio, effects: this.effects
+      audio: this.audio, effects: this.effects,
+      // 换弹完成回调（在 Entity.update 内部触发，详见 entities.js 的注释）
+      onReloadComplete: (ent) => { this.emit('sfx', { name: 'reload', pos: ent.pos }); }
     };
 
     for (const e of this.entities) {
@@ -418,9 +420,9 @@
         e.bot.update(dt, ctx);
       }
       e.update(dt, ctx);
-      // 换弹完成
-      if (e.reloading === 0 && e._wasReloading) { e.finishReload(); this.emit('sfx', { name: 'reload', pos: e.pos }); }
-      e._wasReloading = e.reloading > 0;
+      // ⚠️ 换弹完成的判定在 Entity.update 内部（finishReload），
+      //    这里不要重复检测 —— 早期版本在这里检测会与 handleAutoReload 抢跑，
+      //    导致换弹永远完不成（详见 entities.js Entity.prototype.update）
       // 开火
       if (e.wish.fire && e.alive) {
         const w = e.weapon();
@@ -505,34 +507,51 @@
     const base = this.aimDir(e);
     const spreadDeg = this.currentSpread(e);
     const pellets = w.pellets || 1;
-    const maxRange = w.cls === 'melee' ? 2.3 : 300;
     let anyHit = false, hitEnt = null, hitPart = null;
 
-    for (let p = 0; p < pellets; p++) {
-      const dir = this.coneDir(base, spreadDeg);
-      const res = this.traceShot(eye, dir, maxRange, e);
-      // 曳光
-      this.tracers.push({
-        from: [eye[0] + dir[0] * 0.4, eye[1] + dir[1] * 0.4 - 0.1, eye[2] + dir[2] * 0.4],
-        to: res.point, t: 0
-      });
-      if (res.type === 'entity') {
+    // 近战武器走独立的「扇形挥击」判定：
+    // ⚠️ 早期版本近战也用 traceShot（一条细射线），导致必须精确瞄准敌人中心才打得到，
+    //    稍微偏一点就挥空 —— 体感上就是「匕首没用」。
+    //    现在改成：距离 ≤ 2.3m 且与视线夹角 ≤ 60° 的敌人都能被打到。
+    if (w.cls === 'melee') {
+      const res = this.traceMelee(e, eye, base);
+      if (res) {
         anyHit = true;
         hitEnt = res.ent; hitPart = res.part;
         let dmg = WEAPONS.damage(w, res.part, res.ent.armor > 0, res.ent.helmet);
-        if (w.cls === 'melee') {
-          // 背后刺杀伤害更高
-          const dot = (res.ent.forward()[0] * -dir[0] + res.ent.forward()[2] * -dir[2]);
-          dmg = Math.round(dmg * (dot > 0.4 ? 2.2 : 1.0));
-        }
-        // 距离衰减
-        const fall = Math.max(0.55, 1 - res.dist / 90);
-        dmg = Math.round(dmg * fall);
+        // 背后刺杀伤害更高
+        const dot = res.ent.forward()[0] * -base[0] + res.ent.forward()[2] * -base[2];
+        dmg = Math.round(dmg * (dot > 0.4 ? 2.2 : 1.0));
+        // 近战不受距离衰减（90 米的衰减公式对 2 米内无意义）
         this.applyDamage(res.ent, dmg, res.part, e, w);
-        this.effects.push({ type: 'blood', pos: res.point.slice(), t: 0, life: 0.4, normal: res.normal });
-      } else if (res.point) {
-        this.effects.push({ type: 'hole', pos: res.point.slice(), t: 0, life: 24, normal: res.normal, size: 0.14 });
-        this.emit('sfx', { name: 'impact', pos: res.point });
+        const hp = [res.ent.pos[0], res.ent.pos[1] + 1.0, res.ent.pos[2]];
+        this.effects.push({ type: 'blood', pos: hp.slice(), t: 0, life: 0.4, normal: null });
+      } else {
+        this.emit('sfx', { name: 'impact', pos: eye });
+      }
+    } else {
+      const maxRange = 300;
+      for (let p = 0; p < pellets; p++) {
+        const dir = this.coneDir(base, spreadDeg);
+        const res = this.traceShot(eye, dir, maxRange, e);
+        // 曳光
+        this.tracers.push({
+          from: [eye[0] + dir[0] * 0.4, eye[1] + dir[1] * 0.4 - 0.1, eye[2] + dir[2] * 0.4],
+          to: res.point, t: 0
+        });
+        if (res.type === 'entity') {
+          anyHit = true;
+          hitEnt = res.ent; hitPart = res.part;
+          let dmg = WEAPONS.damage(w, res.part, res.ent.armor > 0, res.ent.helmet);
+          // 距离衰减
+          const fall = Math.max(0.55, 1 - res.dist / 90);
+          dmg = Math.round(dmg * fall);
+          this.applyDamage(res.ent, dmg, res.part, e, w);
+          this.effects.push({ type: 'blood', pos: res.point.slice(), t: 0, life: 0.4, normal: res.normal });
+        } else if (res.point) {
+          this.effects.push({ type: 'hole', pos: res.point.slice(), t: 0, life: 24, normal: res.normal, size: 0.14 });
+          this.emit('sfx', { name: 'impact', pos: res.point });
+        }
       }
     }
     if (anyHit) this.stats.shotsHit++;
@@ -614,6 +633,44 @@
     return best;
   };
 
+  /**
+   * 近战扇形挥击判定
+   * 命中条件（水平面判定，更符合挥刀的直觉）：
+   *   - 水平距离 ≤ 2.3m
+   *   - 与视线方向的水平夹角 ≤ 75°
+   *   - 垂直高度差 ≤ 1.6m（够得着上下，但不会砍到天花板上的东西）
+   * 返回 {ent, part, dist} 或 null
+   */
+  Match.prototype.traceMelee = function (e, eye, dir) {
+    const RANGE = 2.3;                              // 最大挥击距离（米）
+    const ARC = Math.cos(75 * Math.PI / 180);       // 75° 扇形半角
+    let best = null;
+    for (const o of this.entities) {
+      if (!o.alive) continue;
+      if (o === e) continue;                                  // 不打自己
+      if (!this.friendlyFire && o.team === e.team) continue;  // 不打队友
+      const cx = o.pos[0], cy = o.pos[1] + 1.0, cz = o.pos[2];
+      const dx = cx - eye[0], dy = cy - eye[1], dz = cz - eye[2];
+      // 水平距离
+      const distH = Math.hypot(dx, dz);
+      if (distH > RANGE) continue;
+      // 垂直高度差
+      if (Math.abs(dy) > 1.6) continue;
+      // 水平夹角（视线在水平面上的投影）
+      const lenH = distH || 1e-6;
+      const cosA = (dx * dir[0] + dz * dir[2]) / lenH;
+      if (cosA < ARC) continue;
+      const dist = Math.hypot(distH, dy);
+      // 命中部位：按目标高度落在哪个命中盒
+      let part = 'chest';
+      for (const hb of o.hitboxes()) {
+        if (cy >= hb.min[1] && cy <= hb.max[1]) { part = hb.part; break; }
+      }
+      if (!best || dist < best.dist) best = { ent: o, part: part, dist: dist };
+    }
+    return best;
+  };
+
   Match.prototype.applyDamage = function (target, dmg, part, attacker, weapon) {
     if (!target.alive) return;
     if (!this.friendlyFire && attacker && attacker.team === target.team) return;  // 关闭友军伤害
@@ -629,6 +686,10 @@
       });
     }
     this.emit('sfx', { name: 'hurt', pos: target.pos, local: target === this.local });
+    // 受击反馈：本地玩家被打中时发事件（红屏渐晕 + 镜头抖动）
+    if (target === this.local) {
+      this.emit('hurt', { target: target, attacker: attacker, dmg: Math.round(dealt), part: part });
+    }
     if (!target.alive) this.onKill(target, attacker, part, weapon);
   };
 

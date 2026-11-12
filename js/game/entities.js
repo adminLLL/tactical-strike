@@ -162,6 +162,17 @@
     this.burning = Math.max(0, this.burning - dt);
     this.punchTime = Math.max(0, this.punchTime - dt);
 
+    // ⚠️ 换弹完成的判定必须放在这里、且必须在 handleAutoReload 之前。
+    //    早期版本把 finishReload 放在 match.update() 里、而 handleAutoReload
+    //    在本函数里 —— 同一帧内 handleAutoReload 会把归零的 reloading 立刻重开成 2.4s，
+    //    导致 match 侧的「reloading === 0」条件永远不成立 → **换弹永远无法完成**，
+    //    弹药永远是 0（死循环：换弹→归零→自动重开→归零→…）。
+    if (this.reloading === 0 && this._wasReloading) {
+      this.finishReload();
+      if (ctx && ctx.onReloadComplete) ctx.onReloadComplete(this);
+    }
+    this._wasReloading = this.reloading > 0;
+
     if (this.reloading === 0 && this.deployTimer === 0) this.handleAutoReload(ctx);
 
     this.updateMovement(dt, ctx);

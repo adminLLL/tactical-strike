@@ -493,3 +493,18 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 .ars-part .ap-desc { display: block; font-size: 11px; color: #6f8291; margin-top: 3px; line-height: 1.45; }
 .ars-parts-dis { font-size: 12px; color: #7d8e9c; padding: 6px 0; }
 .ars-hint { font-size: 11px; color: #55646f; letter-spacing: .04em; }
+
+/* ===================== 受击反馈（红屏渐晕） ===================== */
+/* 只在屏幕四周泛红，中间保持透明 —— 不遮挡准星与目标 */
+#hurt-vignette {
+  position: absolute; inset: 0; pointer-events: none; opacity: 0;
+  /* 两层：① 边缘渐晕（红色由外向内淡出）② 全屏淡红（整体偏红，加强受击感）
+     渐晕椭圆半径必须 < 100%，否则红色全堆在屏幕外看不见 */
+  background:
+    radial-gradient(ellipse 68% 60% at 50% 50%,
+      rgba(180, 10, 10, 0) 22%,
+      rgba(200, 18, 18, .34) 56%,
+      rgba(235, 32, 32, .72) 82%,
+      rgba(105, 0, 0, .95) 100%),
+    rgba(140, 0, 0, .16);
+}

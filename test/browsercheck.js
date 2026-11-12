@@ -676,6 +676,92 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   console.log('  达到击杀数: ' + tdmWin);
   await evaluate('App.match.phase = "live"; App.match.score.T = 0; App.match.score.CT = 0;');
 
+  // ---- 本轮新增修复的端到端验证 ----
+  // 1) 换弹：真实走 match.update，确认弹药能补上
+  const reloadTest = await evaluate(`(function(){
+    var m = App.match;
+    var e = m.local;
+    e.alive = true; e.health = 100;
+    e.slot = 1;
+    e.weapons[1] = {id:'ak47', ammo:0, reserve:90, mods:null};
+    e.deployTimer = 0; e.fireTimer = 0; e.reloading = 0;
+    e.reload();
+    var startReloading = e.reloading;
+    return JSON.stringify({started: startReloading > 0, ammoBefore: e.weapons[1].ammo});
+  })()`);
+  console.log('  换弹触发: ' + reloadTest);
+  // 等待 3 秒游戏时间（真实帧循环在跑）
+  await sleep(3200);
+  const reloadDone = await evaluate(`(function(){
+    var w = App.match.local.weapons[1];
+    if (!w) return 'no-weapon';
+    return 'ammo=' + w.ammo + ' reserve=' + w.reserve +
+      ' reloading=' + Math.round(App.match.local.reloading * 100) / 100;
+  })()`);
+  console.log('  换弹 3.2 秒后: ' + reloadDone);
+
+  // 2) 匕首：切到刀位并对着 Bot 挥一刀
+  const knifeTest = await evaluate(`(function(){
+    var m = App.match;
+    var e = m.local;
+    var foe = m.entities.filter(function(x){ return x.team !== e.team; })[0];
+    if (!foe) return JSON.stringify({err:'no foe'});
+    foe.alive = true; foe.health = 100;   // 保证目标存在
+    e.alive = true; e.health = 100;
+    e.switchSlot(3);
+    e.deployTimer = 0; e.fireTimer = 0; e.reloading = 0;
+    // 站到敌人正前方 1.5m，并朝向他
+    var dx = foe.pos[0] - e.pos[0], dz = foe.pos[2] - e.pos[2];
+    var d = Math.hypot(dx, dz) || 1;
+    e.pos[0] = foe.pos[0] - dx / d * 1.5;
+    e.pos[2] = foe.pos[2] - dz / d * 1.5;
+    e.yaw = Math.atan2(dx, -dz);
+    e.pitch = 0;
+    var before = foe.health;
+    m.fire(e);
+    var dmg = before - foe.health;
+    // 恢复敌人血量，避免影响后续测试
+    foe.health = 100; foe.alive = true;
+    return JSON.stringify({
+      slot: e.slot, dist: 1.5,
+      hpBefore: before, hpAfter: before - dmg, dmg: dmg
+    });
+  })()`);
+  console.log('  匕首挥击: ' + knifeTest);
+
+  // 3) 受击反馈：红屏 + 镜头抖动（放在匕首测试之前 —— 匕首会打死敌人）
+  const hurtTest = await evaluate(`(function(){
+    var m = App.match;
+    var e = m.local;
+    e.alive = true; e.health = 100;
+    var foe = m.entities.filter(function(x){ return x.team !== e.team; })[0];
+    if (!foe) return JSON.stringify({err:'no foe'});
+    m.applyDamage(e, 35, 'chest', foe, foe.weapon());
+    var vig = document.getElementById('hurt-vignette');
+    return JSON.stringify({
+      vignetteOpacity: vig ? vig.style.opacity : null,
+      shakeTimer: Math.round(App.hurtShake.t * 100) / 100,
+      shakeMag: Math.round(App.hurtShake.mag * 100) / 100,
+      hp: e.health
+    });
+  })()`);
+  console.log('  受击反馈: ' + hurtTest);
+  // 截图前清场：玩家保持存活、隐藏击杀卡，并重新触发一次红晕（避免被 Bot 二次击杀干扰）
+  await evaluate(`(function(){
+    var e = App.match.local;
+    e.alive = true; e.health = 100; e.deadTime = 0;
+    var kc = document.getElementById('killcam-overlay');
+    if (kc) { kc.classList.add('hidden'); kc.innerHTML = ''; }
+    HUD.hurtFlash(35);
+    App.addHurtShake(35);
+  })()`);
+  await sleep(120);
+  const hurtShot = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (hurtShot.result && hurtShot.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_hurt.png'), Buffer.from(hurtShot.result.data, 'base64'));
+    console.log('  受击反馈截图: ' + OUT.replace('.png', '_hurt.png'));
+  }
+
   // 阵亡 → 5 秒后复活（用 respawn 事件计数，避免被 Bot 二次击杀干扰）
   await evaluate(`window.__respawned = 0;
     App.match.on('respawn', function (r) { if (r.entity === App.match.local) window.__respawned++; });

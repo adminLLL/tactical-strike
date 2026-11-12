@@ -659,6 +659,89 @@ console.log('\n=== 10. 局域网接口 ===');
       bm.local.money);
   }
 
+  // ---- 换弹 / 匕首 / 受击反馈 ----
+  console.log('\n=== 14. 换弹、匕首与受击反馈 ===');
+  {
+    // [问题1] 换弹：必须真的能补上弹药（早期是无限重开换弹的死循环）
+    const rmap2 = MAPS.get('dust_rush');
+    const rm4 = new Match(rmap2, { mode: 'tdm', killTarget: 30, respawnDelay: 5 });
+    rm4.setMap(rmap2);
+    rm4.addLocal('T', '玩家');       // 不加 Bot → 测试期间不会被打死
+    rm4.startMatch();
+    const e4 = rm4.local;
+    e4.slot = 1;
+    e4.weapons[1] = { id: 'ak47', ammo: 0, reserve: 90, mods: null };
+    e4.deployTimer = 0; e4.fireTimer = 0; e4.reloading = 0;
+    const started = e4.reload();
+    check('空弹匣可以开始换弹', started === true && e4.reloading > 0, 'reloading=' + e4.reloading);
+    // 走真实帧循环直到换弹完成
+    const inp = { f: 0, r: 0, jump: false, crouch: false, walk: false, fire: false, use: false, firePressed: false, yaw: 0, pitch: 0 };
+    let frames = 0;
+    while (frames < 400 && e4.weapons[1].ammo === 0) { rm4.update(1 / 60, inp); frames++; }
+    check('换弹能真正补上弹药（不再是死循环）', e4.weapons[1].ammo === 30,
+      'ammo=' + e4.weapons[1].ammo + ' reserve=' + e4.weapons[1].reserve + ' 用了 ' + frames + ' 帧');
+    check('换弹正确扣减备弹', e4.weapons[1].reserve === 60, e4.weapons[1].reserve);
+    // 自动换弹
+    e4.weapons[1].ammo = 0; e4.reloading = 0; e4.fireTimer = 0;
+    rm4.fire(e4);
+    check('空匣开火自动触发换弹', e4.reloading > 0, 'reloading=' + e4.reloading);
+    frames = 0;
+    while (frames < 400 && e4.weapons[1].ammo === 0) { rm4.update(1 / 60, inp); frames++; }
+    check('自动换弹也能补上弹药', e4.weapons[1].ammo === 30, e4.weapons[1].ammo);
+
+    // [问题2] 匕首：扇形挥击判定
+    const rm5 = new Match(rmap2, { mode: 'tdm', killTarget: 30, respawnDelay: 5 });
+    rm5.setMap(rmap2);
+    rm5.addLocal('T', '玩家');
+    rm5.addBot('CT', 'bot');
+    rm5.startMatch();
+    const e5 = rm5.local;
+    const foe = rm5.entities.find(x => x.team === 'CT');
+    e5.switchSlot(3);
+    e5.deployTimer = 0; e5.fireTimer = 0;
+    check('匕首可用（canFire 通过）', e5.canFire() === true);
+    // 正前方 1.5m
+    const place = (dist, offX) => {
+      e5.pos[0] = foe.pos[0] + (offX || 0);
+      e5.pos[2] = foe.pos[2] + dist;
+      e5.yaw = 0; e5.pitch = 0;
+      foe.yaw = Math.PI; foe.pitch = 0;
+      foe.alive = true; foe.health = 100;
+      e5.fireTimer = 0;
+    };
+    place(1.5);
+    const hpA = foe.health;
+    rm5.fire(e5);
+    check('匕首 1.5m 能命中（近战判定不是细射线）', hpA - foe.health > 0, '伤害=' + (hpA - foe.health));
+    place(2.0);
+    const hpB = foe.health;
+    rm5.fire(e5);
+    check('匕首 2.0m 仍能命中', hpB - foe.health > 0, '伤害=' + (hpB - foe.health));
+    // 侧向偏移
+    place(0.6, 1.0);
+    const hpC = foe.health;
+    rm5.fire(e5);
+    check('匕首侧向偏移也能命中（扇形判定）', hpC - foe.health > 0, '伤害=' + (hpC - foe.health));
+    // 超出范围
+    place(3.5);
+    const hpD = foe.health;
+    rm5.fire(e5);
+    check('匕首超出 2.3m 打不到', hpD - foe.health === 0, '伤害=' + (hpD - foe.health));
+
+    // [问题3] 受击反馈：match 必须发 hurt 事件
+    const rm6 = new Match(rmap2, { mode: 'tdm', killTarget: 30, respawnDelay: 5 });
+    rm6.setMap(rmap2);
+    rm6.addLocal('T', '玩家');
+    rm6.addBot('CT', 'bot');
+    rm6.startMatch();
+    let hurtEvt = null;
+    rm6.on('hurt', h => { hurtEvt = h; });
+    rm6.applyDamage(rm6.local, 30, 'chest', rm6.entities.find(x => x.team === 'CT'), WEAPONS.get('ak47'));
+    check('本地玩家受击会发出 hurt 事件', !!hurtEvt && hurtEvt.dmg > 0,
+      hurtEvt ? hurtEvt.dmg + ' 伤害' : '未触发');
+    check('受击事件带伤害值（用于红屏强度）', hurtEvt && hurtEvt.dmg === 30, hurtEvt && hurtEvt.dmg);
+  }
+
   const tr = Transport.create('loopback', {});
   tr.connect();
   let got = null;

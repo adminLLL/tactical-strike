@@ -592,6 +592,26 @@ npm run pack
     `match.moneyDisplay(e)`，由 `match.unlimitedMoney` 决定行为。
     ⚠️ 还要注意**闭包缓存金钱**的坑：`botBuy` 里 `const money = e.money`
     缓存后，购买扣钱不会更新这个变量 → 判定与实际余额脱节。必须用 getter。
+19. **换弹完成的判定必须在 Entity 内部，且必须在自动换弹之前**：
+    早期把 `finishReload()` 放在 `match.update()` 里，而 `handleAutoReload()`
+    在 `Entity.update()` 里 —— 同一帧内 `handleAutoReload` 会把刚归零的
+    `reloading` **立刻重开成 2.4s**，导致 match 侧「reloading === 0」条件
+    **永远不成立** → 换弹变成死循环（换弹→归零→自动重开→…），**弹药永远是 0**。
+    症状很奇怪：按 R 有换弹动画、计时器在走，但打完的子弹永远补不回来。
+    正确做法：`Entity.update()` 里先判 `reloading === 0 && _wasReloading` →
+    `finishReload()` → 再考虑 `handleAutoReload()`。
+20. **近战不能用射线判定**：`traceShot()` 是一条细射线，近战用它就变成
+    "必须精确瞄准敌人中心才打得到"，稍微偏一点就挥空 —— 体感是「匕首没用」。
+    正确做法：独立的扇形挥击判定 `match.traceMelee()`
+    （水平距离 ≤ 2.3m + 水平夹角 ≤ 75° + 垂直差 ≤ 1.6m）。
+    ⚠️ 半角别太小：60° 时侧向偏移 1m 就打空了，75° 才符合挥刀直觉。
+21. **受击反馈不能只做声音**：`HUD.flashScreen()` 定义了但**从没被调用**，
+    而且它做的是白屏不是红屏。正确做法：
+    - `match.applyDamage()` 在本地玩家受击时发 `hurt` 事件（带 dmg）
+    - `HUD.hurtFlash(dmg)` → 屏幕边缘红色渐晕（强度随伤害）
+    - `App.addHurtShake(dmg)` + `updateHurtShake(dt)` → **3D 相机抖动**
+      （抖相机而不是抖 DOM，否则 HUD 会跟着一起抖）
+    ⚠️ 径向渐晕的椭圆半径必须 **< 100%**，用 120% 的话红色全堆在屏幕外看不见。
 
 ---
 

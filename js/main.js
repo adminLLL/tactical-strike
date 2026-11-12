@@ -21,6 +21,8 @@
     fps: 60, fpsAcc: 0, fpsCount: 0,
     spec: { yaw: 0, pitch: 0, pos: [0, 0, 0], target: null },
     freeCam: false,
+    // 受击反馈：镜头抖动状态
+    hurtShake: { t: 0, dur: 0, mag: 0, seed: 0 },
 
     /* ============================================================
        启动
@@ -368,6 +370,12 @@
         if (global.Audio) { if (h.head) Audio.headshot(); else Audio.hitmarker(); }
         HUD.damageNumber(h.target.pos, h.dmg, h.head);
       });
+      // 受击反馈：本地玩家被打中 → 屏幕红晕 + 镜头抖动
+      m.on('hurt', (hu) => {
+        if (hu.target !== m.local) return;
+        HUD.hurtFlash(hu.dmg);
+        this.addHurtShake(hu.dmg);
+      });
       m.on('kill', (k) => {
         if (k.attacker === m.local) {
           if (global.Audio) { if (k.part === 'head') Audio.headshot(); else Audio.hitmarker(); }
@@ -559,6 +567,49 @@
     },
 
     /* ============================================================
+       受击反馈（红屏 + 镜头抖动）
+       ============================================================ */
+
+    /** 触发一次镜头抖动，强度随伤害增加 */
+    addHurtShake(dmg) {
+      const s = this.hurtShake;
+      const mag = Math.min(1, Math.max(0.18, (dmg || 10) / 45));
+      // 取更强的一次（连续受击时叠加，不覆盖成更弱的）
+      if (mag >= s.mag || s.t <= 0) {
+        s.mag = mag;
+        s.dur = 0.26 + mag * 0.16;
+        s.t = s.dur;
+        s.seed = Math.random() * 1000;
+      }
+    },
+
+    /** 每帧推进抖动，返回本帧的相机偏移量 */
+    updateHurtShake(dt) {
+      const s = this.hurtShake;
+      const zero = { px: 0, py: 0, pz: 0, yaw: 0, pitch: 0, roll: 0 };
+      if (s.t <= 0) { s.mag = 0; return zero; }
+      s.t -= dt;
+      if (s.t <= 0) { s.mag = 0; return zero; }
+      // 衰减曲线：开始最猛，快速衰减
+      const k = s.t / s.dur;
+      const decay = k * k;
+      const amp = s.mag * decay;
+      // 高频噪声（用时间驱动，不用随机数，保证平滑）
+      const t = (s.dur - s.t) * 47 + s.seed;
+      const nx = Math.sin(t * 1.7) * Math.sin(t * 0.61);
+      const ny = Math.sin(t * 2.13 + 1.7) * Math.sin(t * 0.47);
+      const nz = Math.sin(t * 1.31 + 3.1) * Math.sin(t * 0.83);
+      return {
+        px: nx * amp * 0.055,
+        py: ny * amp * 0.045,
+        pz: nz * amp * 0.020,
+        yaw: nx * amp * 0.012,
+        pitch: ny * amp * 0.016,
+        roll: nz * amp * 0.020
+      };
+    },
+
+    /* ============================================================
        渲染
        ============================================================ */
     render(dt) {
@@ -575,11 +626,13 @@
         const bobY = Math.abs(Math.cos(local.bob * 2)) * 0.028 * local.bobAmount;
         const land = local.landDip;
         const zoom = local.scoped ? (local.weapon().scope ? local.weapon().scope.fov : Menu.settings.fov) : Menu.settings.fov;
+        // 受击镜头抖动：作用在 3D 相机上（HUD 不跟着抖）
+        const sh = this.updateHurtShake(dt);
         cam = {
-          pos: [eye[0] + bobX, eye[1] + bobY - land, eye[2]],
-          yaw: local.yaw,
-          pitch: local.pitch + local.recoilPitch,
-          roll: (local.landDip * 0.6) + (local.onGround ? 0 : 0),
+          pos: [eye[0] + bobX + sh.px, eye[1] + bobY - land + sh.py, eye[2] + sh.pz],
+          yaw: local.yaw + sh.yaw,
+          pitch: local.pitch + local.recoilPitch + sh.pitch,
+          roll: (local.landDip * 0.6) + (local.onGround ? 0 : 0) + sh.roll,
           fov: zoom
         };
       } else {

@@ -14,13 +14,15 @@
     lastHp: 100,
     killCardTimer: 0,
     dmgNumbers: [],
+    hurtFlashLevel: 0,      // 受击红屏当前强度 0~1
+    hurtFlashTimer: 0,      // 受击后保持不衰减的计时
 
     init() {
       const ids = ['hp-val', 'ap-val', 'money-val', 'equip-val', 'ammo-clip', 'ammo-reserve',
         'weapon-name', 'round-timer', 'score-t', 'score-ct', 'alive-t', 'alive-ct',
         'killfeed', 'banner', 'radar', 'fps-meter', 'grenade-row', 'hitmarker',
         'freeze-hint', 'damage-indicators', 'hud', 'killcam-overlay', 'crosshair',
-        'respawn-hint', 'respawn-sec', 'dmg-numbers'];
+        'respawn-hint', 'respawn-sec', 'dmg-numbers', 'hurt-vignette'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -46,6 +48,7 @@
       this.updateRadar(match, local);
       this.updateBanner(dt);
       this.updateHitmarker(dt);
+      this.updateHurtFlash(dt);
       this.updateDamage(dt, local);
       this.updateRespawn(match, local);
       // 击杀信息卡自动隐藏
@@ -437,6 +440,32 @@
       div.style.opacity = '0.9';
       box.appendChild(div);
       setTimeout(() => div.remove(), 1200);
+    },
+
+    /** 受击红屏：屏幕四周泛红，强度随伤害增加，随后自动淡出 */
+    hurtFlash(dmg) {
+      const el = this.el['hurt-vignette'];
+      if (!el) return;
+      const d = Math.min(1, Math.max(0, (dmg || 10) / 45));
+      // 连续受击时取更强的一次，不覆盖成更弱的
+      if (d >= this.hurtFlashLevel) {
+        this.hurtFlashLevel = d;
+        this.hurtFlashTimer = 0.55;
+      }
+      el.style.opacity = String(this.hurtFlashLevel);
+    },
+
+    updateHurtFlash(dt) {
+      const el = this.el['hurt-vignette'];
+      if (!el) return;
+      if (this.hurtFlashTimer > 0) {
+        this.hurtFlashTimer -= dt;
+        if (this.hurtFlashTimer <= 0) this.hurtFlashLevel = 0;
+      } else if (this.hurtFlashLevel > 0) {
+        // 淡出：二次缓出，视觉上更柔和
+        this.hurtFlashLevel = Math.max(0, this.hurtFlashLevel - dt * 1.9);
+      }
+      el.style.opacity = this.hurtFlashLevel.toFixed(3);
     },
 
     updateDamage(dt, local) {

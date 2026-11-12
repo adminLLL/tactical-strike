@@ -38,7 +38,8 @@ const PREFIX = 'tactical-strike';
 const DELIVERABLES = [
   { from: 'dist/arsenal-demo.html', to: 'docs/deliverables/arsenal-demo.html' },
   { from: 'dist/cursor-fix-report.html', to: 'docs/deliverables/cursor-fix-report.html' },
-  { from: 'dist/fixes-report.html', to: 'docs/deliverables/fixes-report.html' }
+  { from: 'dist/fixes-report.html', to: 'docs/deliverables/fixes-report.html' },
+  { from: 'dist/feedback-report.html', to: 'docs/deliverables/feedback-report.html' }
 ];
 
 /* =============== 文件收集 =============== */
