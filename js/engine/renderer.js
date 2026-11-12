@@ -352,45 +352,57 @@ void main(){
     const pos = [], nrm = [], uv = [], lay = [], lit = [], idx = [];
     let vbase = 0;
 
+    // 六个面各自的轴映射：u 轴 × v 轴 = 面法线（保证外侧是正面，不会被背面剔除）
+    //   na=法线轴  ns=法线符号  ua=u轴  va=v轴  uva/uvb=贴图用的两个切向轴
     const faces = [
-      { n: [0, 0, 1] }, { n: [0, 0, -1] }, { n: [1, 0, 0] },
-      { n: [-1, 0, 0] }, { n: [0, 1, 0] }, { n: [0, -1, 0] }
+      { na: 2, ns: 1, ua: 0, va: 1, uva: 0, uvb: 1 },   // +z
+      { na: 2, ns: -1, ua: 1, va: 0, uva: 0, uvb: 1 },  // -z
+      { na: 0, ns: 1, ua: 1, va: 2, uva: 2, uvb: 1 },   // +x
+      { na: 0, ns: -1, ua: 2, va: 1, uva: 2, uvb: 1 },  // -x
+      { na: 1, ns: 1, ua: 2, va: 0, uva: 0, uvb: 2 },   // +y（顶面）
+      { na: 1, ns: -1, ua: 0, va: 2, uva: 0, uvb: 2 }   // -y（底面）
     ];
-    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+
+    // 大面细分：地面这种 68×54 的单个四边形只有 4 个顶点，
+    // 顶点 AO / 雾距离都只能从四角插值（角落贴着墙 → 整块地面被压暗）。
+    const SEG_MAX = 12;   // 每个方向最多 12 段
+    const SEG_LEN = 6;    // 每段约 6 米
 
     for (const b of boxes) {
       const layer = R.layer[b.layer] !== undefined ? R.layer[b.layer] : R.layer.sand_wall;
       const sc = b.uvScale || 2;
-      const hx = b.s[0] / 2, hy = b.s[1] / 2, hz = b.s[2] / 2;
+      const h = [b.s[0] / 2, b.s[1] / 2, b.s[2] / 2];
       for (const f of faces) {
         const start = vbase;
-        for (let i = 0; i < 4; i++) {
-          let px, py, pz, au, av;
-          if (f.n[1] !== 0) {
-            px = b.p[0] + corners[i][0] * hx;
-            py = b.p[1] + f.n[1] * hy;
-            pz = b.p[2] + corners[i][2] * hz;
-            au = px; av = pz;
-          } else if (f.n[0] !== 0) {
-            px = b.p[0] + f.n[0] * hx;
-            py = b.p[1] + corners[i][1] * hy;
-            pz = b.p[2] + corners[i][2] * hz;
-            au = pz; av = py;
-          } else {
-            px = b.p[0] + corners[i][0] * hx;
-            py = b.p[1] + corners[i][1] * hy;
-            pz = b.p[2] + f.n[2] * hz;
-            au = px; av = py;
+        const fn = [0, 0, 0];
+        fn[f.na] = f.ns;
+        const segU = Math.max(1, Math.min(SEG_MAX, Math.ceil(2 * h[f.ua] / SEG_LEN)));
+        const segV = Math.max(1, Math.min(SEG_MAX, Math.ceil(2 * h[f.va] / SEG_LEN)));
+        for (let iv = 0; iv <= segV; iv++) {
+          for (let iu = 0; iu <= segU; iu++) {
+            const cu = (iu / segU) * 2 - 1;
+            const cv = (iv / segV) * 2 - 1;
+            const p3 = [0, 0, 0];
+            p3[f.na] = b.p[f.na] + f.ns * h[f.na];
+            p3[f.ua] = b.p[f.ua] + cu * h[f.ua];
+            p3[f.va] = b.p[f.va] + cv * h[f.va];
+            pos.push(p3[0], p3[1], p3[2]);
+            nrm.push(fn[0], fn[1], fn[2]);
+            uv.push(p3[f.uva] / sc, p3[f.uvb] / sc);
+            lay.push(layer);
+            const ao = computeAO(p3[0], p3[1], p3[2], boxes, b);
+            lit.push(ao, ao, ao);
           }
-          pos.push(px, py, pz);
-          nrm.push(f.n[0], f.n[1], f.n[2]);
-          uv.push(au / sc, av / sc);
-          lay.push(layer);
-          const ao = computeAO(px, py, pz, boxes, b);
-          lit.push(ao, ao, ao);
         }
-        idx.push(start, start + 1, start + 2, start, start + 2, start + 3);
-        vbase += 4;
+        const row = segU + 1;
+        for (let iv = 0; iv < segV; iv++) {
+          for (let iu = 0; iu < segU; iu++) {
+            const a = start + iv * row + iu;
+            const c = a + 1, d = a + row, e = d + 1;
+            idx.push(a, c, e, a, e, d);
+          }
+        }
+        vbase += row * (segV + 1);
       }
     }
 

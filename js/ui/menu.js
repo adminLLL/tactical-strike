@@ -43,6 +43,10 @@
         roomMaxP: document.getElementById('room-maxp'),
         roomDiff: document.getElementById('room-diff'),
         roomRounds: document.getElementById('room-rounds'),
+        roomGameMode: document.getElementById('room-gamemode'),
+        roomKillTarget: document.getElementById('room-killtarget'),
+        roomRoundsField: document.getElementById('room-rounds-field'),
+        roomKillField: document.getElementById('room-kill-field'),
         teamT: document.getElementById('team-t-list'),
         teamCT: document.getElementById('team-ct-list'),
         tCount: document.getElementById('t-count'),
@@ -189,16 +193,18 @@
         ? ('局域网房间 · ' + (room.isHost ? '主机' : '客户端'))
         : '本地房间（离线）';
 
-      const max = room.settings.maxPlayers || 5;
-      el.lobbyMax.textContent = max * 2;
+      const capT = room.teamCap('T');
+      const capCT = room.teamCap('CT');
+      el.lobbyMax.textContent = room.totalCap();
       el.lobbyCount.textContent = room.players.length;
 
       // 队伍槽位
       const renderTeam = (team, target) => {
         const list = room.players.filter(p => p.team === team);
+        const cap = room.teamCap(team);
         const box = el[team === 'T' ? 'teamT' : 'teamCT'];
         box.innerHTML = '';
-        for (let i = 0; i < max; i++) {
+        for (let i = 0; i < cap; i++) {
           const p = list[i];
           const li = document.createElement('li');
           if (!p) {
@@ -218,7 +224,7 @@
           box.appendChild(li);
         }
         const count = el[team === 'T' ? 'tCount' : 'ctCount'];
-        if (count) count.textContent = list.length + '/' + max;
+        if (count) count.textContent = list.length + '/' + cap;
       };
       renderTeam('T', el.teamT);
       renderTeam('CT', el.teamCT);
@@ -229,9 +235,15 @@
       // 房间设置
       if (el.roomFF) el.roomFF.checked = !!room.settings.friendlyFire;
       if (el.roomAutoFill) el.roomAutoFill.checked = room.settings.autoFill !== false;
-      if (el.roomMaxP) el.roomMaxP.value = String(room.settings.maxPlayers || 5);
+      if (el.roomMaxP) el.roomMaxP.value = String(room.totalCap());
       if (el.roomDiff) el.roomDiff.value = room.settings.botDifficulty || 'normal';
       if (el.roomRounds) el.roomRounds.value = String(room.settings.maxRounds || 16);
+      if (el.roomGameMode) el.roomGameMode.value = room.settings.gameMode === 'tdm' ? 'tdm' : 'bomb';
+      if (el.roomKillTarget) el.roomKillTarget.value = String(room.settings.killTarget || 30);
+      // 团队竞技显示「获胜杀敌数」，爆破显示「回合数」
+      const isTDM = room.settings.gameMode === 'tdm';
+      if (el.roomRoundsField) el.roomRoundsField.classList.toggle('hidden', isTDM);
+      if (el.roomKillField) el.roomKillField.classList.toggle('hidden', !isTDM);
       if (el.roomMapName) {
         const m = MAPS.get(room.mapId);
         el.roomMapName.textContent = m ? (m.name + ' · ' + m.tag) : '';
@@ -245,7 +257,9 @@
       }
       const humans = room.players.filter(p => !p.bot);
       const allReady = humans.length > 0 && humans.every(p => p.ready || p.id === room.localId);
+      const gmName = room.settings.gameMode === 'tdm' ? '团队竞技' : '爆破';
       el.lobbyInfo.textContent = '房间模式：' + (room.mode === 'lan' ? '局域网' : '本地') +
+        ' · ' + gmName +
         ' · 真人 ' + humans.length + ' 人 + Bot ' + (room.players.length - humans.length) + ' 个' +
         (allReady ? ' · 已准备' : ' · 等待开始');
 
@@ -384,6 +398,8 @@
       bindRoomSel('room-maxp', 'maxPlayers', 'int');
       bindRoomSel('room-diff', 'botDifficulty', 'str');
       bindRoomSel('room-rounds', 'maxRounds', 'int');
+      bindRoomSel('room-gamemode', 'gameMode', 'str');
+      bindRoomSel('room-killtarget', 'killTarget', 'int');
       const bindRoomChk = (id, key) => {
         const el = document.getElementById(id);
         if (!el) return;

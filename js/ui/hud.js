@@ -17,7 +17,8 @@
       const ids = ['hp-val', 'ap-val', 'money-val', 'equip-val', 'ammo-clip', 'ammo-reserve',
         'weapon-name', 'round-timer', 'score-t', 'score-ct', 'alive-t', 'alive-ct',
         'killfeed', 'banner', 'radar', 'fps-meter', 'grenade-row', 'hitmarker',
-        'freeze-hint', 'damage-indicators', 'hud', 'killcam-overlay', 'crosshair'];
+        'freeze-hint', 'damage-indicators', 'hud', 'killcam-overlay', 'crosshair',
+        'respawn-hint', 'respawn-sec'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -44,7 +45,20 @@
       this.updateBanner(dt);
       this.updateHitmarker(dt);
       this.updateDamage(dt, local);
+      this.updateRespawn(match, local);
       if (this.el.fps) this.el.fps.textContent = (fps | 0) + ' FPS';
+    },
+
+    /** 团队竞技：阵亡后显示复活倒计时 */
+    updateRespawn(match, local) {
+      const el = this.el['respawn-hint'];
+      if (!el) return;
+      const show = match.mode === 'tdm' && !!local && !local.alive;
+      el.classList.toggle('hidden', !show);
+      if (show && this.el['respawn-sec']) {
+        const left = Math.max(0, Math.ceil(match.respawnDelay - local.deadTime));
+        this.el['respawn-sec'].textContent = left;
+      }
     },
 
     updateStats(match, local) {
@@ -102,7 +116,13 @@
     updateTimer(match) {
       let t = '';
       let warn = false;
-      if (match.phase === 'freeze') t = '购买 ' + Math.ceil(match.phaseTimer);
+      if (match.mode === 'tdm') {
+        // 团队竞技：显示目标击杀数与本方进度
+        const mine = (match.local ? match.local.team : 'T');
+        const cur = match.score[mine] || 0;
+        t = '目标 ' + match.killTarget + ' 杀';
+        warn = cur >= match.killTarget - 5;
+      } else if (match.phase === 'freeze') t = '购买 ' + Math.ceil(match.phaseTimer);
       else if (match.phase === 'live') {
         if (match.bomb.planted) {
           t = Math.max(0, match.bomb.timer).toFixed(1);

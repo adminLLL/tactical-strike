@@ -26,6 +26,11 @@
     this.round = 0;
     this.maxRounds = opts.maxRounds || 16;
     this.lossStreak = { T: 0, CT: 0 };
+    // 比赛模式：bomb（爆破，占点拆弹）| tdm（团队竞技，杀敌数获胜）
+    this.mode = opts.mode === 'tdm' ? 'tdm' : 'bomb';
+    this.killTarget = opts.killTarget || 30;     // 团队竞技：获胜所需击杀数
+    this.respawnDelay = opts.respawnDelay || 5; // 团队竞技：阵亡后复活秒数
+    this.spawnCursor = { T: 0, CT: 0 };
     this.bomb = {
       planted: false, pos: null, timer: 0, carrier: null,
       plantProgress: 0, planter: null, defuseProgress: 0, defuser: null,
@@ -130,7 +135,86 @@
     this.round = 0;
     this.score.T = 0; this.score.CT = 0;
     this.lossStreak.T = 0; this.lossStreak.CT = 0;
+    if (this.mode === 'tdm') { this.startTeamDeathmatch(); return; }
     this.nextRound();
+  };
+
+  /* ---------------- 团队竞技（TDM）---------------- */
+
+  /** 开局：全员就位直接开战。没有回合阶段机，购枪时间无限（随时可开购买菜单） */
+  Match.prototype.startTeamDeathmatch = function () {
+    this.phase = PHASE.live;
+    this.phaseTimer = 0;
+    for (const e of this.entities) {
+      this.resetEntityForTDM(e);
+      e.money = 16000;              // 团队竞技：开局资金充足，随时可买满装备
+      if (e.isBot) this.botBuy(e);
+    }
+    this.emit('phase', { phase: this.phase, round: this.round });
+    this.emit('banner', {
+      title: '团队竞技',
+      sub: '先取得 ' + this.killTarget + ' 次击杀获胜 · 阵亡 ' + this.respawnDelay +
+        ' 秒后复活 · 随时可购枪',
+      dur: 4.5
+    });
+  };
+
+  /** 重置实体到出生点（保留金钱 / 护甲 / 手雷，武器重置为默认手枪） */
+  Match.prototype.resetEntityForTDM = function (e) {
+    const team = e.team;
+    const spawns = this.map.spawns[team];
+    if (!spawns || !spawns.length) return;
+    // 轮流使用出生点，避免多人叠在一起
+    this.spawnCursor[team] = ((this.spawnCursor[team] || 0) + 1) % spawns.length;
+    const sp = spawns[this.spawnCursor[team]];
+    e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[1];
+    e.vel[0] = e.vel[1] = e.vel[2] = 0;
+    e.health = 100;
+    e.alive = true; e.deadTime = 0;
+    e.yaw = team === 'T' ? 0 : Math.PI;
+    e.pitch = 0;
+    e.recoilPitch = 0; e.recoilYaw = 0; e.spread = 0;
+    e.fireTimer = 0; e.reloading = 0; e.deployTimer = 0;
+    e.scoped = false; e.zoom = 1; e.flash = 0;
+    e.damagedBy = new Map();
+    e.hasBomb = false; e.hasDefuse = false;
+    e.keepLoadout = false;
+    // 武器重置为默认手枪 + 刀
+    e.weapons = {};
+    e.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
+    const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
+    if (dp) { e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve }; e.slot = 2; }
+    else e.slot = 3;
+  };
+
+  /** 阵亡超过复活时间后重新出生 */
+  Match.prototype.updateRespawn = function () {
+    for (const e of this.entities) {
+      if (e.alive) continue;
+      if (e.deadTime < this.respawnDelay) continue;
+      this.resetEntityForTDM(e);
+      this.emit('respawn', { entity: e, team: e.team });
+      if (e.isBot) this.botBuy(e);
+    }
+  };
+
+  /** 任意一队达到目标击杀数即获胜 */
+  Match.prototype.checkTDMWin = function () {
+    if (this.phase === PHASE.over) return;
+    if (this.score.T >= this.killTarget) this.finishTeamDeathmatch('T');
+    else if (this.score.CT >= this.killTarget) this.finishTeamDeathmatch('CT');
+  };
+
+  Match.prototype.finishTeamDeathmatch = function (winner) {
+    if (this.phase === PHASE.over) return;
+    this.phase = PHASE.over;
+    this.emit('banner', {
+      title: (winner === 'T' ? 'T 方' : 'CT 方') + ' 获胜',
+      sub: this.score.T + ' : ' + this.score.CT + ' 击杀',
+      dur: 8, color: winner === 'T' ? '#e0a03a' : '#6cb6f0'
+    });
+    this.emit('roundend', { winner, reason: '达成目标击杀数' });
+    this.emit('sfx', { name: winner === (this.local ? this.local.team : 'T') ? 'win' : 'lose' });
   };
 
   Match.prototype.nextRound = function () {
@@ -235,8 +319,10 @@
   Match.prototype.update = function (dt, input) {
     this.time += dt;
 
-    // 阶段计时
-    if (this.phase === PHASE.freeze) {
+    // 阶段计时（团队竞技没有回合阶段机，始终处于 live）
+    if (this.mode === 'tdm') {
+      this.phase = PHASE.live;
+    } else if (this.phase === PHASE.freeze) {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
         this.phase = PHASE.live;
@@ -325,7 +411,10 @@
     }
 
     // 胜负判定
-    if (this.phase === PHASE.live) this.checkWinConditions();
+    if (this.mode === 'tdm') {
+      this.updateRespawn();
+      this.checkTDMWin();
+    } else if (this.phase === PHASE.live) this.checkWinConditions();
   };
 
   Match.prototype.applyLocalInput = function (e, input) {
@@ -485,6 +574,8 @@
       const reward = w ? WEAPONS.killReward(w) : 300;
       attacker.money = Math.min(16000, attacker.money + reward);
       attacker.kills++;
+      // 团队竞技：队伍击杀数累加
+      if (this.mode === 'tdm') this.score[attacker.team]++;
       // 助攻
       for (const [id, dmg] of victim.damagedBy) {
         if (id === attacker.id) continue;
@@ -540,6 +631,7 @@
 
   /* ---------------- 炸弹 ---------------- */
   Match.prototype.updateBombInteraction = function (e, dt) {
+    if (this.mode === 'tdm') return;   // 团队竞技没有炸弹
     // 安放
     if (e.team === 'T' && e.hasBomb) {
       const site = this.siteAt(e.pos);
@@ -634,7 +726,8 @@
 
   /* ---------------- Bot 购买策略 ---------------- */
   Match.prototype.botBuy = function (e) {
-    if (this.phase !== PHASE.freeze) return;
+    // 团队竞技随时可以买枪（购枪时间无限）
+    if (this.mode !== 'tdm' && this.phase !== PHASE.freeze) return;
     if (!e.alive) return;
     const money = e.money;
     const buy = (id) => {

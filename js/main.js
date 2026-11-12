@@ -257,9 +257,9 @@
 
     addBot(team) {
       if (!this.room) return;
-      const max = this.room.settings.maxPlayers || 5;
+      const cap = this.room.teamCap(team);
       const n = this.room.players.filter(p => p.team === team).length;
-      if (n >= max) return;
+      if (n >= cap) return;
       this.room.addBot(team);
       Menu.renderRoom(this.room);
       if (global.Audio) Audio.play('ui');
@@ -311,7 +311,9 @@
         maxRounds: rs.maxRounds || 16,
         difficulty: rs.botDifficulty || Menu.settings.botDifficulty || 'normal',
         friendlyFire: rs.friendlyFire !== undefined ? !!rs.friendlyFire : !!Menu.settings.ff,
-        buyTime: rs.buyTime || 15
+        buyTime: rs.buyTime || 15,
+        mode: rs.gameMode === 'tdm' ? 'tdm' : 'bomb',
+        killTarget: rs.killTarget || 30
       });
       m.audio = global.Audio;
       this.match = m;
@@ -322,18 +324,18 @@
         room.players.find(p => p.id === room.localId).team : 'T';
       const local = m.addLocal(localTeam, '玩家');
 
-      // Bot
-      const wanted = { T: 0, CT: 0 };
+      // Bot —— 沿用房间里分配好的随机昵称
+      const botNames = { T: [], CT: [] };
       if (room) {
         for (const p of room.players) {
-          if (p.bot) wanted[p.team]++;
+          if (p.bot) botNames[p.team].push(p.name);
         }
       } else {
-        wanted.T = 4; wanted.CT = 5;
+        for (let i = 0; i < 4; i++) botNames.T.push('T_Bot_' + (i + 1));
+        for (let i = 0; i < 5; i++) botNames.CT.push('CT_Bot_' + (i + 1));
       }
-      const diff = Menu.settings.botDifficulty || 'normal';
-      for (let i = 0; i < wanted.T; i++) m.addBot('T', 'T_Bot_' + (i + 1));
-      for (let i = 0; i < wanted.CT; i++) m.addBot('CT', 'CT_Bot_' + (i + 1));
+      for (const n of botNames.T) m.addBot('T', n);
+      for (const n of botNames.CT) m.addBot('CT', n);
 
       // 事件
       m.on('banner', (b) => HUD.banner(b.title, b.sub, b.color, b.dur));

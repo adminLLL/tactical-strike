@@ -11,6 +11,20 @@
 
   const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
+  /* ---------------- 房间参数常量 ---------------- */
+  const MIN_PLAYERS = 2;        // 最少人数（总人数）
+  const MAX_PLAYERS = 16;       // 最多人数（总人数）
+  const DEFAULT_PLAYERS = 10;   // 默认人数（总人数）
+
+  /* ---------------- Bot 昵称池 ---------------- */
+  const BOT_NAMES = [
+    '孤狼', '疾风', '雷霆', '寒霜', '磐石', '烈焰', '破晓', '暗夜', '游龙', '断罪',
+    '幽灵', '钢铁', '白鲨', '猎鹰', '毒蛇', '赤焰', '寒鸦', '狂澜', '银翼', '黑曜',
+    'Fatale', 'Blaze', 'Viper', 'Cypher', 'Reaper', 'Nomad', 'Havoc', 'Drift',
+    'Sable', 'Onyx', 'Raven', 'Kestrel', 'Talon', 'Aegis', 'Banshee', 'Ronin',
+    'Pixel', 'Vector', 'Zenith', 'Quartz', 'Nimbus', 'Torrent', 'Mirage', 'Cobalt'
+  ];
+
   function randomCode(n) {
     let s = '';
     for (let i = 0; i < (n || 6); i++) s += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
@@ -27,7 +41,11 @@
     this.players = [];                        // {id,name,team,bot,ready,score,ping}
     this.settings = Object.assign({
       maxRounds: 16, botDifficulty: 'normal', friendlyFire: false,
-      timeLimit: 115, buyTime: 15, maxPlayers: 5, autoFill: true
+      timeLimit: 115, buyTime: 15,
+      maxPlayers: DEFAULT_PLAYERS,            // 总人数（2~16）
+      autoFill: true,
+      gameMode: 'bomb',                       // bomb（爆破）| tdm（团队竞技）
+      killTarget: 30                          // 团队竞技获胜杀敌数
     }, opts.settings || {});
     this.chatLog = [];
     this.botSeq = 0;
@@ -83,9 +101,31 @@
     this.botSeq++;
     return this._push({
       id: 'bot' + this.botSeq + '_' + randomCode(4),
-      name: 'Bot_' + this.botSeq,
+      name: this.pickBotName(),
       team: team || 'T', bot: true, ready: true
     });
+  };
+
+  /** 随机取一个未被占用的 Bot 昵称 */
+  Room.prototype.pickBotName = function () {
+    const used = new Set(this.players.filter(p => p.bot).map(p => p.name));
+    const free = BOT_NAMES.filter(n => !used.has(n));
+    if (!free.length) return 'Bot_' + (this.botSeq + 1);
+    return free[Math.floor(Math.random() * free.length)];
+  };
+
+  /** 保证 Bot 昵称唯一（重名时重新分配） */
+  Room.prototype.dedupeBotNames = function () {
+    const used = new Set();
+    for (const p of this.players) {
+      if (!p.bot) continue;
+      if (used.has(p.name)) {
+        const free = BOT_NAMES.filter(n =>
+          !used.has(n) && !this.players.some(q => q.bot && q !== p && q.name === n));
+        p.name = free.length ? free[Math.floor(Math.random() * free.length)] : ('Bot_' + p.id);
+      }
+      used.add(p.name);
+    }
   };
 
   Room.prototype.removePlayer = function (id) {
@@ -106,39 +146,46 @@
     return n;
   };
 
+  /** 总人数上限（2~16） */
+  Room.prototype.totalCap = function () {
+    let v = parseInt(this.settings.maxPlayers, 10);
+    if (isNaN(v)) v = DEFAULT_PLAYERS;
+    return Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, v));
+  };
+
+  /** 每队人数上限：总人数为奇数时 T 多一个位置 */
+  Room.prototype.teamCap = function (team) {
+    const total = this.totalCap();
+    return team === 'T' ? Math.ceil(total / 2) : Math.floor(total / 2);
+  };
+
   /**
    * 按空位自动补齐 Bot（两队尽量均衡；真人变少时自动回收多余 Bot）
    */
   Room.prototype.fillBots = function () {
     if (!this.settings.autoFill) return;
-    const max = Math.max(1, this.settings.maxPlayers || 5);
     // 先回收多余 Bot
     for (const team of ['T', 'CT']) {
-      const keep = Math.max(0, max - this.humansOf(team));
+      const keep = Math.max(0, this.teamCap(team) - this.humansOf(team));
       const bots = this.players.filter(p => p.bot && p.team === team);
       for (let i = bots.length - 1; i >= keep; i--) this._remove(bots[i].id, true);
     }
     // 再补齐空位
     let guard = 0;
     while (guard++ < 40) {
-      const emptyT = max - this.humansOf('T') - this.botsOf('T');
-      const emptyCT = max - this.humansOf('CT') - this.botsOf('CT');
+      const emptyT = this.teamCap('T') - this.humansOf('T') - this.botsOf('T');
+      const emptyCT = this.teamCap('CT') - this.humansOf('CT') - this.botsOf('CT');
       if (emptyT <= 0 && emptyCT <= 0) break;
       this.addBot(emptyT >= emptyCT ? 'T' : 'CT');
     }
-    this.renumberBots();
+    this.dedupeBotNames();
     this.emit('roster', this.players);
     this.broadcast({ t: 'roster', players: this.players });
   };
 
-  /** Bot 重新连续编号（删除后不留下空号） */
+  /** 兼容旧接口：保留昵称，仅保证唯一 */
   Room.prototype.renumberBots = function () {
-    const n = { T: 0, CT: 0 };
-    for (const p of this.players) {
-      if (!p.bot) continue;
-      n[p.team] = (n[p.team] || 0) + 1;
-      p.name = 'Bot_' + n[p.team];
-    }
+    this.dedupeBotNames();
   };
 
   /** 清空所有 Bot */
@@ -189,8 +236,20 @@
   };
 
   Room.prototype.setSetting = function (k, v) {
+    if (k === 'maxPlayers') {
+      let n = parseInt(v, 10);
+      if (isNaN(n)) n = DEFAULT_PLAYERS;
+      v = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, n));
+    } else if (k === 'killTarget') {
+      let n = parseInt(v, 10);
+      if (isNaN(n)) n = 30;
+      v = Math.max(5, Math.min(100, n));
+    } else if (k === 'gameMode') {
+      v = (v === 'tdm') ? 'tdm' : 'bomb';
+    }
     this.settings[k] = v;
     if (k === 'maxPlayers' || k === 'autoFill') this.fillBots();
+    this.emit('settings', this.settings);
     this.broadcast({ t: 'settings', mapId: this.mapId, settings: this.settings });
   };
 
@@ -293,6 +352,10 @@
 
   Rooms.Room = Room;
   Rooms.randomCode = randomCode;
+  Rooms.MIN_PLAYERS = MIN_PLAYERS;
+  Rooms.MAX_PLAYERS = MAX_PLAYERS;
+  Rooms.DEFAULT_PLAYERS = DEFAULT_PLAYERS;
+  Rooms.BOT_NAMES = BOT_NAMES;
 
   global.Rooms = Rooms;
 })(window);

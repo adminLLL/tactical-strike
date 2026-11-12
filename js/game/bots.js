@@ -114,6 +114,20 @@
       return;
     }
 
+    // 团队竞技：没有包点概念，改为在地图上巡游找敌
+    // （否则所有 Bot 会在唯一的中央包点挤成一团）
+    if (m.mode === 'tdm') {
+      this.tdmRoamTimer = (this.tdmRoamTimer || 0) - dt;
+      if (this.tdmRoamTimer <= 0 || !this.tdmRoamGoal) {
+        this.tdmRoamTimer = 6 + Math.random() * 8;
+        const p = NAV.randomPoint(e.pos, 28);
+        this.tdmRoamGoal = p || [0, 0, 0];
+      }
+      this.state = 'to_site';
+      this.objective = this.tdmRoamGoal;
+      return;
+    }
+
     // 炸弹已安放
     if (m.bombPlanted) {
       if (e.team === 'CT') {

@@ -29,6 +29,8 @@
 
     canBuy() {
       if (!this.entity || !this.match) return false;
+      // 团队竞技：购枪时间无限，随时可购买
+      if (this.match.mode === 'tdm') return true;
       const p = this.match.phase;
       return p === 'freeze' || p === 'warmup';
     },
@@ -93,9 +95,14 @@
         }
       }
       if (this.el.time && this.match) {
-        const left = Math.max(0, Math.ceil(this.match.phaseTimer));
-        this.el.time.textContent = this.match.phase === 'warmup' ? '练习' : (left + 's');
-        this.el.time.style.color = left <= 5 ? '#ff6b6b' : '#f0a04a';
+        if (this.match.mode === 'tdm') {
+          this.el.time.textContent = '∞';
+          this.el.time.style.color = '#8fd6a6';
+        } else {
+          const left = Math.max(0, Math.ceil(this.match.phaseTimer));
+          this.el.time.textContent = this.match.phase === 'warmup' ? '练习' : (left + 's');
+          this.el.time.style.color = left <= 5 ? '#ff6b6b' : '#f0a04a';
+        }
       }
       const cat = WEAPONS.CATEGORIES.find(c => c.id === B.category) || WEAPONS.CATEGORIES[0];
       const frag = document.createDocumentFragment();

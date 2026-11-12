@@ -330,6 +330,9 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #freeze-hint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 13px; color: #cfd7e2; text-shadow: 0 2px 8px #000; }
 #freeze-hint b { color: #f0a04a; }
 
+#respawn-hint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 14px; color: #d8b4b4; text-shadow: 0 2px 8px #000; letter-spacing: .08em; }
+#respawn-hint b { color: #ff7a7a; font-size: 19px; font-weight: 500; }
+
 #damage-indicators { position: absolute; inset: 0; }
 #damage-indicators .dmg {
   position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px;

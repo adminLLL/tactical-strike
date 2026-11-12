@@ -17,9 +17,12 @@
 | 图形 | 自研 WebGL2 渲染器（无 three.js 等引擎） |
 | 资源 | **全部代码生成**——贴图、地图、音效均由运行时程序化生成，无任何图片/音频文件 |
 | 运行方式 | 双击 `index.html`（file:// 已实测可玩）；或 `node server/relay.js` 起服务 |
-| 代码量 | ~7600 行（js/ 5500 + server/ 230 + test/ 1100 + html/css 680） |
-| 测试 | `node test/smoke.js` 71 项断言；真实 Edge 无头端到端验证 0 报错 |
+| 代码量 | ~8500 行（js/ 6300 + server/ 230 + test/ 1400 + html/css 700） |
+| 测试 | `node test/smoke.js` 90+ 项断言；真实 Edge 无头端到端验证 0 报错 |
 | 目标性能 | 1080p 60 FPS，实测每帧 JS ≈ 1.3ms 渲染 + 3.5ms 逻辑 |
+| 地图 | **4 张**：荒漠据点 / 运河货场 / 绿洲要塞 / 冰封禁区（Ice World，炸弹点在正中） |
+| 模式 | **2 种**：爆破（MR8 回合制）/ 团队竞技（杀敌数获胜 + 5 秒复活 + 无限购枪） |
+| 房间人数 | 总人数 2~16，默认 10；Bot 使用随机昵称 |
 | 当前完成度 | 单机玩法 **基本完整**；局域网联机 **传输层/房间层/协议/中继服务器已完成**，主机权威同步待做 |
 
 ---
@@ -220,9 +223,33 @@ warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合
 - **行为**：分站推进（`chooseSite` + `scatter` 避免挤一起）、停下射击提高精度、A* 寻路、卡住自动绕行、**会安放与拆除 C4**
 
 ### 3.7 房间系统（`js/net/room.js`）
-- `Room.fillBots()`：按 `maxPlayers` 补满 → 真人减少时先回收多余 Bot 再补空位 → Bot 重新连续编号
+- **总人数语义**：`settings.maxPlayers` 是**总人数**（2~16，默认 10），不是每队人数。
+  - `Room.prototype.totalCap()` → 钳制后的总人数
+  - `Room.prototype.teamCap(team)` → 每队上限（奇数总数时 T 多一个位置）
+- **Bot 随机命名**：`BOT_NAMES` 是 48 个中英混排昵称池；`pickBotName()` 取未占用的随机昵称，
+  `dedupeBotNames()` 保证同房间内不重名。
+- `Room.fillBots()`：按 `teamCap` 补满 → 真人减少时先回收多余 Bot 再补空位 → Bot 重新分配昵称
 - 设置项：`maxRounds` / `botDifficulty` / `friendlyFire` / `buyTime` / `maxPlayers` / `autoFill`
+  / `gameMode`（bomb | tdm）/ `killTarget`
 - 事件：`roster` / `chat` / `map` / `settings`
+
+### 3.8 团队竞技模式（TDM）
+模式开关在 `Match` 构造参数 `opts.mode`（`'bomb'` 默认 / `'tdm'`），另有
+`opts.killTarget`（获胜杀敌数，默认 30）与 `opts.respawnDelay`（复活秒数，默认 5）。
+
+| 差异点 | 爆破 | 团队竞技 |
+|---|---|---|
+| 阶段机 | warmup→freeze→live→end 循环 | **无阶段机**，`update()` 里恒为 `live` |
+| 炸弹 | 分配炸弹、可安放可拆除 | `updateBombInteraction()` 直接 return，**不分配炸弹** |
+| 购枪时间 | `freeze` 阶段 15 秒 | **无限**：`BUYMENU.canBuy()` 在 tdm 下恒为 true |
+| 阵亡 | 本回合不再复活 | `updateRespawn()` → 满 5 秒后 `resetEntityForTDM()` 复活 |
+| 计分 | `score` = 回合分 | `score` = **队伍击杀数**（`onKill` 里累加） |
+| 胜负 | `checkWinConditions()` | `checkTDMWin()`：任一队 `score >= killTarget` |
+| 初始资金 | $800 | $16000 |
+| Bot 行为 | 占点 / 守包 | **地图游走**（`bots.js` 里 `m.mode === 'tdm'` 分支，每 6~14 秒换一个随机路点） |
+
+**复活规则**：保留金钱 / 护甲 / 手雷，武器重置为默认手枪（格洛克或 USP-S）+ 刀，
+出生点轮流取（`spawnCursor`）避免多人叠在一起。
 
 ---
 
@@ -300,6 +327,11 @@ my_tex(ctx) {
 | Bot 难度参数 | `js/game/bots.js` 顶部 `DIFF` |
 | C4 杀伤半径 | `js/game/match.js` 的 `explodeBomb()` 里 `RADIUS` |
 | 经济数值 | `js/game/match.js` 的 `endRound()` / `botBuy()` |
+| 团队竞技获胜杀敌数 / 复活秒数 | `js/game/match.js` 的 `killTarget` / `respawnDelay`（房间里也能改） |
+| 房间人数上下限 | `js/net/room.js` 的 `MIN_PLAYERS` / `MAX_PLAYERS` / `DEFAULT_PLAYERS` |
+| Bot 昵称池 | `js/net/room.js` 的 `BOT_NAMES` |
+| 地图光照（**容易踩坑**） | `js/game/maps.js` 每张图的 `env`。渲染器是 `light = ambient + sunColor*(ndl*0.9+0.12)`，
+  **平铺地面正对太阳时系数超过 1.3 就会把地面打爆成纯白**，新地图调光照要压到 ~0.9 |
 
 ---
 
@@ -335,12 +367,13 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | 命令 | 作用 | 期望结果 |
 |---|---|---|
 | `node tools/syntax-check.js` | 全量语法检查 | 全部通过 |
-| `node test/smoke.js` | 逻辑冒烟测试（71 断言） | 「全部通过 ✅」 |
+| `node test/smoke.js` | 逻辑冒烟测试（90+ 断言） | 「全部通过 ✅」 |
 | `node test/navdiag.js` | 三图导航连通性 + 路点高度错位诊断 | 56/56、75/75、66/66，「高度错位：无」 |
 | `node test/waypoint-diag.js` | 197 个路点全量高度审计 + Bot 行走仿真 | 「高度问题 0 个 / 实际走不到 0 个」 |
 | `node test/botdiag.js` | Bot 行为质量与模拟性能 | 每图有击杀、回合推进 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
+| `node tools/pngsample.js <截图.png>` | 采样截图像素颜色（排查渲染问题用） | — |
 
 也可以用 npm 脚本：`npm test` / `npm run test:nav` / `npm run test:browser` / `npm run lint`。
 
@@ -373,7 +406,8 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 | **局域网联机主体** | 传输层 / 房间层 / 协议 / 中继服务器**已完成并测通**；但**主机权威状态同步与客户端插值没做**——两个客户端能建房间、能聊天，但还打不了对方 | 实现 `state` / `input` 消息的收发与插值；`Match` 已经预留 `entities` 状态导出位 |
 | Bot 高级行为 | 规则式战术，没有声音定位、没有烟幕规避、没有丢雷预判 | 可在 `bots.js` 的 `decide()` 里扩展 |
 | 角色模型 | 方块低多边形风格 | 可换更精细的程序化模型 |
-| 地图 | 3 张 | `maps.js` 里按 §4.2 的套路加 |
+| 地图 | 4 张（荒漠 / 运河 / 绿洲 / 冰封禁区） | `maps.js` 里按 §4.2 的套路加 |
+| 团队竞技的联机 | 模式逻辑已完整实现并测通，但**只在本地/单机跑过**——联机同步本身还没做（见上一行） | 等主机权威同步落地后，模式层无需再改 |
 | 观战 | 死亡后自动切到队友视角 | 可加自由观察/自由摄像机 |
 
 ### 7.2 已知小瑕疵（不影响玩）
@@ -402,6 +436,16 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 11. **测试文件是 CRLF 换行**：用 Python 做字符串补丁时要先 `replace('\r\n','\n')` 归一化再写回，否则补丁匹配不上。
 12. **不要写随机性断言**：Bot 是否相遇取决于随机选点，写死断言会间歇性失败。要么放宽，要么构造确定性场景（如两 Bot 在开阔处正对放置）。
 13. **路点高度必须等于可站立面高度**：早期 `navdiag` 用「路点上方 1.25m 的盒子是否碰到任何碰撞体」判断是否卡在障碍里 —— 站在台阶上的路点**必然蹭到相邻高一级台阶**，导致 11 个假报警。正确判据是「声明的 y 是否等于中心柱上顶面不高于 y+0.46 的那一层」。已修正为「高度错位」判据。
+14. **关卡几何的六个面，绕序必须与法线一致**：早期 `renderer.js` 的 `buildLevel()` 里
+    `corners[i][2]` 越界（`corners` 只有 2 个分量）→ **顶/底面与 ±x 面算出 NaN 顶点，整面被丢弃**；
+    同时只有 +z 面的绕序正确，其余五面朝内被背面剔除。
+    **后果：整个地面和所有 X 朝向的墙从来没有被绘制过，玩家看到的"地板"其实是天空的底色**
+    （交接截图里那片没有纹理的纯色地面就是它）。
+    修复要点：
+    - 逐面指定「u 轴 × v 轴 = 面法线」，保证外侧是正面、不被剔除
+    - 大面（地面 68×54）必须细分，否则顶点 AO / 雾距离只能从地图四角插值，整块地面被压暗
+    - 排查这类问题时，**别相信"看起来像地面"的颜色**——用 `tools/pngsample.js` 采样像素，
+      若像素值恰好等于 `skyBottom` 就说明那是天空而不是地面
 
 ---
 

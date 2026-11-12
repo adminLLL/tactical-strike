@@ -108,7 +108,7 @@ function check(name, cond, extra) {
   else { failures++; console.log('  ✗ ' + name + (extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); }
 }
 
-const { MAPS, Match, COL, NAV, M } = window;
+const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS } = window;
 const dt = 1 / 60;
 
 console.log('\n=== 1. 地图与碰撞 ===');
@@ -118,7 +118,13 @@ for (const map of MAPS) {
   check(map.name + ' 箱体数 ' + solid.length, solid.length > 40);
   check(map.name + ' 贴图层 ' + layers.size, layers.size >= 3);
   check(map.name + ' 出生点 T/CT', map.spawns.T.length === 5 && map.spawns.CT.length === 5);
-  check(map.name + ' 炸弹点 2 个', map.sites.length === 2);
+  // 炸弹点：冰封禁区按设计只保留地图正中的 1 个，其余地图各 2 个
+  const expectSites = map.id === 'ice_world' ? 1 : 2;
+  check(map.name + ' 炸弹点 ' + expectSites + ' 个', map.sites.length === expectSites, map.sites.length);
+  if (expectSites === 1) {
+    check(map.name + ' 炸弹点位于地图正中',
+      Math.hypot(map.sites[0].pos[0], map.sites[0].pos[2]) < 1, map.sites[0].pos.join(','));
+  }
 
   // 出生点必须在空地（不能卡在箱子里）
   COL.init(map);
@@ -414,10 +420,12 @@ console.log('\n=== 10. 局域网接口 ===');
   check('两队各 5 人',
     room.players.filter(p => p.team === 'T').length === 5 &&
     room.players.filter(p => p.team === 'CT').length === 5);
-  check('Bot 编号连续', (function () {
-    const t = room.players.filter(p => p.bot && p.team === 'T').map(p => p.name);
-    return t.join(',') === 'Bot_1,Bot_2,Bot_3,Bot_4';
-  })(), room.players.filter(p => p.bot && p.team === 'T').map(p => p.name).join(','));
+  check('Bot 昵称随机且互不重名', (function () {
+    const names = room.players.filter(p => p.bot).map(p => p.name);
+    return names.length > 0 &&
+      new Set(names).size === names.length &&
+      names.every(n => !!n && n !== '玩家' && n !== '主机' && n !== '客机');
+  })(), room.players.filter(p => p.bot).map(p => p.name).join(','));
   room.removePlayer('b');
   check('真人离开后 Bot 自动补位（仍满 10 人）', room.players.length === 10, room.players.length);
   check('CT 队补满 5 个 Bot', room.players.filter(p => p.team === 'CT' && p.bot).length === 5,
@@ -430,6 +438,77 @@ console.log('\n=== 10. 局域网接口 ===');
   check('重新开启后再次补满 10 人', room.players.length === 10, room.players.length);
   room.removeBots();
   room.settings.autoFill = false;
+
+  // ---- 房间人数：总人数 2~16，默认 10 ----
+  check('默认总人数 10', room.totalCap() === 10, room.totalCap());
+  check('默认每队 5 人', room.teamCap('T') === 5 && room.teamCap('CT') === 5,
+    room.teamCap('T') + '/' + room.teamCap('CT'));
+  room.setSetting('maxPlayers', 16);
+  check('设为 16 人 → 每队 8 人',
+    room.totalCap() === 16 && room.teamCap('T') === 8 && room.teamCap('CT') === 8,
+    room.totalCap() + ' → ' + room.teamCap('T') + '/' + room.teamCap('CT'));
+  room.setSetting('maxPlayers', 2);
+  check('设为 2 人 → 每队 1 人',
+    room.totalCap() === 2 && room.teamCap('T') === 1 && room.teamCap('CT') === 1,
+    room.totalCap() + ' → ' + room.teamCap('T') + '/' + room.teamCap('CT'));
+  room.setSetting('maxPlayers', 99);
+  check('超过上限被钳制为 16', room.totalCap() === 16, room.totalCap());
+  room.setSetting('maxPlayers', 1);
+  check('低于下限被钳制为 2', room.totalCap() === 2, room.totalCap());
+  room.setSetting('maxPlayers', 11);
+  check('奇数总人数时 T 多一个位置',
+    room.teamCap('T') === 6 && room.teamCap('CT') === 5,
+    room.teamCap('T') + '/' + room.teamCap('CT'));
+  room.setSetting('maxPlayers', 10);
+
+  // ---- 团队竞技模式 ----
+  console.log('\n=== 5. 团队竞技模式 ===');
+  const tdmMap = MAPS.get('ice_world');
+  check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 4, MAPS.length);
+  check('冰封禁区炸弹点在正中',
+    tdmMap.sites.length === 1 && Math.hypot(tdmMap.sites[0].pos[0], tdmMap.sites[0].pos[2]) < 1,
+    tdmMap.sites.map(s => s.pos.join(',')).join(' | '));
+
+  const tdm = new Match(tdmMap, { mode: 'tdm', killTarget: 5, respawnDelay: 5 });
+  tdm.setMap(tdmMap);
+  const tLocal = tdm.addLocal('T', '玩家');
+  const tBot = tdm.addBot('CT', '测试Bot');
+  tdm.startMatch();
+  check('团队竞技开局直接进入 live（无购买阶段）', tdm.phase === 'live', tdm.phase);
+  check('团队竞技不分配炸弹', tdm.bomb.carrier === null && !tBot.hasBomb, tdm.bomb.carrier);
+  BUYMENU.setContext(tLocal, tdm);
+  check('团队竞技可随时购枪（购枪时间无限）', BUYMENU.canBuy() === true);
+
+  // 击杀计分
+  tdm.score.T = 0; tdm.score.CT = 0;
+  tdm.onKill(tBot, tLocal, 'chest', null);
+  check('击杀累加本队分数', tdm.score.T === 1 && tdm.score.CT === 0, tdm.score);
+  // 达到目标击杀数 → 结束
+  tdm.killTarget = 1;
+  tdm.checkTDMWin();
+  check('达到目标击杀数即判胜负', tdm.phase === 'over', tdm.phase);
+
+  // 阵亡 5 秒后复活（不放 Bot，避免随机性干扰）
+  const tdm2 = new Match(tdmMap, { mode: 'tdm', killTarget: 30, respawnDelay: 5 });
+  tdm2.setMap(tdmMap);
+  const p2 = tdm2.addLocal('T', '玩家');
+  tdm2.startMatch();
+  p2.health = 0; p2.alive = false; p2.deadTime = 0;
+  for (let i = 0; i < 290; i++) tdm2.update(dt, null);   // 约 4.83 秒
+  check('阵亡未满 5 秒不复活', p2.alive === false, p2.deadTime.toFixed(2));
+  for (let i = 0; i < 15; i++) tdm2.update(dt, null);    // 再约 0.25 秒
+  check('阵亡满 5 秒后复活', p2.alive === true, p2.deadTime.toFixed(2));
+  check('复活后回到出生点且满血', p2.health === 100 && p2.pos[2] > 0,
+    'hp=' + p2.health + ' z=' + p2.pos[2].toFixed(1));
+
+  // 爆破模式不受影响
+  const bombMatch = new Match(tdmMap, { mode: 'bomb', maxRounds: 16 });
+  bombMatch.setMap(tdmMap);
+  bombMatch.addLocal('T', '玩家');
+  bombMatch.addBot('CT', 'bot');
+  bombMatch.startMatch();
+  check('爆破模式仍是购买阶段开局', bombMatch.phase === 'freeze', bombMatch.phase);
+  check('爆破模式会分配炸弹', !!bombMatch.bomb.carrier, !!bombMatch.bomb.carrier);
 
   const tr = Transport.create('loopback', {});
   tr.connect();

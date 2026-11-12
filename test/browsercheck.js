@@ -447,21 +447,45 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const mapAfter = await evaluate('App.room.mapId');
   console.log('  房间内点击地图卡 → ' + mapAfter + '（点击目标：' + (mapCard && mapCard.txt) + '）');
 
-  // 房间设置：改人数
-  await evaluate('App.room.setSetting("maxPlayers", 3);');
-  await sleep(300);
+  // 房间设置：改总人数（2~16）
+  await evaluate('App.room.setSetting("maxPlayers", 16);');
+  await sleep(400);
   const afterMax = await evaluate(`JSON.stringify({
-    total: App.room.players.length, max: App.room.settings.maxPlayers
-  })`);
-  console.log('  改为每队 3 人后: ' + afterMax);
-  await evaluate('App.room.setSetting("maxPlayers", 5);');
-  await sleep(200);
+  total: App.room.players.length, max: App.room.settings.maxPlayers,
+  perTeam: App.room.teamCap('T'), names: App.room.players.filter(p=>p.bot).map(p=>p.name).slice(0,3)
+})`);
+  console.log('  改为总人数 16 后: ' + afterMax);
+  await evaluate('App.room.setSetting("maxPlayers", 10);');
+  await sleep(300);
+  const backTo10 = await evaluate(`JSON.stringify({
+  total: App.room.players.length, perTeam: App.room.teamCap('T')
+})`);
+  console.log('  恢复总人数 10 后: ' + backTo10);
 
   const shotLobby = await cmd('Page.captureScreenshot', { format: 'png' });
   if (shotLobby.result && shotLobby.result.data) {
     fs.writeFileSync(OUT.replace('.png', '_lobby.png'), Buffer.from(shotLobby.result.data, 'base64'));
     console.log('  房间截图: ' + OUT.replace('.png', '_lobby.png'));
   }
+
+  // 切到「房间设置」标签并截图
+  await clickSel('.side-tabs span[data-tab="opts"]', 0);
+  await sleep(400);
+  const shotOpts = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotOpts.result && shotOpts.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_opts.png'), Buffer.from(shotOpts.result.data, 'base64'));
+    console.log('  房间设置截图: ' + OUT.replace('.png', '_opts.png'));
+  }
+  const optsState = await evaluate(`JSON.stringify({
+  mode: document.getElementById('room-gamemode').value,
+  maxp: document.getElementById('room-maxp').value,
+  kill: document.getElementById('room-killtarget').value,
+  roundsHidden: document.getElementById('room-rounds-field').classList.contains('hidden'),
+  killHidden: document.getElementById('room-kill-field').classList.contains('hidden')
+})`);
+  console.log('  房间设置面板状态: ' + optsState);
+  await clickSel('.side-tabs span[data-tab="chat"]', 0);
+  await sleep(200);
 
   // 点「开始游戏」→ 正式开局
   const startBtn = await clickSel('[data-act="start-match"]', 0);
@@ -475,6 +499,87 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })`);
   console.log('  点开始游戏后: ' + gameStarted);
   await evaluate('App.quitToMenu(); Menu.showMenu();');
+
+  // ---- 团队竞技模式端到端 ----
+  await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(600);
+  await evaluate(`
+    App.createRoom();
+    App.room.setMap('ice_world');
+    App.room.setSetting('gameMode', 'tdm');
+    App.room.setSetting('killTarget', 5);
+    App.room.setSetting('maxPlayers', 4);
+  `);
+  await sleep(500);
+  const tdmSetup = await evaluate(`JSON.stringify({
+  mode: App.room.settings.gameMode, kill: App.room.settings.killTarget,
+  total: App.room.players.length, perTeam: App.room.teamCap('T')
+})`);
+  console.log('  团队竞技房间设置: ' + tdmSetup);
+  await evaluate('App.startMatch("ice_world");');
+  await sleep(3800);
+  const tdmState = await evaluate(`JSON.stringify({
+  phase: App.match.phase, mode: App.match.mode, killTarget: App.match.killTarget,
+  respawn: App.match.respawnDelay, ents: App.match.entities.length,
+  map: App.match.map.id, score: App.match.score,
+  bombCarrier: App.match.bomb.carrier, money: App.match.local.money,
+  localPos: App.match.local.pos.map(function(v){return Math.round(v*100)/100;}),
+  camPos: App.cameraPos ? App.cameraPos.map(function(v){return Math.round(v*100)/100;}) : null,
+  onGround: App.match.local.onGround,
+  boxes: App.match.map.boxes.length,
+  env: Renderer.env ? {sun: Renderer.env.sunColor, amb: Renderer.env.ambient, fog: Renderer.env.fogDensity} : null
+})`);
+  console.log('  团队竞技开局: ' + tdmState);
+  const buyInTDM = await evaluate(`(function(){
+    BUYMENU.setContext(App.match.local, App.match);
+    return BUYMENU.canBuy();
+  })()`);
+  console.log('  团队竞技中随时可购枪: ' + buyInTDM);
+
+  // 阵亡 → 5 秒后复活（用 respawn 事件计数，避免被 Bot 二次击杀干扰）
+  await evaluate(`window.__respawned = 0;
+    App.match.on('respawn', function (r) { if (r.entity === App.match.local) window.__respawned++; });
+    App.match.local.health = 0; App.match.local.alive = false; App.match.local.deadTime = 0;`);
+  await sleep(2200);
+  const stillDead = await evaluate('JSON.stringify({alive: App.match.local.alive, respawned: window.__respawned})');
+  console.log('  2.2 秒后: ' + stillDead);
+  await sleep(4200);
+  const afterRespawnRaw = await evaluate(`JSON.stringify({
+  alive: App.match.local.alive, respawned: window.__respawned,
+  hp: App.match.local.health, z: Math.round(App.match.local.pos[2])
+})`);
+  const afterRespawn = JSON.parse(afterRespawnRaw);
+  console.log('  6.4 秒后: ' + afterRespawnRaw +
+    (afterRespawn.respawned >= 1 ? '（已复活过一次；之后可能又被 Bot 击杀）' : ' ❌ 未复活'));
+  const shotTDM = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotTDM.result && shotTDM.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_tdm.png'), Buffer.from(shotTDM.result.data, 'base64'));
+    console.log('  团队竞技截图: ' + OUT.replace('.png', '_tdm.png'));
+  }
+  await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(600);
+
+  // ---- 地面渲染抽查：绿洲（tile_floor 带 64px 网格，网格正确 = UV 轴向正确）----
+  await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(500);
+  await evaluate(`App.createRoom(); App.room.setMap('oasis_bastion');`);
+  await sleep(300);
+  await evaluate('App.startMatch("oasis_bastion");');
+  await sleep(3800);
+  await evaluate(`(function () {
+    var m = App.match;
+    // 站到大厅中央高台边上、俯视地面，检查贴图网格
+    m.local.pos[0] = 0; m.local.pos[1] = 1.2; m.local.pos[2] = 12;
+    m.local.pitch = -1.0; m.local.yaw = 0;
+  })()`);
+  await sleep(900);
+  const shotGround = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotGround.result && shotGround.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_ground.png'), Buffer.from(shotGround.result.data, 'base64'));
+    console.log('  地面渲染截图: ' + OUT.replace('.png', '_ground.png'));
+  }
+  await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
+  await sleep(600);
 
   // 主菜单截图
   await evaluate('App.quitToMenu(); App.room = null; Menu.showMenu();');
