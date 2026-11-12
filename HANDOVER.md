@@ -391,6 +391,22 @@ const { MAPS, Match, COL } = window;   // 从 window 上取全局符号
 零依赖 CDP 客户端：启动 Edge 无头 → 连接 DevTools 协议 → 导航 → 等引擎就绪 →
 发真实键鼠事件 → 读控制台报错 → 截屏。
 
+> ⚠️ **这个脚本会开一个真实的浏览器实例**（`--headless=new` 不是"无音频"的沙箱），
+> WebAudio 会真的接上系统默认输出设备 —— 在你正常用电脑时会把枪声/爆炸声播出来。
+> 现在有**三重静音**兜底：
+> 1. Edge 启动参数 `--mute-audio --disable-audio-output`
+> 2. `Page.addScriptToEvaluateOnNewDocument` 注入 `window.__TS_MUTE_AUDIO = true`
+>    并把 `AudioContext` 置为 undefined
+> 3. `js/audio/audio.js` 的 `init()` 识别 `__TS_MUTE_AUDIO` 后**完全不创建音频上下文**
+>
+> 测试结束会打印「音频自检」，必须看到 `"ctx":false` 才说明确实没出声。
+>
+> ⚠️ **清理浏览器进程有个坑**：Edge 启动后会把真正的浏览器进程换到另一个 PID
+> （`spawn()` 拿到的 pid 立刻就退出），所以 `child.kill()` / `taskkill /PID` 都杀不到子进程，
+> 会留下一整棵孤儿进程树持续占内存。正确做法是
+> **先 `Browser.close`（CDP，能带走整棵树），再按本次唯一的 `--user-data-dir`
+> 扫进程命令行强杀兜底**。
+
 关键技巧：
 - 用 `Page.navigate` 显式导航；等待 `window.App && window.Renderer && Renderer.gl` 就绪再操作
 - 无头软件渲染**很慢**，测试里要把 `phaseTimer` 拉长做稳定化

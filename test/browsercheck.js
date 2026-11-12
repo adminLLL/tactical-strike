@@ -95,8 +95,41 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     '--user-data-dir=' + profile, '--no-first-run', '--no-default-browser-check',
     '--window-size=1280,760', '--hide-scrollbars',
     '--enable-unsafe-swiftshader', '--use-angle=swiftshader',
+    // 测试期间必须静音：--headless=new 是真实浏览器实例，WebAudio 会真的接上
+    // 系统默认输出设备，在用户正常用电脑时会把枪声/脚步声播出来。
+    '--mute-audio', '--disable-audio-output', '--autoplay-policy=no-user-gesture-required',
     URL_
   ], { stdio: 'ignore' });
+
+  // 兜底：任何异常/中断都要杀掉浏览器，否则会留下孤儿 Edge 进程继续占用资源
+  // （--headless=new 会派生子进程，只杀父进程会留下一整棵孤儿进程树）
+  let browserKilled = false;
+  const killBrowser = () => {
+    if (browserKilled) return;
+    browserKilled = true;
+    try {
+      if (process.platform === 'win32') {
+        // Edge 启动后会把真正的浏览器进程换到另一个 PID（spawn 拿到的 pid 立刻就退出），
+        // 所以 child.pid / taskkill /PID 都杀不到子进程。
+        // 只能按本次唯一的 --user-data-dir 精准匹配进程命令行，把整棵树扫掉。
+        const ps = [
+          '$p = Get-CimInstance Win32_Process -Filter "Name=\'msedge.exe\'"',
+          "  | Where-Object { $_.CommandLine -like '*" + profile + "*' }",
+          '  | Select-Object -ExpandProperty ProcessId;',
+          'if ($p) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }'
+        ].join(' ');
+        require('child_process').spawnSync('powershell',
+          ['-NoProfile', '-NonInteractive', '-Command', ps],
+          { stdio: 'ignore', timeout: 20000 });
+      } else {
+        child.kill();
+      }
+    } catch (e) { try { child.kill(); } catch (e2) { /* ignore */ } }
+  };
+  process.on('exit', killBrowser);
+  process.on('SIGINT', () => { killBrowser(); process.exit(130); });
+  process.on('SIGTERM', () => { killBrowser(); process.exit(143); });
+  process.on('uncaughtException', (e) => { console.error(e); killBrowser(); process.exit(1); });
 
   let target = null;
   for (let i = 0; i < 40 && !target; i++) {
@@ -106,7 +139,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       target = list.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
     } catch (e) { /* 还没起来 */ }
   }
-  if (!target) { console.log('无法连接浏览器'); child.kill(); process.exit(1); }
+  if (!target) { console.log('无法连接浏览器'); killBrowser(); process.exit(1); }
 
   const ws = await wsConnect(target.webSocketDebuggerUrl);
   let id = 0;
@@ -171,6 +204,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await cmd('Runtime.enable');
   await cmd('Log.enable');
   await cmd('Page.enable');
+  // 页面脚本执行前就置上静音标记，让游戏完全不创建 AudioContext（不碰音频硬件）
+  await cmd('Page.addScriptToEvaluateOnNewDocument', {
+    source: 'window.__TS_MUTE_AUDIO = true;' +
+      'try { Object.defineProperty(window, "AudioContext", { get: function(){ return undefined; }, configurable: true });' +
+      ' Object.defineProperty(window, "webkitAudioContext", { get: function(){ return undefined; }, configurable: true }); } catch (e) {}'
+  });
   // 显式导航并等待加载完成
   await cmd('Page.navigate', { url: URL_ });
   // 等待引擎初始化完成（贴图生成较慢）
@@ -593,8 +632,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   console.log('\n  控制台错误 ' + errors.length + ' 条');
   errors.slice(0, 4).forEach(e => console.log('   ! ' + String(e).slice(0, 500)));
 
-  ws.close();
-  child.kill();
+  // 静音自检：必须没有创建音频上下文，否则测试会吵到用户
+  const audioState = await evaluate(`JSON.stringify({
+  muteFlag: window.__TS_MUTE_AUDIO === true,
+  enabled: Audio.enabled,
+  ctx: !!Audio.ctx
+})`);
+  const muted = /"muteFlag":true/.test(audioState) && /"ctx":false/.test(audioState);
+  console.log('  音频自检: ' + audioState + (muted ? ' ✅ 已静音（未创建音频上下文）' : ' ❌ 仍在出声'));
+
+  // 先用 CDP 优雅关闭浏览器（Browser.close 会带走整棵子进程树），再兜底强扫
+  try { await cmd('Browser.close', {}); } catch (e) { /* ignore */ }
+  await sleep(1200);
+  try { ws.close(); } catch (e) { /* ignore */ }
+  killBrowser();
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { }
   const ok = b.gl && errors.length === 0;
   console.log(ok ? '\n浏览器验证通过 ✅' : '\n浏览器验证存在问题 ⚠️');

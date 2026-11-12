@@ -11,6 +11,8 @@
 
     init() {
       if (this.ctx) return true;
+      // 静音开关（自动化 / 无头测试用）：完全不创建音频上下文，不碰音频硬件
+      if (global.__TS_MUTE_AUDIO) { this.enabled = false; return false; }
       const AC = global.AudioContext || global.webkitAudioContext;
       if (!AC) { this.enabled = false; return false; }
       this.ctx = new AC();
