@@ -7,10 +7,11 @@
     "start": "node server/relay.js 8787",
     "test": "node test/smoke.js",
     "test:nav": "node test/navdiag.js",
+    "test:waypoint": "node test/waypoint-diag.js",
     "test:bot": "node test/botdiag.js",
     "test:net": "node test/wstest.js 8787",
     "test:browser": "node test/browsercheck.js http://127.0.0.1:8787/",
-    "test:all": "node test/smoke.js && node test/navdiag.js && node test/botdiag.js",
+    "test:all": "node test/smoke.js && node test/navdiag.js && node test/waypoint-diag.js && node test/botdiag.js",
     "lint": "node tools/syntax-check.js"
   },
   "engines": {
