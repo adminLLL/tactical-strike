@@ -20,6 +20,7 @@
     fixed: 1 / 60,
     fps: 60, fpsAcc: 0, fpsCount: 0,
     spec: { yaw: 0, pitch: 0, pos: [0, 0, 0], target: null },
+    specIndex: 0,          // 阵亡观战时当前看的队友序号
     freeCam: false,
     // 受击反馈：镜头抖动状态
     hurtShake: { t: 0, dur: 0, mag: 0, seed: 0 },
@@ -55,7 +56,16 @@
         onMapSelect: (id) => { if (this.room) this.room.setMap(id); },
         onRoomMap: (id) => { if (this.room) { this.room.setMap(id); Menu.renderRoom(this.room); } },
         onRoomName: (v) => { if (this.room) { this.room.name = v || '新建房间'; } },
-        onRoomSetting: (k, v) => { if (this.room) { this.room.setSetting(k, v); Menu.renderRoom(this.room); } },
+        onRoomSetting: (k, v) => {
+          if (!this.room) return;
+          this.room.setSetting(k, v);
+          // Bot 难度同步到全局默认，这样退出房间/重建房间/快速开始时不会丢
+          if (k === 'botDifficulty') {
+            Menu.settings.botDifficulty = v;
+            Menu.saveSettings && Menu.saveSettings();
+          }
+          Menu.renderRoom(this.room);
+        },
         onFillBots: () => this.fillBots(),
         onRemoveBots: () => this.removeBots(),
         onRoomReady: () => this.toggleReady(),
@@ -147,6 +157,12 @@
         if (this.state !== 'playing') return;
         // 购买菜单打开时指针已解锁，点击必须留给 UI，否则会重新锁定指针导致买不了
         if (BUYMENU.open) return;
+        // 阵亡观战：左键看下一个队友 / 右键看上一个队友（第一人称）
+        const local = this.match && this.match.local;
+        if (local && !local.alive) {
+          if (e.button === 0) { this.cycleSpectate(1); return; }
+          if (e.button === 2) { this.cycleSpectate(-1); return; }
+        }
         if (!this.pointerLocked) { this.lockPointer(); return; }
         if (e.button === 0) this.mouseDown = true;
         if (e.button === 2) { this.rightDown = true; this.toggleScope(); }
@@ -216,6 +232,9 @@
        ============================================================ */
     createRoom() {
       this.room = Rooms.createLocal({ name: '新建房间', mapId: Menu.selectedMapId });
+      // ⚠️ Rooms.createLocal 每次都把 botDifficulty 重置成 'normal'，
+      //    导致设置面板/上一个房间改的难度在「后面几张地图」不生效。
+      this.room.setSetting('botDifficulty', Menu.settings.botDifficulty || 'normal');
       this.room.localId = 'local';
       this.room.addPlayer({ id: 'local', name: '玩家', team: 'T', ready: true });
       this.bindRoom();
@@ -764,17 +783,27 @@
       }
     },
 
+    /** 阵亡观战：己方存活队友列表（左右键循环切换） */
+    spectateMates(m, local) {
+      if (!local || !m) return [];
+      return m.teams[local.team].filter(e => e.alive && e !== local);
+    },
+
+    cycleSpectate(dir) {
+      const m = this.match, local = m && m.local;
+      const mates = this.spectateMates(m, local);
+      if (!mates.length) return;
+      this.specIndex = (this.specIndex + dir + mates.length) % mates.length;
+      const t = mates[this.specIndex];
+      HUD.banner('观战：' + t.name, '左键 / 右键切换队友视角', '#6cb6f0', 1.5);
+    },
+
     findSpectateTarget(m, local) {
-      if (!local) return null;
-      const team = local.team;
-      const mates = m.teams[team].filter(e => e.alive && e !== local);
+      const mates = this.spectateMates(m, local);
       if (!mates.length) return null;
-      let best = mates[0], bd = Infinity;
-      for (const e of mates) {
-        const d = M.v3dist(e.pos, local.pos);
-        if (d < bd) { bd = d; best = e; }
-      }
-      return best;
+      // 索引越界（队友阵亡）时自动收敛
+      if (this.specIndex >= mates.length) this.specIndex = 0;
+      return mates[this.specIndex] || null;
     }
   };
 

@@ -639,6 +639,38 @@ npm run pack
     → 自动 `pause()` 弹出暂停/退出菜单。
     正确做法：统一 `App.closeBuyMenu()`，给 pointerlockchange 加 1.2 秒宽限期，
     延迟 180ms 再请求锁定，失败时由 mousedown 兜底重新锁定。
+26. **scatter 放大分路半径会把 Bot 送进墙里**：把 2~5.5m 直接改成 4~11m 后，
+    **28% 的目标点嵌在碰撞盒中**，canal_yard / ice_world 有 8/9 的 Bot 静止 75~88 秒。
+    要点：① 生成后必须做 `COL.overlap` 校验 + `NAV.path` 可达性校验，嵌墙就缩小半径重试；
+    ② `decide()` 每帧调 scatter，要加缓存（1.5s）否则每帧跑射线；
+    ③ **卡住检测不能用「连续静止帧数」** —— 贴墙时有 0.01~0.02m 微抖会反复清零计时器，
+       实测顶墙 40+ 秒不触发。改用滑动窗口（1.2s 内总位移 < 0.42m 判卡住），
+       并在 `navigate()` 里用 `forcedObjective` 覆盖 `decide()` 每帧重算的目标；
+    ④ `to_site`/`defuse_move` 状态必须把视角转向行进方向，否则 Bot 一直
+       `wish.f=0, wish.r=1` 侧身横移，侧面贴墙就彻底不动。
+    ⚠️ 诊断脚本统计「静止」时**必须只在 live 阶段统计** —— end/freeze/over 阶段
+       Bot 本来就该站着不动，否则会看到整齐的 85 秒假阳性。
+27. **Bot 默认拿匕首**：`resetLoadout()` 把 slot 设为 3，之后补发默认手枪却没改 slot；
+    开局只有 $800 又买不起主武器 → Bot 整场拿刀晃。
+    修法：新增 `Entity.selectBestWeapon()`（主武器 > 手枪 > 刀，弹匣空但有备弹仍保留），
+    在 nextRound 补装后 / botBuy 末尾 / Bot 每 0.4s 检查时都调用。
+28. **Bot 透视感来自「不可见时仍读目标实时坐标」**：`aimAndShoot()` 在
+    `targetVisible=false` 时还调 `target.eyePos()`，于是精确跟着墙后玩家转身。
+    修法：记录 `lastKnownPos`，不可见时只朝最后已知位置缓慢扫视；
+    再加一道开火前枪口复核（正前方 1.2m 有墙就不开枪）。
+29. **房间设置重建时会丢**：`Rooms.createLocal()` 每次都把 `botDifficulty`
+    重置成 `'normal'`，而 `Menu.settings` 里压根没这个字段 → 快速开始永远是普通难度。
+    修法：`Menu.settings.botDifficulty` 作为全局默认，设置面板加下拉，
+    房间改动同步回全局，`createRoom()` 显式 `setSetting` 一次。
+30. **手雷「投不了」多半是交互问题，不是逻辑问题**：实测 KeyG → wish →
+    `updateThrowables` → `GRENADES.throw` 全链路是通的。
+    真正的坑：① 必须记住按 G，切到 4/5/6 槽后左键没反应；
+    ② 按 G 永远投 HE（`grenadeSlot()` 只返回第一个有存货的）；
+    ③ 没存货时 `wish.throwGrenade` 不清 → 一买到手雷就自动飞出去。
+    修法：手雷槽位左键也转投掷、优先投当前选中槽位、无论成败都清意图。
+31. **交付方式**：用户明确要求**不要压缩包，生成一个新文件夹就行**。
+    `npm run pack` 默认输出 `../dist/tactical-strike-YYYY-MM-DD/`（普通目录，
+    双击 index.html 即玩），`npm run pack:zip` 才生成压缩包。
 
 ---
 

@@ -306,14 +306,23 @@
           if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
         }
         e.keepLoadout = false;
+        // 补发装备后立刻切到最有利的武器（此处 Bot 至少该拿手枪，不该停在匕首）
+        if (e.isBot) e.selectBestWeapon();
       });
     }
-    // 分配炸弹给一名 T
+    // 分配炸弹给一名 T：随机挑一名，且尽量避开上一回合的携带者
+    // （纯 Math.random 会连续好几回合都给同一个人，包括本地玩家也应该有机会拿）
     const ts = this.teams.T.filter(e => e.alive);
     if (ts.length) {
-      const carrier = ts[Math.floor(Math.random() * ts.length)];
+      let pool = ts;
+      if (ts.length > 1 && this.lastBombCarrierId != null) {
+        const others = ts.filter(e => e.id !== this.lastBombCarrierId);
+        if (others.length) pool = others;
+      }
+      const carrier = pool[Math.floor(Math.random() * pool.length)];
       carrier.hasBomb = true;
       this.bomb.carrier = carrier;
+      this.lastBombCarrierId = carrier.id;
     }
     // 购买阶段
     this.phase = PHASE.freeze;
@@ -465,7 +474,11 @@
       // 开火
       if (e.wish.fire && e.alive) {
         const w = e.weapon();
-        if (w && (w.fire === 'auto' || e.firePressed)) this.fire(e);
+        if (w && w.cls === 'grenade') {
+          // 手雷槽位：鼠标左键直接当投掷（不用非得记住 G 键）
+          e.wish.throwGrenade = true;
+          e.wish.fire = false;
+        } else if (w && (w.fire === 'auto' || e.firePressed)) this.fire(e);
       }
       e.firePressed = false;
       // 投掷物
@@ -792,18 +805,24 @@
   Match.prototype.updateThrowables = function (e, dt) {
     if (!e.alive) return;
     if (e.wish.throwGrenade && e.grenadeCooldown <= 0) {
-      const type = e.grenadeSlot();
+      const names = { 4: 'he', 5: 'smoke', 6: 'flash' };
+      // 优先投当前切到的手雷（4/5/6），否则回退到第一颗有存货的
+      let type = 0;
+      if (e.slot >= 4 && e.slot <= 6 && (e.grenades[names[e.slot]] || 0) > 0) type = e.slot;
+      else type = e.grenadeSlot();
       if (type) {
-        const wname = { 4: 'he', 5: 'smoke', 6: 'flash' }[type];
+        const wname = names[type];
         if (e.grenades[wname] > 0) {
           e.grenades[wname]--;
           const dir = this.aimDir(e);
           GRENADES.throw(e, wname, e.eyePos(), dir, 18);
           e.grenadeCooldown = 0.75;
-          e.wish.throwGrenade = false;
           this.emit('sfx', { name: 'throw' });
         }
-      } else e.wish.throwGrenade = false;
+      }
+      // ⚠️ 无论投没投成功都要清意图：否则没存货时 wish 会一直是 true，
+      //    之后一买到手雷就立刻自动飞出去
+      e.wish.throwGrenade = false;
     }
   };
 
@@ -947,6 +966,8 @@
     if (e.team === 'CT' && !e.hasDefuse && moneyOf() >= 400) buyGear('defuse');
     // 手雷
     if (moneyOf() >= 600) { buy('he'); buy('smoke'); }
+    // 买完统一切到最有利的武器（主武器 > 手枪 > 刀）
+    e.selectBestWeapon();
   };
 
   global.Match = Match;

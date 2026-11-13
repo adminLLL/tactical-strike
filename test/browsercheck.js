@@ -1002,6 +1002,62 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  ESC 关购买菜单: ' + (typeof escTest === 'string' ? escTest : JSON.stringify(escTest)));
 
+  // 5) 手雷：真实 KeyG 按键 → wish → updateThrowables → GRENADES.throw 全链路
+  const grenadeTest = await evaluate(`(function(){
+    var saved = App.match, savedState = App.state;
+    var map = MAPS.get('dust_rush');
+    var mm = new Match(map, {mode:'tdm', killTarget:30});
+    mm.setMap(map); mm.addLocal('T','p'); mm.addBot('CT','b'); mm.startMatch();
+    App.match = mm; App.state = 'playing';
+    GRENADES.list.length = 0;
+    mm.local.grenades.he = 1; mm.local.grenadeCooldown = 0;
+    document.dispatchEvent(new KeyboardEvent('keydown',
+      {code:'KeyG', key:'g', bubbles:true, cancelable:true}));
+    var wish = mm.local.wish.throwGrenade;
+    var inp = {f:0,r:0,jump:false,crouch:false,walk:false,fire:false,
+               firePressed:false,use:false,yaw:0,pitch:0};
+    mm.update(1/60, inp);
+    var res = 'wish=' + wish + ' thrown=' + GRENADES.list.length +
+              ' left=' + mm.local.grenades.he;
+    App.match = saved; App.state = savedState;
+    return res;
+  })()`);
+  console.log('  手雷 KeyG 全链路: ' + grenadeTest);
+
+  // 6) 观战切换 / 防透视 / Bot 武器选择
+  const botExtra = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var mm = new Match(map, {mode:'bomb', maxRounds:16});
+    mm.setMap(map); mm.addLocal('T','p');
+    for (var i=0;i<3;i++) mm.addBot('T','t'+i);
+    for (var j=0;j<2;j++) mm.addBot('CT','c'+j);
+    mm.startMatch();
+    var bots = mm.entities.filter(function(x){return x.isBot;});
+    var knife = bots.filter(function(b){ var w=b.weapon(); return w && w.cls==='melee'; }).length;
+    // C4 轮换：连续 6 回合
+    var seq = [];
+    for (var r=0;r<6;r++){
+      seq.push(mm.bomb.carrier ? mm.bomb.carrier.name : '-');
+      mm.endRound('CT','时间耗尽'); mm.phase='end'; mm.phaseTimer=0; mm.nextRound();
+    }
+    var consec = 0;
+    for (var k=1;k<seq.length;k++) if (seq[k]===seq[k-1]) consec++;
+    // 观战列表
+    var saved = App.match;
+    App.match = mm;
+    var mates = App.spectateMates(mm, mm.local);
+    var i0 = App.specIndex;
+    App.cycleSpectate(1);
+    var i1 = App.specIndex;
+    App.specIndex = i0;
+    App.match = saved;
+    return 'knifeBots=' + knife + '/' + bots.length +
+      ' c4Consecutive=' + consec + ' c4Seq=' + seq.join('>') +
+      ' mates=' + mates.length + ' specCycle=' + i0 + '>' + i1 +
+      ' lastKnownPos=' + ('lastKnownPos' in bots[0].bot);
+  })()`);
+  console.log('  Bot 武器/C4/观战: ' + botExtra);
+
   // 先用 CDP 优雅关闭浏览器（Browser.close 会带走整棵子进程树），再兜底强扫
   try { await cmd('Browser.close', {}); } catch (e) { /* ignore */ }
   await sleep(1200);

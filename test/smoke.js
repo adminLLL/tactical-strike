@@ -831,6 +831,119 @@ console.log('\n=== 10. 局域网接口 ===');
     }
   }
 
+  // ---- 手雷 / Bot 武器 / 防透视 / C4 轮换 / 难度 / 观战 ----
+  console.log('\n=== 16. 手雷与 Bot 综合调优 ===');
+  {
+    const gmap = MAPS.get('dust_rush');
+    const INPUT = { f: 0, r: 0, jump: false, crouch: false, walk: false,
+      fire: false, use: false, firePressed: false, yaw: 0, pitch: 0 };
+    const gm = new Match(gmap, { mode: 'bomb', maxRounds: 16 });
+    gm.setMap(gmap); gm.addLocal('T', '玩家');
+    for (let i = 0; i < 3; i++) gm.addBot('T', 't' + i);
+    for (let j = 0; j < 2; j++) gm.addBot('CT', 'c' + j);
+    gm.startMatch();
+
+    // 手雷：按 G 能投
+    window.GRENADES.list.length = 0;
+    const e = gm.local;
+    e.grenades.he = 1; e.grenadeCooldown = 0;
+    e.wish.throwGrenade = true;
+    gm.update(1 / 60, INPUT);
+    check('手雷按 G 能投出', window.GRENADES.list.length === 1 && e.grenades.he === 0,
+      '投掷物=' + window.GRENADES.list.length);
+    check('投掷后意图被清除', e.wish.throwGrenade === false);
+
+    // 没手雷时意图也要清（否则一买到就自动飞出去）
+    e.grenadeCooldown = 0; e.wish.throwGrenade = true;
+    gm.update(1 / 60, INPUT);
+    check('没手雷时投掷意图也会清除', e.wish.throwGrenade === false);
+
+    // 切到烟雾槽按 G 应投烟雾，而不是永远投 HE
+    // （真实购买路径会同时建立 weapons[4..6] 槽位，这里补齐）
+    e.grenades.he = 1; e.grenades.smoke = 1; e.grenades.flash = 0;
+    e.weapons[4] = { id: 'he', ammo: 0, reserve: 0 };
+    e.weapons[5] = { id: 'smoke', ammo: 0, reserve: 0 };
+    e.weapons[6] = { id: 'flash', ammo: 0, reserve: 0 };
+    e.slot = 5; e.grenadeCooldown = 0;
+    window.GRENADES.list.length = 0;
+    e.wish.throwGrenade = true;
+    gm.update(1 / 60, INPUT);
+    check('按 G 投当前切中的手雷类型', window.GRENADES.list.length === 1 &&
+      window.GRENADES.list[0].type === 'smoke' && e.grenades.he === 1,
+      window.GRENADES.list.map(g => g.type).join(','));
+
+    // 手雷槽位左键也能投（需 live 阶段：freeze 会冻结开火输入）
+    gm.phase = 'live'; gm.phaseTimer = 9999;
+    e.slot = 4; e.grenadeCooldown = 0;
+    window.GRENADES.list.length = 0;
+    gm.update(1 / 60, Object.assign({}, INPUT, { fire: true, firePressed: true }));
+    check('手雷槽位左键可投掷', window.GRENADES.list.length === 1,
+      '投掷物=' + window.GRENADES.list.length);
+
+    // Bot 开局不拿匕首
+    const bots = gm.entities.filter(x => x.isBot);
+    const knifeBots = bots.filter(b => { const w = b.weapon(); return w && w.cls === 'melee'; }).length;
+    check('Bot 开局不拿匕首', knifeBots === 0, knifeBots + '/' + bots.length);
+    check('Bot 有 selectBestWeapon', typeof bots[0].selectBestWeapon === 'function');
+    // 给足钱后应换成主武器
+    gm.phase = 'freeze';   // botBuy 只在购买阶段执行
+    bots.forEach(b => { b.money = 16000; gm.botBuy(b); });
+    check('Bot 有钱后换上主武器', bots.every(b => { const w = b.weapon(); return w && w.cls === 'rifle'; }),
+      bots.map(b => { const w = b.weapon(); return w ? w.id : 'null'; }).join(','));
+
+    // C4 每回合换人（避开上一回合携带者）
+    const seq = [];
+    for (let r = 0; r < 8; r++) {
+      seq.push(gm.bomb.carrier ? gm.bomb.carrier.id : -1);
+      gm.endRound('CT', '时间耗尽');
+      gm.phase = 'end'; gm.phaseTimer = 0; gm.nextRound();
+    }
+    let consec = 0;
+    for (let i = 1; i < seq.length; i++) if (seq[i] === seq[i - 1]) consec++;
+    check('C4 不会连续两回合同一人', consec === 0, '连续 ' + consec + ' 次');
+    check('C4 会给到本地玩家', seq.includes(e.id), seq.join(','));
+
+    // 隔墙不开火
+    const wall = gmap.boxes.find(b => b.s && b.s[1] >= 2 && b.s[0] > 3 && b.s[2] < 1.5);
+    if (wall) {
+      const be = bots.find(b => b.team === 'CT') || bots[0];
+      const alongX = wall.s[0] > wall.s[2];
+      be.pos[0] = wall.p[0] + (alongX ? 0 : -1.2);
+      be.pos[2] = wall.p[2] + (alongX ? -1.2 : 0);
+      e.pos[0] = wall.p[0] + (alongX ? 0 : 1.2);
+      e.pos[2] = wall.p[2] + (alongX ? 1.2 : 0);
+      e.pos[1] = 0; be.pos[1] = 0;
+      const bot = be.bot;
+      let fired = 0;
+      const bctx = { entities: gm.entities, match: gm, local: e, effects: gm.effects };
+      for (let i = 0; i < 120; i++) {
+        be.wish.fire = false;
+        bot.update(1 / 60, bctx);
+        if (be.wish.fire) fired++;
+      }
+      check('Bot 隔墙绝不开火', fired === 0, '开火帧 ' + fired);
+      check('Bot 记录最后已知位置防透视', 'lastKnownPos' in bot);
+    }
+
+    // 难度全图一致
+    const diffs = [];
+    for (const mapId of ['dust_rush', 'canal_yard', 'oasis_keep', 'ice_world']) {
+      const dm = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16, difficulty: 'hard' });
+      dm.setMap(MAPS.get(mapId)); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
+      diffs.push(dm.entities.find(x => x.isBot).bot.cfg.react);
+    }
+    check('Bot 难度在四张图都生效', diffs.every(v => v === diffs[0]) && diffs[0] < 0.4, diffs.join('/'));
+    check('难度三档数值有区分',
+      (function () {
+        const vals = ['easy', 'normal', 'hard'].map(d => {
+          const dm = new Match(gmap, { mode: 'bomb', difficulty: d });
+          dm.setMap(gmap); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
+          return dm.entities.find(x => x.isBot).bot.cfg.err;
+        });
+        return vals[0] > vals[1] && vals[1] > vals[2];
+      })());
+  }
+
   const tr = Transport.create('loopback', {});
   tr.connect();
   let got = null;

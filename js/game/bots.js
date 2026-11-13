@@ -5,10 +5,13 @@
 (function (global) {
   'use strict';
 
+  /* ⚠️ 数值经过实测校准：Bot 拿到枪械后命中过高会变成「见面秒杀」。
+     现在三档都明显放缓反应、放大瞄准误差、拉长收敛时间，
+     再叠加按距离增长的误差（aimAndShoot 里的 distErr），对枪才有来有回。 */
   const DIFF = {
-    easy: { react: 0.42, err: 0.045, turn: 5.5, aggro: 0.55, hearing: 30, skillTime: 1.3 },
-    normal: { react: 0.24, err: 0.020, turn: 8.0, aggro: 0.78, hearing: 38, skillTime: 0.8 },
-    hard: { react: 0.15, err: 0.013, turn: 11.0, aggro: 0.92, hearing: 48, skillTime: 0.55 }
+    easy:   { react: 0.60, err: 0.090, turn: 4.5, aggro: 0.50, hearing: 26, skillTime: 2.00 },
+    normal: { react: 0.42, err: 0.052, turn: 6.5, aggro: 0.72, hearing: 34, skillTime: 1.35 },
+    hard:   { react: 0.26, err: 0.028, turn: 9.0, aggro: 0.88, hearing: 44, skillTime: 0.95 }
   };
 
   function BotController(entity, match, opts) {
@@ -44,6 +47,17 @@
     this.coverTimer = 0;         // 掩体重算节流
     this.lastSoundPos = null;    // 最近一次枪声方位
     this.lastSoundTime = -99;
+    this._scatterCache = null;   // 分路点缓存（避免每帧跑 COL/NAV）
+    this._scatterAt = -99;
+    this.globalStuck = 0;        // 全局静止计时（任何状态都统计）
+    this.lastPosForStuck = null;
+    this.escapeTimer = 0;        // 脱困方向保持计时
+    this.coverAge = 0;
+    this.lastKnownPos = null;    // 目标失去视线时的最后位置（防透视）
+    this.stuckWindowTime = 0;    // 卡住滑动窗口计时
+    this.stuckWindowStart = null;
+    this.forcedObjective = null; // 脱困期间强制走向的新目标
+    this.stuckEscapes = 0;
   }
 
   BotController.prototype.setDifficulty = function (d) { this.cfg = DIFF[d] || DIFF.normal; };
@@ -64,6 +78,13 @@
       return;
     }
     e.wish.use = false;
+    // 每帧确认手上是最有利的武器：买枪后 / 换弹间隙 / 主武器打空时自动切
+    // （只在真正需要换时才 switchSlot，避免反复触发切枪延迟）
+    this.weaponCheckTimer = (this.weaponCheckTimer || 0) - dt;
+    if (this.weaponCheckTimer <= 0) {
+      this.weaponCheckTimer = 0.4;
+      e.selectBestWeapon();
+    }
     this.perceive(dt, ctx);
     this.decide(dt, ctx);
     this.navigate(dt, ctx);
@@ -83,9 +104,14 @@
         this.lostTime = 0;
         this.aimTime += dt;
       } else {
+        // 刚失去视线 → 记下最后已知位置；之后 Bot 只会看向这里，
+        // 不会继续「透视」般精确跟着墙后的目标实时移动
+        if (this.targetVisible) {
+          this.lastKnownPos = [this.target.pos[0], this.target.pos[1], this.target.pos[2]];
+        }
         this.lostTime += dt;
         this.targetVisible = false;
-        if (this.lostTime > 2.5) { this.target = null; this.aimTime = 0; }
+        if (this.lostTime > 2.5) { this.target = null; this.aimTime = 0; this.lastKnownPos = null; }
       }
     }
 
@@ -225,17 +251,44 @@
     return best;
   };
 
-  /** 在目标点附近取一个错开的站位，避免全队叠在一起（分路推进） */
+  /**
+   * 在目标点附近取一个错开的站位（分路推进）
+   *
+   * ⚠️ 上一版把半径直接从 2~5.5m 加大到 4~11m，结果 **28% 的点嵌在墙体里**，
+   *    Bot 朝墙里走就卡住 —— 实测 canal_yard / ice_world 有 8/9 的 Bot 静止 75~88 秒。
+   *    所以生成后必须做碰撞校验，嵌墙就逐步缩小半径重试。
+   *    decide() 每帧都会调用本方法，故加 1.5 秒缓存，避免每帧跑 COL/NAV。
+   */
   BotController.prototype.scatter = function (target) {
-    // 半径从 2~5.5m 加大到 4~11m，让队友真正分散开而不是挤成一团
-    const r = 4.0 + (this.spread % 1) * 7.0;
+    const now = this.match ? this.match.time : 0;
+    const c = this._scatterCache;
+    if (c && c.tx === target[0] && c.tz === target[2] && now - this._scatterAt < 1.5) {
+      return c.p;
+    }
     const a = this.spread;
-    return [target[0] + Math.cos(a) * r, target[1], target[2] + Math.sin(a) * r];
+    const r0 = 4.0 + (this.spread % 1) * 7.0;
+    let best = [target[0], target[1], target[2]];
+    for (let k = 0; k < 6; k++) {
+      const r = r0 * (1 - k * 0.16);
+      const p = [target[0] + Math.cos(a) * r, target[1], target[2] + Math.sin(a) * r];
+      const hits = [];
+      COL.overlap([p[0] - 0.45, p[1] + 0.1, p[2] - 0.45],
+        [p[0] + 0.45, p[1] + 1.8, p[2] + 0.45], hits);
+      if (hits.length) continue;                 // 嵌在墙里 → 缩小半径重试
+      const path = NAV.path(this.e.pos, p);
+      if (!path || !path.length) continue;        // 无路可达 → 也重试
+      best = p;
+      break;
+    }
+    this._scatterCache = { tx: target[0], tz: target[2], p: best };
+    this._scatterAt = now;
+    return best;
   };
 
   /**
    * 找掩体：在附近找一个能挡住威胁视线的箱子背面站位。
    * 用于换弹 / 弹尽 / 残血时撤退，而不是站在原地挨打。
+   * ⚠️ 掩体点同样要做碰撞校验，否则会把 Bot 引到箱子内部卡死。
    */
   BotController.prototype.findCover = function (ctx, threat) {
     const e = this.e;
@@ -255,6 +308,11 @@
       const cx = b.p[0] + tx / tl * r, cz = b.p[2] + tz / tl * r;
       const eyeY = e.pos[1] + 1.2;
       if (COL.visible([cx, eyeY, cz], [threat[0], threat[1] + 1.2, threat[2]])) continue;
+      // 站位本身不能嵌在碰撞体里
+      const hits = [];
+      COL.overlap([cx - 0.45, e.pos[1] + 0.1, cz - 0.45],
+        [cx + 0.45, e.pos[1] + 1.8, cz + 0.45], hits);
+      if (hits.length) continue;
       const score = 12 - d;
       if (score > bestScore) { bestScore = score; best = [cx, e.pos[1], cz]; }
     }
@@ -271,6 +329,55 @@
     if (this.state === 'defuse') {
       // 站在炸弹旁拆弹
       w.f = 0; w.r = 0;
+      return;
+    }
+
+    // ---- 全局卡住脱困（滑动窗口）----
+    // ⚠️ 不能用「连续静止帧数」：贴墙时 Bot 常有 0.01~0.02m 的微小抖动，
+    //    会把计时器反复清零，导致顶着墙卡 40+ 秒也不触发。
+    //    改成每 1.2 秒统计一次**窗口内总位移**，低于 0.42m 就判定卡住。
+    //    而且 decide() 每帧重算 objective，所以脱困目标必须在这里覆盖回去。
+    this.stuckWindowTime += dt;
+    if (!this.stuckWindowStart) this.stuckWindowStart = e.pos.slice();
+    if (this.stuckWindowTime >= 1.2) {
+      const winMoved = M.v3dist(e.pos, this.stuckWindowStart);
+      this.stuckWindowTime = 0;
+      this.stuckWindowStart = e.pos.slice();
+      if (winMoved < 0.42) {
+        this.stuckEscapes++;
+        this.spread += 1.7 + Math.random() * 1.2;   // 换一个分路角度
+        this._scatterCache = null;
+        this.coverPoint = null; this.coverAge = 0;
+        this.repathTimer = 0; this.path = []; this.pathIndex = 0;
+        this.strafe = -this.strafe;
+        // 朝一个明显不同的方向找新目标，而不是继续顶着原来的墙
+        const alt = NAV.randomPoint(e.pos, 12 + this.stuckEscapes * 3);
+        this.forcedObjective = alt || null;
+        this.escapeTimer = 0.9;
+        w.jump = true;
+      } else {
+        this.stuckEscapes = 0;
+        this.forcedObjective = null;
+      }
+    }
+    // 脱困期间：用新目标覆盖 decide() 每帧重算的 objective，并直接朝它走
+    if (this.escapeTimer > 0) {
+      this.escapeTimer -= dt;
+      if (this.forcedObjective) {
+        this.objective = this.forcedObjective;
+        const dx = this.forcedObjective[0] - e.pos[0];
+        const dz = this.forcedObjective[2] - e.pos[2];
+        const len = Math.hypot(dx, dz) || 1;
+        const desired = Math.atan2(dx, -dz);
+        e.yaw += M.clamp(M.wrapAngle(desired - e.yaw), -this.cfg.turn * dt, this.cfg.turn * dt);
+        const loc = this.toLocal(dx / len, dz / len);
+        w.f = loc.f; w.r = loc.r;
+      } else {
+        // 没有可用目标时朝侧后方强行走
+        const ang = e.yaw + (this.stuckEscapes % 2 ? 1.9 : -1.9);
+        const loc = this.toLocal(Math.sin(ang) * 0.9, -Math.cos(ang) * 0.9);
+        w.f = loc.f; w.r = loc.r;
+      }
       return;
     }
 
@@ -333,10 +440,15 @@
         if (this.coverTimer <= 0 || !this.coverPoint) {
           this.coverTimer = 0.8;
           this.coverPoint = this.findCover(ctx, this.target.pos);
+          this.coverAge = 0;
         }
-        coverOverride = this.coverPoint;
+        // 掩体撤退最多持续 1.6 秒，超时就放弃 —— 否则 Bot 会一直朝
+        // 同一个（可能已到达或被挡住的）点走，看起来就是卡在墙角不动
+        this.coverAge = (this.coverAge || 0) + dt;
+        if (this.coverAge > 1.6) { this.coverPoint = null; this.coverAge = 0; }
+        else coverOverride = this.coverPoint;
       } else {
-        this.coverPoint = null;
+        this.coverPoint = null; this.coverAge = 0;
       }
     }
 
@@ -397,7 +509,7 @@
     // 卡住检测 → 跳一下 / 重新寻路
     const moved = M.v3dist(e.pos, this.lastPos);
     this.lastPos = e.pos.slice();
-    if (moved < 0.015 && forwardAmt > 0) {
+    if (moved < 0.015) {
       this.stuckTimer += dt;
       if (this.stuckTimer > 0.5) {
         this.stuckTimer = 0;
@@ -453,21 +565,40 @@
     if (this.target && this.target.alive) {
       hasTarget = true;
       const eye = e.eyePos();
-      const teye = this.target.eyePos();
+      let teye;
+      if (this.targetVisible) {
+        teye = this.target.eyePos();
+        this.lastKnownPos = [this.target.pos[0], this.target.pos[1], this.target.pos[2]];
+      } else {
+        // ⚠️ 不能在看不见时还读 target.eyePos()：那样 Bot 会精确朝墙后的
+        //    玩家转身，看起来就是「透视」。只朝最后已知位置缓慢扫视。
+        const p = this.lastKnownPos;
+        teye = p ? [p[0], p[1] + 1.62, p[2]] : [eye[0], eye[1], eye[2] - 5];
+      }
       const aimPoint = [teye[0], teye[1] - 0.15, teye[2]];
       const dx = aimPoint[0] - eye[0], dy = aimPoint[1] - eye[1], dz = aimPoint[2] - eye[2];
       desiredYaw = Math.atan2(dx, -dz);
       desiredPitch = Math.atan2(dy, Math.hypot(dx, dz));
 
-      // 误差随跟踪时间衰减
+      // 误差随跟踪时间衰减；距离越远误差越大（远距离不再激光枪）
       const skill = Math.min(1, this.aimTime / this.cfg.skillTime);
-      const err = this.cfg.err * (1 - skill * 0.85) * (this.targetVisible ? 1 : 2.2);
+      const distErr = 1 + Math.min(1.2, M.v3dist(e.pos, this.target.pos) / 28);
+      const err = this.cfg.err * distErr * (1 - skill * 0.85) * (this.targetVisible ? 1 : 2.2);
       desiredYaw += (Math.random() - 0.5) * err * 2;
       desiredPitch += (Math.random() - 0.5) * err * 1.2;
 
       if (e.speed() > 2.5) {
         desiredYaw += (Math.random() - 0.5) * err;
         desiredPitch += (Math.random() - 0.5) * err * 0.6;
+      }
+    } else if (this.state === 'to_site' || this.state === 'defuse_move') {
+      // ⚠️ 移动时必须把视角转向行进方向。
+      //    早期无目标时 desiredYaw 保持原值，Bot 会一直「侧着身子横移」
+      //    (wish.f=0, wish.r=1)；侧面一贴墙就完全动不了，实测可卡 40+ 秒。
+      const wp = (this.path && this.path[this.pathIndex]) || this.objective;
+      if (wp) {
+        const dx = wp[0] - e.pos[0], dz = wp[2] - e.pos[2];
+        if (Math.hypot(dx, dz) > 0.5) desiredYaw = Math.atan2(dx, -dz);
       }
     } else if (this.state === 'hold') {
       // 守点预瞄：优先朝最近的枪声方向，否则朝敌方出生点（可能的来路），
@@ -513,6 +644,10 @@
     const fwd = e.forward();
     const dot = (dir[0] * fwd[0] + dir[1] * fwd[1] + dir[2] * fwd[2]) / len;
     if (dot < 0.995) return;                          // 目标不在准心附近
+    // 开火前复核枪口正前方：若近距离就是墙，绝不开枪
+    // （COL.visible 只查 eye→eye 一条线，贴着墙角时仍可能朝墙倾泻子弹）
+    const muzzle = [eye[0] + fwd[0] * 0.5, eye[1] + fwd[1] * 0.5, eye[2] + fwd[2] * 0.5];
+    if (COL.raycast(muzzle, fwd, 1.2).hit) return;
 
     const auto = w.fire === 'auto';
     if (auto) {

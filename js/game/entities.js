@@ -105,6 +105,31 @@
     this.slot = 3;
   };
 
+  /**
+   * 选当前最有利的武器（Bot 用）
+   * 优先：主武器（有弹/有备弹）→ 手枪 → 刀。
+   * ⚠️ 早期 resetLoadout() 把 slot 设成 3（刀），之后补发默认手枪却没改 slot，
+   *    导致 Bot 整场拿着匕首晃。切枪有 deployTimer，所以只在确实要换时才切。
+   */
+  Entity.prototype.selectBestWeapon = function () {
+    for (const s of [1, 2, 3]) {
+      const st = this.weapons[s];
+      if (!st) continue;
+      const w = WEAPONS.get(st.id);
+      if (!w) continue;
+      if (w.cls === 'melee') {
+        if (this.slot !== 3) this.switchSlot(3);
+        return 3;
+      }
+      // 有子弹，或弹匣空但还有备弹（可以换弹）→ 值得拿在手上
+      if (st.ammo > 0 || st.reserve > 0) {
+        if (this.slot !== s) this.switchSlot(s);
+        return s;
+      }
+    }
+    return this.slot;
+  };
+
   Entity.prototype.loadout = function (list) {
     this.weapons = {};
     this.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };

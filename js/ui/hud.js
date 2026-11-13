@@ -22,7 +22,7 @@
         'weapon-name', 'round-timer', 'score-t', 'score-ct', 'alive-t', 'alive-ct',
         'killfeed', 'banner', 'radar', 'fps-meter', 'grenade-row', 'hitmarker',
         'freeze-hint', 'damage-indicators', 'hud', 'killcam-overlay', 'crosshair',
-        'respawn-hint', 'respawn-sec', 'dmg-numbers', 'hurt-vignette'];
+        'respawn-hint', 'respawn-sec', 'dmg-numbers', 'hurt-vignette', 'spectate-info'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -51,6 +51,11 @@
       this.updateHurtFlash(dt);
       this.updateDamage(dt, local);
       this.updateRespawn(match, local);
+      // 爆破模式阵亡 → 第一人称观战提示（App.specIndex 决定当前队友）
+      const app = global.App;
+      const mates = app && app.spectateMates ? app.spectateMates(match, local) : [];
+      const specName = mates.length && app.specIndex < mates.length ? mates[app.specIndex].name : null;
+      this.updateSpectate(match, local, specName);
       // 击杀信息卡自动隐藏
       if (this.killCardTimer > 0) {
         this.killCardTimer -= dt;
@@ -68,6 +73,19 @@
       if (show && this.el['respawn-sec']) {
         const left = Math.max(0, Math.ceil(match.respawnDelay - local.deadTime));
         this.el['respawn-sec'].textContent = left;
+      }
+    },
+
+    /** 爆破模式阵亡：显示当前第一人称观战的队友与切换提示 */
+    updateSpectate(match, local, name) {
+      const el = this.el['spectate-info'];
+      if (!el) return;
+      const show = !!local && !local.alive && match.mode !== 'tdm';
+      el.classList.toggle('hidden', !show);
+      if (show) {
+        el.innerHTML = name
+          ? '观战 <b>' + name + '</b> · 左键 / 右键切换队友视角'
+          : '己方已全部阵亡';
       }
     },
 

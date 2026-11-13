@@ -71,6 +71,7 @@
 
     <div id="freeze-hint" class="hidden">按 <b>B</b> 打开购买菜单 · 数字键快速购买 · <b>1-5</b> 切换武器</div>
     <div id="respawn-hint" class="hidden">阵亡 · <b id="respawn-sec">5</b> 秒后复活</div>
+    <div id="spectate-info" class="hidden"></div>
     <div id="damage-indicators"></div>
     <div id="dmg-numbers"></div>
     <div id="killcam-overlay" class="hidden"></div>
@@ -307,6 +308,13 @@
         </label>
         <label class="field">准星大小 <output id="out-cross">4</output>
           <input type="range" id="set-cross" min="0" max="14" step="1" value="4">
+        </label>
+        <label class="field">Bot 难度（全局默认）
+          <select id="set-botdiff">
+            <option value="easy">简单</option>
+            <option value="normal" selected>普通</option>
+            <option value="hard">困难</option>
+          </select>
         </label>
         <label class="check"><input type="checkbox" id="set-ff"> 友军伤害（可互相击杀）</label>
         <label class="check"><input type="checkbox" id="set-invert"> 反转 Y 轴</label>

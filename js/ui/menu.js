@@ -10,7 +10,8 @@
     selectedMapId: MAPS[0].id,
     settings: {
       quality: 'medium', res: 100, sens: 100, fov: 90, vol: 70,
-      cross: 4, invert: false, fastSwitch: true, ff: false
+      cross: 4, invert: false, fastSwitch: true, ff: false,
+      botDifficulty: 'normal'      // 全局默认 Bot 难度（快速开始 / 新建房间都用它）
     },
 
     init(hooks) {
@@ -380,6 +381,7 @@
       bind('set-ff', 'ff', 'bool');
       bind('set-invert', 'invert', 'bool');
       bind('set-toggle', 'fastSwitch', 'bool');
+      bind('set-botdiff', 'botDifficulty', 'select');
 
       // ---- 房间界面绑定 ----
       const roomName = document.getElementById('lobby-name');
@@ -444,6 +446,7 @@
       set('set-quality', s.quality); set('set-res', s.res); set('set-sens', s.sens);
       set('set-fov', s.fov); set('set-vol', s.vol); set('set-cross', s.cross);
       chk('set-ff', s.ff); chk('set-invert', s.invert); chk('set-toggle', s.fastSwitch);
+      set('set-botdiff', s.botDifficulty || 'normal');
       const out = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
       out('out-res', s.res + '%'); out('out-sens', (s.sens / 100).toFixed(2));
       out('out-fov', s.fov); out('out-vol', s.vol); out('out-cross', s.cross);

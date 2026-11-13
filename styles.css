@@ -508,3 +508,13 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
       rgba(105, 0, 0, .95) 100%),
     rgba(140, 0, 0, .16);
 }
+
+/* ===================== 阵亡观战提示 ===================== */
+#spectate-info {
+  position: absolute; left: 50%; bottom: 74px; transform: translateX(-50%);
+  z-index: 12; pointer-events: none;
+  padding: 6px 16px; border-radius: 6px;
+  background: rgba(8, 14, 22, .72); border: 1px solid rgba(108, 182, 240, .35);
+  color: #cfe4f5; font-size: 12px; letter-spacing: .06em; white-space: nowrap;
+}
+#spectate-info b { color: #6cb6f0; font-weight: 600; }

@@ -1,14 +1,17 @@
 /* ============================================================
-   pack.js — 零依赖打包工具：把整个工程打成 .zip 和 .tar.gz
+   pack.js — 零依赖打包工具
+
+   ⚠️ 用户约定：**默认生成一个独立文件夹，不要压缩包**。
    用法:
-     node tools/pack.js              # 输出到 ../dist/（zip + tar.gz）
-     node tools/pack.js --code       # 只打包代码，不含 docs/ 截图
-     node tools/pack.js --out x.zip  # 指定输出路径（单个文件）
+     node tools/pack.js                    # 默认：../dist/tactical-strike-YYYY-MM-DD/
+     node tools/pack.js --dir <路径>       # 指定输出文件夹
+     node tools/pack.js --code             # 只打代码，不含 docs/ 截图
+     node tools/pack.js --out x.zip        # 兼容旧用法：生成单个 zip（可选）
+     node tools/pack.js --tgz              # 额外生成 tar.gz
    说明:
-     - 不依赖任何三方库，只用 Node 内置 zlib
-     - zip 采用正斜杠路径分隔符（Windows PowerShell 的 Compress-Archive
-       会写成反斜杠，在 macOS / Linux 上解压会散架，故自己实现）
-     - tar.gz 供 Linux / macOS 使用；zip 供 Windows 双击解压
+     - 文件夹模式直接复制文件，双击 index.html 即可玩，无需解压
+     - zip 采用正斜杠路径分隔符（系统自带压缩工具会写反斜杠，
+       在 macOS / Linux 上解压会散架，故自己实现）
    ============================================================ */
 'use strict';
 const fs = require('fs');
@@ -18,8 +21,13 @@ const zlib = require('zlib');
 const ROOT = path.resolve(__dirname, '..');
 const OUT_DIR = path.resolve(ROOT, '..', 'dist');
 const CODE_ONLY = process.argv.includes('--code');
+const WANT_TGZ = process.argv.includes('--tgz');
 const OUT_ARG = (() => {
   const i = process.argv.indexOf('--out');
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
+})();
+const DIR_ARG = (() => {
+  const i = process.argv.indexOf('--dir');
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
 })();
 
@@ -40,7 +48,8 @@ const DELIVERABLES = [
   { from: 'dist/cursor-fix-report.html', to: 'docs/deliverables/cursor-fix-report.html' },
   { from: 'dist/fixes-report.html', to: 'docs/deliverables/fixes-report.html' },
   { from: 'dist/feedback-report.html', to: 'docs/deliverables/feedback-report.html' },
-  { from: 'dist/econ-report.html', to: 'docs/deliverables/econ-report.html' }
+  { from: 'dist/econ-report.html', to: 'docs/deliverables/econ-report.html' },
+  { from: 'dist/tune-report.html', to: 'docs/deliverables/tune-report.html' }
 ];
 
 /* =============== 文件收集 =============== */
@@ -209,34 +218,54 @@ if (!fs.existsSync(OUT_DIR)) fs.mkdirSync(OUT_DIR, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 10);
 const suffix = CODE_ONLY ? '-code' : '';
 
-const zipOut = OUT_ARG
-  ? path.resolve(OUT_ARG)
-  : path.join(OUT_DIR, PREFIX + '-' + stamp + suffix + '.zip');
-const tgzOut = OUT_ARG
-  ? null
-  : path.join(OUT_DIR, PREFIX + '-' + stamp + suffix + '.tar.gz');
-
-fs.writeFileSync(zipOut, writeZip(files));
-console.log('ZIP  输出: ' + zipOut + '  (' + (fs.statSync(zipOut).size / 1024).toFixed(1) + ' KB)');
-
-if (tgzOut) {
-  fs.writeFileSync(tgzOut, writeTarGz(files));
-  console.log('TAR  输出: ' + tgzOut + '  (' + (fs.statSync(tgzOut).size / 1024).toFixed(1) + ' KB)');
-}
-
 const totalRaw = files.reduce((a, f) => a + f.size, 0);
 console.log('\n文件数: ' + files.length + '  |  原始 ' + (totalRaw / 1024).toFixed(1) + ' KB');
 
-// 包内清单（按顶层分组），方便收到包的人快速核对
+// 包内清单（按顶层分组），方便收到的人快速核对
 const groups = {};
 for (const f of files) {
   const parts = f.rel.split('/');
   const key = parts.length > 1 ? parts[0] + '/' : '(根目录)';
   groups[key] = (groups[key] || 0) + 1;
 }
-console.log('\n=== 包内清单 ===');
+console.log('\n=== 交付清单 ===');
 for (const k of Object.keys(groups).sort()) {
   console.log('  ' + k.padEnd(18) + groups[k] + ' 个文件');
 }
-console.log('\n解压: Windows 双击 zip；Linux/macOS 用 tar -xzf ' + path.basename(tgzOut || '') + ' 或 unzip ' + path.basename(zipOut));
-console.log('运行: 解压后双击 index.html 即可玩（file:// 已实测可玩），或 node server/relay.js 8787');
+
+/* ---------- 默认：输出独立文件夹（用户要求，不要压缩包） ---------- */
+if (!OUT_ARG) {
+  let dest = DIR_ARG ? path.resolve(DIR_ARG)
+    : path.join(OUT_DIR, PREFIX + '-' + stamp + suffix);
+  // 同名已存在时自动加 -r2/-r3，避免覆盖上一轮交付
+  if (!DIR_ARG) {
+    let n = 2;
+    while (fs.existsSync(dest)) {
+      const alt = path.join(OUT_DIR, PREFIX + '-' + stamp + '-r' + n + suffix);
+      dest = alt; n++;
+    }
+  }
+  for (const f of files) {
+    const target = path.join(dest, f.rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(f.abs, target);
+  }
+  console.log('\n✅ 文件夹交付: ' + dest);
+  console.log('   双击里面的 index.html 即可直接玩（无需解压）');
+  if (WANT_TGZ) {
+    const tgzOut = path.join(OUT_DIR, PREFIX + '-' + stamp + suffix + '.tar.gz');
+    fs.writeFileSync(tgzOut, writeTarGz(files));
+    console.log('   额外 TAR: ' + tgzOut);
+  }
+} else {
+  /* ---------- 兼容旧用法：--out 指定单个 zip ---------- */
+  const zipOut = path.resolve(OUT_ARG);
+  fs.writeFileSync(zipOut, writeZip(files));
+  console.log('\nZIP 输出: ' + zipOut + '  (' + (fs.statSync(zipOut).size / 1024).toFixed(1) + ' KB)');
+  if (WANT_TGZ) {
+    const tgzOut = zipOut.replace(/\.zip$/i, '.tar.gz');
+    fs.writeFileSync(tgzOut, writeTarGz(files));
+    console.log('TAR 输出: ' + tgzOut);
+  }
+}
+console.log('运行: 双击 index.html 即可玩（file:// 已实测可玩），或 node server/relay.js 8787');
