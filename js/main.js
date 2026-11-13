@@ -113,7 +113,12 @@
           else if (BUYMENU.show()) { document.exitPointerLock && document.exitPointerLock(); }
           return;
         }
-        if (k === 'Tab') { e.preventDefault(); this.toggleScoreboard = true; return; }
+        if (k === 'Tab') {
+          e.preventDefault();
+          this.toggleScoreboard = true;
+          if (global.HUD) HUD.showScoreboard(true);   // Tab 按住显示双方 K/D
+          return;
+        }
         if (BUYMENU.open) {
           if (k.startsWith('Digit')) {
             const n = parseInt(k.slice(5), 10);
@@ -146,7 +151,22 @@
         }
       });
 
-      document.addEventListener('keyup', (e) => { this.keys[e.code] = false; });
+      document.addEventListener('keyup', (e) => {
+        this.keys[e.code] = false;
+        if (e.code === 'Tab' && global.HUD) {
+          this.toggleScoreboard = false;
+          HUD.showScoreboard(false);
+        }
+      });
+
+      // 滚轮切枪：向前滚（deltaY < 0）看上一个武器，向后滚看下一个
+      document.addEventListener('wheel', (e) => {
+        if (this.state !== 'playing') return;
+        if (BUYMENU.open) return;               // 购买菜单开着时把滚轮留给菜单
+        if (!this.match || !this.match.local) return;
+        e.preventDefault();
+        this.selectSlotDelta(e.deltaY > 0 ? 1 : -1);
+      }, { passive: false });
       document.addEventListener('mousemove', (e) => {
         if (this.pointerLocked) {
           this.mouseDX += e.movementX || 0;
@@ -178,9 +198,36 @@
         // 刚关闭购买菜单时不要自动暂停（见 closeBuyMenu 的说明）
         const now = global.performance ? performance.now() : Date.now();
         if (now < this.pointerLockGraceUntil) return;
+        // ⚠️ 切出浏览器（切标签页 / Alt-Tab / 最小化）也会丢指针锁定，
+        //    但那不是玩家想暂停 —— 这种情况直接跳过自动暂停，
+        //    否则「切出去看一眼」回来就变成暂停菜单了。
+        if (document.hidden || this.suppressAutoPause) return;
         if (!this.pointerLocked && this.state === 'playing' && !BUYMENU.open) {
           this.pause();
         }
+      });
+
+      // 页面隐藏/恢复：保持 playing 状态，回来后自动重新锁定指针
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+          this.suppressAutoPause = true;      // 隐藏期间的 pointerlockchange 一律忽略
+          if (this.state === 'playing') this.hiddenWhilePlaying = true;
+        } else {
+          // 给浏览器一点时间稳定，再解除抑制并尝试重新锁定
+          setTimeout(() => {
+            this.suppressAutoPause = false;
+            if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) {
+              this.pointerLockGraceUntil = (global.performance ? performance.now() : Date.now()) + 600;
+              this.lockPointer();
+            }
+          }, 260);
+        }
+      });
+      // 窗口失焦不算暂停（只影响指针锁定）
+      global.addEventListener('blur', () => { this.blurred = true; });
+      global.addEventListener('focus', () => {
+        this.blurred = false;
+        if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) this.lockPointer();
       });
     },
 
@@ -435,6 +482,14 @@
         }
       });
 
+      // 半场换边：明确告诉玩家自己换到了哪一方
+      m.on('teamswap', () => {
+        const mine = m.local ? m.local.team : 'T';
+        const label = mine === 'T' ? 'T 方（恐怖分子）' : 'CT 方（反恐精英）';
+        HUD.banner('半场交换阵营', '你已换到 ' + label + ' · 比分已随阵营同步', '#9dc4e0', 4.5);
+        if (global.Audio) Audio.play('ui');
+      });
+
       m.setMap(map);
       HUD.setMap(map);
       BUYMENU.setContext(local, m);
@@ -478,6 +533,8 @@
     pause() {
       if (this.state !== 'playing') return;
       this.state = 'paused';
+      this.toggleScoreboard = false;
+      if (global.HUD) HUD.showScoreboard(false);
       Menu.showPause(true);
       if (document.exitPointerLock) document.exitPointerLock();
     },
@@ -490,6 +547,8 @@
     quitToMenu() {
       this.state = 'menu';
       this.match = null;
+      this.toggleScoreboard = false;
+      HUD.showScoreboard(false);
       HUD.hide();
       Menu.showPause(false);
       Menu.showMenu();
@@ -521,6 +580,22 @@
         return;
       }
       e.switchSlot(slot);
+    },
+
+    /** 滚轮循环切枪：跳过没有的槽位（空枪槽 / 没手雷的投掷槽） */
+    selectSlotDelta(dir) {
+      const m = this.match;
+      if (!m || !m.local) return;
+      const e = m.local;
+      const avail = [];
+      for (let sl = 1; sl <= 3; sl++) if (e.weapons[sl]) avail.push(sl);
+      const gname = { 4: 'he', 5: 'smoke', 6: 'flash' };
+      for (let sl = 4; sl <= 6; sl++) if ((e.grenades[gname[sl]] || 0) > 0) avail.push(sl);
+      if (!avail.length) return;
+      let idx = avail.indexOf(e.slot);
+      if (idx < 0) idx = 0;
+      const next = avail[(idx + dir + avail.length) % avail.length];
+      if (next !== e.slot) this.selectSlot(next);
     },
 
     toggleScope() {
@@ -581,7 +656,9 @@
 
     readInput(e) {
       const k = this.keys;
-      const sens = (Menu.settings.sens / 100) * 0.0022;
+      // 开镜时按放大倍率降灵敏度（不然一毫米就甩过整个视野）
+      const sensMul = (e && e.scoped) ? 0.42 : 1;
+      const sens = (Menu.settings.sens / 100) * 0.0022 * sensMul;
       const inv = Menu.settings.invert ? -1 : 1;
       if (e && e.alive) {
         e.yaw += this.mouseDX * sens;
@@ -731,9 +808,31 @@
       // ---- 弹孔 / 血迹 / 爆炸 ----
       for (const fx of m.effects) {
         if (fx.type === 'hole') {
+          // 弹痕按**表面法线**朝向绘制：贴花是一个极薄的立方体，
+          // 法线指哪个轴就把那个轴压扁，于是墙/地/障碍物上的弹孔都是平贴的，
+          // 不像 billboard 精灵那样从侧面看会"立"起来。
           const p = fx.pos || fx.point;
           const n = fx.normal || [0, 1, 0];
-          R.addSprite([p[0] + n[0] * 0.012, p[1] + n[1] * 0.012, p[2] + n[2] * 0.012], 0.09, 'hole', [1, 1, 1, 1]);
+          const size = fx.size || 0.13;
+          const ax = Math.abs(n[0]), ay = Math.abs(n[1]), az = Math.abs(n[2]);
+          let sx = size, sy = size, sz = size;
+          if (ay >= ax && ay >= az) sy = 0.004;        // 地面 / 天花板
+          else if (ax >= az) sx = 0.004;               // X 朝向的墙
+          else sz = 0.004;                             // Z 朝向的墙
+          const off = 0.010;
+          M.mat4compose(mat, [p[0] + n[0] * off, p[1] + n[1] * off, p[2] + n[2] * off],
+            0, 0, 0, sx, sy, sz);
+          R.addInstance(mat, 'hole', [1, 1, 1, 0.95], { transparent: true });
+        } else if (fx.type === 'impactfx') {
+          // 命中瞬间的灰尘 / 碎屑（0.32 秒内沿法线喷出并淡出）
+          const k = Math.max(0, 1 - fx.t / (fx.life || 0.32));
+          const n = fx.normal || [0, 1, 0];
+          const p = fx.pos;
+          const d = (1 - k) * 0.15;
+          R.addSprite([p[0] + n[0] * (0.03 + d), p[1] + n[1] * (0.03 + d), p[2] + n[2] * (0.03 + d)],
+            0.09 + (1 - k) * 0.26, 'smoke', [0.80, 0.76, 0.68, k * 0.5]);
+          R.addSprite([p[0] + n[0] * 0.02, p[1] + n[1] * 0.02, p[2] + n[2] * 0.02],
+            0.09 + (1 - k) * 0.11, 'flash', [1, 0.86, 0.52, k * 0.75]);
         } else if (fx.type === 'blood') {
           R.addSprite(fx.pos, 0.22, 'blood', [1, 1, 1, Math.max(0, 1 - fx.t / 0.4)]);
         } else if (fx.type === 'explosion') {
@@ -758,17 +857,35 @@
 
       // ---- 视角模型 ----
       if (local && local.alive && !local.scoped) {
-        const kick = Math.max(0, 1 - (m.time - (local.lastFireVisual || -9)) / 0.08);
+        const w0 = local.weapon();
         local.drawViewModel(R, {
-          recoilKick: kick,
+          recoilKick: local.vmKick || 0,
           swayX: 0, swayY: 0
         });
-        // 枪口火焰
-        if (kick > 0.05) {
-          const w = local.weapon();
-          const len = (w && w.shape) ? ({ pistol: 0.30, smg: 0.52, rifle: 0.78, sniper: 0.98, shotgun: 0.76, lmg: 0.90, knife: 0.34, grenade: 0.10 }[w.shape] || 0.6) * 0.62 : 0.4;
-          const near = (w && w.cls === 'melee') ? 0.46 : 0.50;
-          R.addSprite([0.15, -0.15, -(near + len * 0.5 + 0.08)], 0.11 + kick * 0.10, 'flash', [1, 0.9, 0.6, kick], 0, true);
+        // 枪口火焰：直接用模型算出的枪口位置，跟着换弹/切枪/后坐一起动
+        const kick = local.vmKick || 0;
+        if (kick > 0.05 && w0 && w0.cls !== 'melee' && w0.cls !== 'grenade') {
+          const mp = local.vmMuzzle || [0.15, -0.15, -0.8];
+          R.addSprite([mp[0], mp[1], mp[2]], 0.10 + kick * 0.11, 'flash', [1, 0.9, 0.6, kick], 0, true);
+          R.addSprite([mp[0], mp[1], mp[2]], 0.17 + kick * 0.20, 'glow', [1, 0.55, 0.2, kick * 0.7], 0, true);
+        }
+        // 匕首挥击弧光：跟着挥刀进度扫过一道白色刀光
+        if (w0 && w0.cls === 'melee' && local.meleeSwing > 0 && local.meleeSwingTotal > 0) {
+          const mt = 1 - local.meleeSwing / local.meleeSwingTotal;
+          const mk = M.clamp((mt - 0.24) / 0.42, 0, 1);
+          if (mk > 0 && mk < 1) {
+            const alpha = Math.sin(Math.PI * mk) * 0.55;
+            for (let i = 0; i < 6; i++) {
+              const u = i / 5;
+              const ang = -0.78 + u * 1.72;
+              const rad = 0.46 - u * 0.04;
+              R.addSprite([0.10 + Math.sin(ang) * rad,
+                -0.06 - Math.cos(ang) * rad * 0.52,
+                -0.60],
+                0.24 * (1 - u * 0.4), 'glow',
+                [0.86, 0.95, 1, alpha * (0.35 + u * 0.6)], 0, true);
+            }
+          }
         }
       }
 

@@ -58,6 +58,15 @@
     this.reloading = 0;
     this.fireTimer = 0;
     this.deployTimer = 0;
+    this.deployTotal = 0;       // 切枪动画总时长（用于算动画进度）
+    this.reloadTotal = 0;       // 换弹动画总时长
+    this.meleeSwing = 0;        // 匕首挥击动画剩余时间
+    this.meleeSwingTotal = 0;
+    this.throwAnim = 0;         // 投掷动画剩余时间
+    this.throwAnimTotal = 0;
+    this.vmKick = 0;            // 枪身后坐视觉强度 0~1（纯表现，不影响弹道）
+    this.vmKickYaw = 0;         // 本发后坐的横向偏移方向（-1~1）
+    this.vmMuzzle = [0, 0, 0];  // 视图空间枪口位置（供枪口火焰对齐）
     this.shotsFired = 0;
     this.lastShotTime = -99;
     this.spread = 0;
@@ -186,6 +195,10 @@
     this.flash = Math.max(0, this.flash - dt);
     this.burning = Math.max(0, this.burning - dt);
     this.punchTime = Math.max(0, this.punchTime - dt);
+    // 视角模型动画计时（切枪/换弹/挥刀/投掷/后坐）
+    this.meleeSwing = Math.max(0, this.meleeSwing - dt);
+    this.throwAnim = Math.max(0, this.throwAnim - dt);
+    this.vmKick = this.vmKick > 0 ? Math.max(0, this.vmKick - dt * 9.5) : 0;
 
     // ⚠️ 换弹完成的判定必须放在这里、且必须在 handleAutoReload 之前。
     //    早期版本把 finishReload 放在 match.update() 里、而 handleAutoReload
@@ -373,6 +386,7 @@
     this.zoom = 1;
     const w = WEAPONS.get(st.id);
     this.deployTimer = w ? (w.cls === 'sniper' ? 0.85 : 0.45) : 0.2;
+    this.deployTotal = this.deployTimer;
     this.fireTimer = this.deployTimer;
     return true;
   };
@@ -396,9 +410,42 @@
   };
 
   /* ---------------- 受伤 ---------------- */
+  /**
+   * 护甲吸伤：按命中部位给一个概率，被挡下的伤害转化为护甲耐久消耗。
+   *   - 躯干（胸/腹）：55% 概率被护甲挡下
+   *   - 头部：**戴头盔**时 80% 概率挡下；没头盔则完全不保护
+   *   - 腿部：不覆盖，直接吃伤害
+   * 挡下时：能挡多少就从护甲扣多少，剩下的才进血量（总量守恒）。
+   * 没挡下时：正常受伤，护甲仍会掉一点磨损。
+   * 返回实际进入血量的伤害。
+   */
+  Entity.prototype.absorbWithArmor = function (dmg, part) {
+    if (this.armor <= 0) return dmg;
+    const head = part === 'head';
+    const torso = part === 'chest' || part === 'stomach';
+    if (!head && !torso) return dmg;
+    if (head && !this.helmet) return dmg;
+
+    const chance = head ? 0.80 : 0.55;
+    if (Math.random() > chance) {
+      // 没挡住：全额进血，护甲轻微磨损（打在身上总会有损耗）
+      const wear = Math.min(this.armor, dmg * 0.15);
+      this.armor = Math.max(0, this.armor - wear);
+      return dmg;
+    }
+    // 挡住了：穿透率越低，护甲吃得越多
+    const pen = head ? 0.26 : 0.30;
+    const wantAbsorb = dmg * (1 - pen);
+    const armorLost = Math.min(this.armor, wantAbsorb);
+    this.armor = Math.max(0, this.armor - armorLost);
+    // 护甲不足时，缺口部分照样进血
+    return Math.max(1, Math.round(dmg - armorLost));
+  };
+
   Entity.prototype.applyDamage = function (amount, part, attacker, ctx) {
     if (!this.alive) return 0;
-    const dmg = Math.round(amount);
+    const raw = Math.round(amount);
+    const dmg = this.absorbWithArmor(raw, part);
     this.health -= dmg;
     this.lastDamageTime = 0;
     this.lastAttacker = attacker;
@@ -536,6 +583,80 @@
   };
 
   /**
+   * 视角模型整体位姿（相机空间）
+   * 返回 { dx, dy, dz, yaw, pitch, roll } —— 施加在整把枪/刀/雷上。
+   *
+   * 设计要点：
+   *   - 切枪：枪从画面下方抬起（deployTimer 归零前一直有效）
+   *   - 换弹：下压 + 侧倾 + 轻微右转，配合弹匣下坠，读起来像"在换弹"
+   *   - 挥刀：蓄力（右上抬起）→ 快速斜劈（左下）→ 收势
+   *   - 投掷：先向后下方收，再向前上方送
+   *   - 后坐：枪口上抬 + 向后 + 一点点随机横向抖动
+   * 这些都只是表现，不参与弹道计算（弹道只看 recoil / spread）。
+   */
+  Entity.prototype._vmPose = function () {
+    const p = { dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, roll: 0 };
+
+    // ---- 切枪：从下方抬起 ----
+    if (this.deployTimer > 0 && this.deployTotal > 0) {
+      const k = this.deployTimer / this.deployTotal;   // 1 → 0
+      const e = k * k;                                 // 缓出（开头掉得快，末段轻放）
+      p.dy -= 0.34 * e;
+      p.dz += 0.12 * e;
+      p.dx -= 0.05 * e;
+      p.pitch += 0.80 * e;
+      p.roll += 0.30 * e;
+    }
+
+    // ---- 换弹：下压侧倾 ----
+    if (this.reloading > 0 && this.reloadTotal > 0) {
+      const t = 1 - this.reloading / this.reloadTotal; // 0 → 1
+      const s = Math.sin(Math.PI * t);                 // 0→1→0
+      p.pitch += 0.34 * s;
+      p.roll += 0.46 * s;
+      p.yaw += 0.12 * s;
+      p.dy -= 0.085 * s;
+      p.dx -= 0.055 * s;
+    }
+
+    // ---- 投掷：后收 → 前送 ----
+    if (this.throwAnim > 0 && this.throwAnimTotal > 0) {
+      const t = 1 - this.throwAnim / this.throwAnimTotal;  // 0 → 1
+      // 前 55% 向后下方蓄力，后 45% 向前甩出
+      const wind = Math.min(1, t / 0.55);
+      const send = Math.max(0, (t - 0.5) / 0.5);
+      p.dz += 0.20 * wind - 0.34 * send;
+      p.dy -= 0.14 * wind - 0.10 * send;
+      p.pitch += 0.45 * wind - 0.85 * send;
+    }
+
+    // ---- 开火后坐（视觉）----
+    const k = this.vmKick;
+    if (k > 0) {
+      p.pitch -= 0.17 * k;              // 枪口上抬
+      p.dz += 0.085 * k;                // 向后顶
+      p.dy += 0.014 * k;
+      p.roll += (this.vmKickYaw || 0) * 0.055 * k;
+      p.yaw += (this.vmKickYaw || 0) * 0.022 * k;
+    }
+
+    // ---- 匕首挥击：蓄力 → 斜劈 ----
+    if (this.meleeSwing > 0 && this.meleeSwingTotal > 0) {
+      const t = 1 - this.meleeSwing / this.meleeSwingTotal;   // 0 → 1
+      const wind = Math.min(1, t / 0.26);                     // 抬刀蓄力
+      const slash = M.clamp((t - 0.26) / 0.32, 0, 1);
+      const ease = slash * slash * (3 - 2 * slash);           // smoothstep
+      p.dx += 0.20 * wind - 0.50 * ease;
+      p.dy += 0.12 * wind - 0.20 * ease;
+      p.dz -= 0.10 * ease;
+      p.roll += 0.60 * wind - 1.45 * ease;
+      p.yaw += 0.40 * wind - 0.95 * ease;
+      p.pitch += -0.30 * wind + 0.70 * ease;
+    }
+    return p;
+  };
+
+  /**
    * 第一人称武器模型
    * @param view 视角状态 {bob, sway, recoil, ...}
    */
@@ -557,6 +678,30 @@
     const py = -0.15 - sh * 0.5 + bobY + (view.swayY || 0) - kick * 0.04;
     const pz = -(near + sl * 0.5) + kick * 0.05;
 
+    /* ---- 动画位姿：以枪身中心为枢轴，对整个模型做平移+旋转 ----
+     * 场景里 20+ 个 addInstance 各自算绝对坐标；与其逐处改坐标，
+     * 不如算一个 parent 矩阵统一左乘，既好维护也不会漏部件。
+     */
+    const pose = this._vmPose();
+    const pivotPos = [px, py, pz];
+    const mRot = M.mat4();
+    M.mat4compose(mRot, [0, 0, 0], pose.yaw, pose.pitch, pose.roll, 1, 1, 1);
+    const mToPivot = M.mat4();
+    M.mat4compose(mToPivot, [-pivotPos[0], -pivotPos[1], -pivotPos[2]], 0, 0, 0, 1, 1, 1);
+    const mBack = M.mat4();
+    M.mat4compose(mBack, [pivotPos[0] + pose.dx, pivotPos[1] + pose.dy, pivotPos[2] + pose.dz], 0, 0, 0, 1, 1, 1);
+    const mRT = M.mat4();
+    M.mat4mul(mRT, mRot, mToPivot);          // 绕枢轴旋转
+    const parent = M.mat4();
+    M.mat4mul(parent, mBack, mRT);           // 平移回原位（含动画偏移）
+    const tmpM = M.mat4();
+    const put = (mm, layer, tint) => {
+      M.mat4mul(tmpM, parent, mm);
+      // ⚠️ 这里必须直接调 R.addInstance：批量替换 R.addInstance→put 时
+      //    把这一行也换掉了，会导致 put 自己递归调用自己（栈溢出）。
+      R.addInstance(tmpM, layer, tint, { view: true });
+    };
+
     if (w.cls === 'melee') {
       // ---- 战术匕首：手柄 + 护手 + 长而薄的刀身 + 刀尖（经典斜举姿势）----
       const ky = 0.46, kp = 0.67, kr = 0.28;            // 刀身指向：左上前方
@@ -566,27 +711,30 @@
       const at = (d) => [hx + fx * d, hy + fy * d, hz + fz * d];
       // 手柄（深色聚合物）
       M.mat4compose(m, [hx, hy, hz], ky, kp, kr, 0.026, 0.030, 0.105);
-      R.addInstance(m, 'gun_polymer', [0.22, 0.22, 0.25, 1], { view: true });
+      put(m, 'gun_polymer', [0.22, 0.22, 0.25, 1], { view: true });
       // 护手
       M.mat4compose(m, at(0.056), ky, kp, kr, 0.046, 0.013, 0.016);
-      R.addInstance(m, 'gun_metal', [0.55, 0.57, 0.60, 1], { view: true });
+      put(m, 'gun_metal', [0.55, 0.57, 0.60, 1], { view: true });
       // 刀身（两段略有重叠，避免断裂感）
       M.mat4compose(m, at(0.150), ky, kp, kr, 0.008, 0.030, 0.170);
-      R.addInstance(m, 'steel', [1.25, 1.25, 1.3, 1], { view: true });
+      put(m, 'steel', [1.25, 1.25, 1.3, 1], { view: true });
       M.mat4compose(m, at(0.258), ky, kp, kr, 0.006, 0.021, 0.120);
-      R.addInstance(m, 'steel', [1.3, 1.3, 1.35, 1], { view: true });
+      put(m, 'steel', [1.3, 1.3, 1.35, 1], { view: true });
       // 刀尖
       M.mat4compose(m, at(0.320), ky, kp, kr, 0.005, 0.012, 0.055);
-      R.addInstance(m, 'steel', [1.35, 1.35, 1.4, 1], { view: true });
+      put(m, 'steel', [1.35, 1.35, 1.4, 1], { view: true });
       return;
     }
 
     if (w.cls === 'grenade') {
       // 手雷：自带球体模型，不画枪身
+      // 投掷动画越过出手点（约 55%）后手里就没有雷了
+      if (this.throwAnim > 0 && this.throwAnimTotal > 0 &&
+        1 - this.throwAnim / this.throwAnimTotal > 0.55) return;
       M.mat4compose(m, [px + 0.02, py - 0.02, pz], 0.4, 0.3, 0, 0.085, 0.115, 0.085);
-      R.addInstance(m, 'gun_polymer', [0.5, 0.6, 0.45, 1], { view: true });
+      put(m, 'gun_polymer', [0.5, 0.6, 0.45, 1], { view: true });
       M.mat4compose(m, [px + 0.02, py + 0.045, pz], 0.4, 0.3, 0, 0.03, 0.03, 0.03);
-      R.addInstance(m, 'gun_metal', [0.7, 0.7, 0.72, 1], { view: true });
+      put(m, 'gun_metal', [0.7, 0.7, 0.72, 1], { view: true });
       return;
     }
 
@@ -594,6 +742,13 @@
     const vmLayer = w.vmLayer || shape.layer;
     const mods = w.mods || {};
     const MGet = (slot) => (global.MODS ? MODS.getPart(slot, mods[slot]) : null);
+
+    // 换弹动画：弹匣在中段掉出再插回（0→1→0）
+    let magDrop = 0;
+    if (this.reloading > 0 && this.reloadTotal > 0) {
+      const rt = 1 - this.reloading / this.reloadTotal;
+      magDrop = Math.sin(Math.PI * Math.min(1, rt * 1.12)) * 0.15;
+    }
 
     // 枪管改装：加长 / 缩短 / 消焰器 / 消音器
     const barrelPart = MGet('barrel');
@@ -617,43 +772,43 @@
     const gripH = (rearPart && rearPart.id === 'rear_light') ? 0.092 : 0.11;
 
     M.mat4compose(m, [px, py, pz], 0.05, -0.02, 0, sw, sh, sl);
-    R.addInstance(m, vmLayer, [1, 1, 1, 1], { view: true });
+    put(m, vmLayer, [1, 1, 1, 1], { view: true });
 
     if (w.cls === 'rifle' || w.cls === 'smg' || w.cls === 'sniper' || w.cls === 'heavy') {
       // 弹匣
-      M.mat4compose(m, [px + 0.008, py - 0.085, pz + sl * 0.06], 0, 0.35, 0, 0.042, magH, 0.075);
-      R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+      M.mat4compose(m, [px + 0.008, py - 0.085 - magDrop, pz + sl * 0.06], 0, 0.35 + magDrop * 1.6, 0, 0.042, magH, 0.075);
+      put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
       // 枪管
       M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - barrelOff], 0, 0, 0, barrelR, barrelR, barrelLen);
-      R.addInstance(m, 'gun_metal', [1, 1, 1, 1], { view: true });
+      put(m, 'gun_metal', [1, 1, 1, 1], { view: true });
       // 枪口装置（消焰器 / 消音器）
       if (barrelPart && (barrelPart.id === 'barrel_flash' || barrelPart.id === 'barrel_silencer')) {
         const isSil = barrelPart.id === 'barrel_silencer';
         const d = isSil ? 0.072 : 0.052;
         const r = isSil ? 0.042 : 0.036;
         M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - barrelOff - d], 0, 0, 0, r, r, isSil ? 0.15 : 0.055);
-        R.addInstance(m, isSil ? 'gun_polymer' : 'gun_metal',
+        put(m, isSil ? 'gun_polymer' : 'gun_metal',
           isSil ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], { view: true });
       }
       // 后握把
       M.mat4compose(m, [px - 0.016, py - 0.075, pz + sl * 0.30], 0.3, 0, 0, gripW, gripH, 0.06);
-      R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+      put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
       // 前握把改装
       const forePart = MGet('foregrip');
       if (forePart && forePart.id !== 'grip_std') {
         if (forePart.id === 'grip_laser') {
           M.mat4compose(m, [px - 0.004, py - 0.052, pz - sl * 0.30], 0, 0, 0, 0.036, 0.036, 0.075);
-          R.addInstance(m, 'gun_metal', [0.35, 0.85, 0.80, 1], { view: true });
+          put(m, 'gun_metal', [0.35, 0.85, 0.80, 1], { view: true });
         } else if (forePart.id === 'grip_bipod') {
           M.mat4compose(m, [px - 0.020, py - 0.125, pz - sl * 0.30], 0, 0, 0, 0.020, 0.11, 0.020);
-          R.addInstance(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
+          put(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
           M.mat4compose(m, [px + 0.010, py - 0.125, pz - sl * 0.30], 0, 0, 0, 0.020, 0.11, 0.020);
-          R.addInstance(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
+          put(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
         } else {
           // 垂直 / 斜角前握把
           const ang = forePart.id === 'grip_angled' ? 0.42 : 0;
           M.mat4compose(m, [px - 0.016, py - 0.105, pz - sl * 0.30], 0, ang, 0, 0.030, 0.105, 0.034);
-          R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+          put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
         }
       }
       // 枪托改装
@@ -663,7 +818,7 @@
         if (stLen > 0) {
           const stW = stockPart.id === 'stock_buffer' ? 0.058 : 0.048;
           M.mat4compose(m, [px, py + 0.012, pz + sl * 0.5 + stLen * 0.5], 0, 0, 0, stW, 0.072, stLen);
-          R.addInstance(m, 'gun_polymer', [0.62, 0.64, 0.68, 1], { view: true });
+          put(m, 'gun_polymer', [0.62, 0.64, 0.68, 1], { view: true });
         }
       }
     }
@@ -674,29 +829,32 @@
       const oLen = opticPart.id === 'optic_x4' ? 0.30 : opticPart.id === 'optic_x2' ? 0.22 : 0.085;
       const oRad = isX ? 0.037 : 0.029;
       M.mat4compose(m, [px, py + (isX ? 0.105 : 0.095), pz - (isX ? 0.03 : 0.005)], 0, 0, 0, oRad, oRad, oLen);
-      R.addInstance(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
+      put(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
       if (!isX) {
         M.mat4compose(m, [px, py + 0.082, pz - 0.005], 0, 0, 0, 0.020, 0.020, 0.020);
-        R.addInstance(m, 'gun_metal', [0.9, 0.92, 0.95, 1], { view: true });
+        put(m, 'gun_metal', [0.9, 0.92, 0.95, 1], { view: true });
       }
     } else if (w.cls === 'sniper') {
       // 瞄准镜
       M.mat4compose(m, [px, py + 0.085, pz - 0.02], 0, 0, 0, 0.042, 0.042, 0.22);
-      R.addInstance(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
+      put(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
     }
     if (w.cls === 'pistol') {
       // 握把
       M.mat4compose(m, [px + 0.004, py - 0.06, pz + 0.075], 0.28, 0, 0, gripW, gripH, 0.06);
-      R.addInstance(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
+      put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
       // 手枪改装：枪管 / 消音器
       if (barrelPart && (barrelPart.id === 'barrel_flash' || barrelPart.id === 'barrel_silencer')) {
         const isSil = barrelPart.id === 'barrel_silencer';
         M.mat4compose(m, [px + 0.004, py + 0.012, pz - 0.15 - (isSil ? 0.06 : 0.03)], 0, 0, 0,
           isSil ? 0.036 : 0.030, isSil ? 0.036 : 0.030, isSil ? 0.12 : 0.05);
-        R.addInstance(m, isSil ? 'gun_polymer' : 'gun_metal',
+        put(m, isSil ? 'gun_polymer' : 'gun_metal',
           isSil ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], { view: true });
       }
     }
+    // 枪口位置（视图空间，已套用动画位姿）——供枪口火焰对齐
+    const mLocal = [px, py + 0.012, pz - sl * 0.5 - (w.cls === 'pistol' ? 0.12 : 0.10)];
+    M.mat4transformPoint(this.vmMuzzle, parent, mLocal);
   };
 
   Entity.prototype.grenadeCount = function () {

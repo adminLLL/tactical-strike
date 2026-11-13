@@ -16,13 +16,18 @@
     dmgNumbers: [],
     hurtFlashLevel: 0,      // 受击红屏当前强度 0~1
     hurtFlashTimer: 0,      // 受击后保持不衰减的计时
+    sbVisible: false,       // Tab 计分板是否显示
+    sbTick: 0,              // 计分板刷新节流
 
     init() {
       const ids = ['hp-val', 'ap-val', 'money-val', 'equip-val', 'ammo-clip', 'ammo-reserve',
         'weapon-name', 'round-timer', 'score-t', 'score-ct', 'alive-t', 'alive-ct',
         'killfeed', 'banner', 'radar', 'fps-meter', 'grenade-row', 'hitmarker',
         'freeze-hint', 'damage-indicators', 'hud', 'killcam-overlay', 'crosshair',
-        'respawn-hint', 'respawn-sec', 'dmg-numbers', 'hurt-vignette', 'spectate-info'];
+        'respawn-hint', 'respawn-sec', 'dmg-numbers', 'hurt-vignette', 'spectate-info',
+        'scope-overlay', 'scoreboard', 'sb-map', 'sb-mode', 'sb-t', 'sb-ct',
+        'sb-t-body', 'sb-ct-body', 'sb-t-count', 'sb-ct-count',
+        'tm-t', 'tm-ct', 'myt-t', 'myt-ct'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -51,6 +56,9 @@
       this.updateHurtFlash(dt);
       this.updateDamage(dt, local);
       this.updateRespawn(match, local);
+      this.updateScope(local);
+      this.updateScoreSide(local);
+      this.updateScoreboard(dt, match, local);
       // 爆破模式阵亡 → 第一人称观战提示（App.specIndex 决定当前队友）
       const app = global.App;
       const mates = app && app.spectateMates ? app.spectateMates(match, local) : [];
@@ -74,6 +82,78 @@
         const left = Math.max(0, Math.ceil(match.respawnDelay - local.deadTime));
         this.el['respawn-sec'].textContent = left;
       }
+    },
+
+    /* ---------------- Tab 计分板 ---------------- */
+    showScoreboard(on) {
+      this.sbVisible = !!on;
+      this.sbTick = 0;
+      const el = this.el['scoreboard'];
+      if (el) el.classList.toggle('hidden', !this.sbVisible);
+    },
+
+    updateScoreboard(dt, match, local) {
+      const el = this.el['scoreboard'];
+      if (!el) return;
+      if (!this.sbVisible) return;
+      this.sbTick -= dt;
+      if (this.sbTick > 0) return;
+      this.sbTick = 0.2;                       // 5Hz 刷新足够，不浪费 DOM
+
+      const esc = (t) => String(t == null ? '' : t)
+        .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const row = (e) => {
+        const kd = e.deaths > 0 ? e.kills / e.deaths : e.kills;
+        const money = (match.moneyDisplay ? match.moneyDisplay(e) : e.money);
+        return '<tr class="' + (e === local ? 'me ' : '') + (e.alive ? '' : 'dead') + '">' +
+          '<td class="nm">' + esc(e.name) + '</td>' +
+          '<td>' + (e.kills || 0) + '</td>' +
+          '<td>' + (e.deaths || 0) + '</td>' +
+          '<td>' + (e.assists || 0) + '</td>' +
+          '<td class="kd">' + kd.toFixed(2) + '</td>' +
+          '<td>' + money + '</td></tr>';
+      };
+      const sortFn = (a, b) => (b.kills || 0) - (a.kills || 0) || (a.deaths || 0) - (b.deaths || 0);
+      const ts = (match.teams.T || []).slice().sort(sortFn);
+      const cts = (match.teams.CT || []).slice().sort(sortFn);
+
+      if (this.el['sb-map']) this.el['sb-map'].textContent = (match.map && (match.map.name || match.map.id)) || '—';
+      if (this.el['sb-mode']) this.el['sb-mode'].textContent = match.mode === 'tdm' ? '团队竞技' : '爆破模式';
+      if (this.el['sb-t']) this.el['sb-t'].textContent = (match.score && match.score.T) || 0;
+      if (this.el['sb-ct']) this.el['sb-ct'].textContent = (match.score && match.score.CT) || 0;
+      if (this.el['sb-t-count']) this.el['sb-t-count'].textContent = ts.filter(e => e.alive).length + '/' + ts.length + ' 存活';
+      if (this.el['sb-ct-count']) this.el['sb-ct-count'].textContent = cts.filter(e => e.alive).length + '/' + cts.length + ' 存活';
+      if (this.el['sb-t-body']) this.el['sb-t-body'].innerHTML = ts.map(row).join('') || '<tr><td class="nm">—</td><td colspan="5"></td></tr>';
+      if (this.el['sb-ct-body']) this.el['sb-ct-body'].innerHTML = cts.map(row).join('') || '<tr><td class="nm">—</td><td colspan="5"></td></tr>';
+    },
+
+    /**
+     * 我方阵营指示：在自己那一侧的比分牌下方点亮白色小三角 + 「我方」。
+     * 半场换边后 local.team 会变，这里每帧跟着变，玩家一眼就能看出
+     * 「哪一边的分数是我在拿」。
+     */
+    updateScoreSide(local) {
+      const team = local ? local.team : null;
+      const set = (id, on) => {
+        const el = this.el[id];
+        if (el) el.classList.toggle('hidden', !on);
+      };
+      set('tm-t', team === 'T');
+      set('myt-t', team === 'T');
+      set('tm-ct', team === 'CT');
+      set('myt-ct', team === 'CT');
+    },
+
+    /**
+     * 狙击镜：开镜时显示圆形遮罩 + 十字准星，同时隐藏腰射准星。
+     * 遮罩是纯 CSS（圆外 100vmax 阴影涂黑），没有额外渲染开销。
+     */
+    updateScope(local) {
+      const ov = this.el['scope-overlay'];
+      const cs = this.el.crosshair;
+      const on = !!(local && local.alive && local.scoped);
+      if (ov) ov.classList.toggle('hidden', !on);
+      if (cs) cs.classList.toggle('scoped', on);
     },
 
     /** 爆破模式阵亡：显示当前第一人称观战的队友与切换提示 */
@@ -234,16 +314,28 @@
     updateKillFeed(match) {
       const el = this.el.killfeed;
       if (!el) return;
-      const sig = match.killFeed.map(k => k.killer + '>' + k.victim + k.age.toFixed(1)).join('|');
+      // ⚠️ 只用「条目 id 序列」做签名，不要把 age 拼进去：
+      //    age 每 0.1 秒变一次 → innerHTML 每 100ms 重建 → 入场动画反复重启，
+      //    右上角看起来就是一直在抽搐。
+      // 另外：最多显示 5 条，最新的排在最下面（按时间顺序追加）。
+      const list = match.killFeed.slice(-5);
+      const sig = list.map(k => k.id).join(',');
       if (sig === this._kfSig) return;
       this._kfSig = sig;
-      el.innerHTML = match.killFeed.map(k => {
+      const prev = this._kfSeen || {};
+      const seen = {};
+      el.innerHTML = list.map(k => {
+        seen[k.id] = true;
         const kt = k.killerTeam === 'CT' ? 'ct' : 't';
         const vt = k.victimTeam === 'CT' ? 'ct' : 't';
-        return '<div class="kf"><span class="' + kt + '">' + (k.killer || '世界') + '</span>' +
+        const isNew = !prev[k.id];
+        // 只有真正新出现的条目才放入场动画
+        return '<div class="kf' + (isNew ? ' in' : '') + '">' +
+          '<span class="' + kt + '">' + (k.killer || '世界') + '</span>' +
           '<span class="w">' + (k.headshot ? '<span class="hs">✖</span> ' : '') + k.weapon + '</span>' +
           '<span class="' + vt + '">' + k.victim + '</span></div>';
       }).join('');
+      this._kfSeen = seen;
     },
 
     /* ---------------- 雷达 ---------------- */

@@ -49,7 +49,8 @@ const DELIVERABLES = [
   { from: 'dist/fixes-report.html', to: 'docs/deliverables/fixes-report.html' },
   { from: 'dist/feedback-report.html', to: 'docs/deliverables/feedback-report.html' },
   { from: 'dist/econ-report.html', to: 'docs/deliverables/econ-report.html' },
-  { from: 'dist/tune-report.html', to: 'docs/deliverables/tune-report.html' }
+  { from: 'dist/tune-report.html', to: 'docs/deliverables/tune-report.html' },
+  { from: 'dist/ux-report.html', to: 'docs/deliverables/ux-report.html' }
 ];
 
 /* =============== 文件收集 =============== */

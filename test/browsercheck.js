@@ -1058,6 +1058,152 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  Bot 武器/C4/观战: ' + botExtra);
 
+  // 7) 本轮新增：滚轮切枪 / 狙击镜 / 武器动画 / 弹痕 / Tab 计分板
+  const fxSetup = await evaluate(`(function(){
+    try {
+      var map = MAPS.get('dust_rush');
+      var mm = new Match(map, {mode:'tdm', killTarget:30, respawnDelay:5});
+      mm.setMap(map); mm.addLocal('T','玩家'); mm.addBot('CT','靶子');
+      mm.startMatch();
+      window.__fxSaved = {match: App.match, state: App.state};
+      App.match = mm; App.state = 'playing';
+      Menu.hideAll();          // 关掉主菜单，截图里才能看到真实游戏画面
+      HUD.show();
+      var e = mm.local;
+      e.weapons[1] = {id:'ak47', ammo:30, reserve:90, mods:null};
+      e.weapons[2] = {id:'glock', ammo:20, reserve:60, mods:null};
+      e.weapons[3] = e.weapons[3] || {id:'knife', ammo:0, reserve:0};
+      e.slot = 1; e.deployTimer = 0; e.fireTimer = 0;
+
+      // --- 滚轮切枪 ---
+      var s0 = e.slot;
+      document.dispatchEvent(new WheelEvent('wheel', {deltaY:120, bubbles:true, cancelable:true}));
+      var s1 = e.slot, dep1 = e.deployTimer;
+      document.dispatchEvent(new WheelEvent('wheel', {deltaY:-120, bubbles:true, cancelable:true}));
+      var s2 = e.slot;
+
+      // --- 狙击开镜：遮罩 + 十字 ---
+      e.weapons[1] = {id:'awp', ammo:10, reserve:30, mods:null};
+      e.slot = 1; e.fireTimer = 0; e.deployTimer = 0;
+      e.scoped = false;
+      App.toggleScope();
+      HUD.update(1/60, mm, e, 60);
+      var ov = document.getElementById('scope-overlay');
+      var lens = document.querySelector('#scope-overlay .scope-lens');
+      var crossV = document.querySelector('#scope-overlay .sc-v');
+      var dot = document.querySelector('#scope-overlay .sc-dot');
+      var csEl = document.getElementById('crosshair');
+      var lensRect = lens ? lens.getBoundingClientRect() : null;
+      var crossRect = crossV ? crossV.getBoundingClientRect() : null;
+      var dotRect = dot ? dot.getBoundingClientRect() : null;
+      var spreadScoped = mm.currentSpread(e);
+
+      // --- 开镜必中：正前方 30m 的靶子连开 3 枪 ---
+      var foe = mm.entities.filter(function(x){return x.team !== e.team;})[0];
+      e.pos[0] = 0; e.pos[2] = 0; e.pos[1] = 0;
+      e.yaw = 0; e.pitch = -0.025;
+      // 注意：dust_rush 在 x=0 方向约 25.9m 处有墙，靶子必须放在墙前面
+      foe.pos[0] = 0; foe.pos[2] = -15; foe.pos[1] = 0;
+      var hit = 0, fired = 0, ammo0 = e.weaponState() ? e.weaponState().ammo : -1;
+      for (var i=0;i<3;i++){
+        foe.alive = true; foe.health = 100;
+        e.scoped = true; e.fireTimer = 0; e.deployTimer = 0; e.reloading = 0;
+        e.recoilPitch = 0; e.recoilYaw = 0; e.spread = 0;
+        var okFire = mm.fire(e);
+        if (okFire) fired++;
+        if (foe.health < 100) hit++;
+      }
+      var ammo1 = e.weaponState() ? e.weaponState().ammo : -1;
+      var tr = mm.traceShot(e.eyePos(), mm.aimDir(e), 300, e);
+      var traceInfo = tr.type + '@' + (tr.dist || 0).toFixed(1) + ' part=' + (tr.part || '-');
+      var foeHp = foe.health, foeAlive = foe.alive, foePos = foe.pos.join(',');
+
+      // --- 动画：后坐 / 挥刀 / 投掷 ---
+      e.weapons[1] = {id:'ak47', ammo:30, reserve:90, mods:null};
+      e.slot = 1; e.scoped = false; e.deployTimer = 0; e.fireTimer = 0;
+      mm.fire(e);
+      var kick = e.vmKick;
+      e.slot = 3; e.fireTimer = 0; e.deployTimer = 0;
+      mm.fire(e);
+      var swing = e.meleeSwing;
+      e.slot = 1; e.weapons[1] = {id:'ak47', ammo:30, reserve:90, mods:null};
+      e.deployTimer = 0; e.grenades.he = 1; e.grenadeCooldown = 0;
+      var noIn = {f:0,r:0,jump:false,crouch:false,walk:false,fire:false,firePressed:false,use:false,yaw:0,pitch:0};
+      e.wish.throwGrenade = true;
+      mm.update(1/60, noIn);
+      var throwA = e.throwAnim;
+
+      // --- 弹痕 ---
+      mm.effects.length = 0;
+      e.slot = 1; e.deployTimer = 0; e.fireTimer = 0;
+      e.pitch = -0.5; e.spread = 0; e.recoilPitch = 0;
+      mm.fire(e);
+      var holes = mm.effects.filter(function(f){return f.type==='hole';});
+      var holeNormal = holes.length ? holes[0].normal.join(',') : null;
+
+      // --- Tab 计分板 ---
+      mm.local.kills = 7; mm.local.deaths = 3; mm.local.assists = 2;
+      HUD.showScoreboard(true);
+      HUD.update(0.25, mm, e, 60);
+      var sb = document.getElementById('scoreboard');
+      var sbShown = sb && !sb.classList.contains('hidden');
+      var rowsT = document.querySelectorAll('#sb-t-body tr').length;
+      var rowsCT = document.querySelectorAll('#sb-ct-body tr').length;
+      var rowTxt = document.querySelector('#sb-t-body tr') ? document.querySelector('#sb-t-body tr').textContent.replace(/\\s+/g,' ') : '';
+      HUD.showScoreboard(false);
+
+      // 恢复开镜用于截图
+      e.scoped = true; e.zoom = 25;
+      e.pitch = -0.05;
+      HUD.update(1/60, mm, e, 60);
+
+      return JSON.stringify({
+        wheel: [s0, s1, s2], deploy: +dep1.toFixed(2),
+        scope: {shown: !!(ov && !ov.classList.contains('hidden')),
+                lens: lensRect ? Math.round(lensRect.width) : 0,
+                cross: !!crossRect, dotTex: dotRect ? Math.round(dotRect.width) : 0,
+                crossHide: csEl.classList.contains('scoped'),
+                spread: spreadScoped, hits: hit + '/3',
+                fired: fired, ammo: [ammo0, ammo1], foeHp: foeHp, foeAlive: foeAlive, foePos: foePos,
+                epos: [e.pos[0], e.pos[1], e.pos[2]].join(','),
+                onGround: e.onGround, speed: +e.speed().toFixed(2),
+                trace: traceInfo, alive: e.alive, armor: foe.armor},
+        anim: {kick: +kick.toFixed(2), swing: +swing.toFixed(2), throw: +throwA.toFixed(2)},
+        holes: holes.length, holeNormal: holeNormal,
+        sb: {shown: sbShown, rowsT: rowsT, rowsCT: rowsCT, first: rowTxt.slice(0, 30)}
+      });
+    } catch (err) { return 'ERR: ' + err.message + ' | ' + String(err.stack).slice(0,160); }
+  })()`);
+  console.log('  滚轮/开镜/动画/弹痕/Tab: ' + fxSetup);
+
+  // 开镜视觉截图
+  await sleep(500);
+  const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (scopeShot.result && scopeShot.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_scope.png'), Buffer.from(scopeShot.result.data, 'base64'));
+    console.log('  开镜截图: ' + OUT.replace('.png', '_scope.png'));
+  }
+
+  // 计分板截图（顺便验证 DOM 渲染）
+  await evaluate(`(function(){
+    App.match.local.scoped = false;
+    HUD.showScoreboard(true);
+    HUD.update(0.25, App.match, App.match.local, 60);
+  })()`);
+  await sleep(350);
+  const sbShot = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (sbShot.result && sbShot.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_scoreboard.png'), Buffer.from(sbShot.result.data, 'base64'));
+    console.log('  计分板截图: ' + OUT.replace('.png', '_scoreboard.png'));
+  }
+  await evaluate(`(function(){
+    HUD.showScoreboard(false);
+    HUD.hide();
+    App.match = window.__fxSaved.match;
+    App.state = window.__fxSaved.state;
+    Menu.showMenu();
+  })()`);
+
   // 先用 CDP 优雅关闭浏览器（Browser.close 会带走整棵子进程树），再兜底强扫
   try { await cmd('Browser.close', {}); } catch (e) { /* ignore */ }
   await sleep(1200);

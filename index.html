@@ -31,9 +31,17 @@
     </div>
 
     <div id="score-strip">
-      <div class="team-score t" id="score-t">0</div>
+      <div class="score-side">
+        <div class="team-score t" id="score-t">0</div>
+        <i class="tm hidden" id="tm-t"></i>
+        <span class="myteam hidden" id="myt-t">我方</span>
+      </div>
       <div class="timer" id="round-timer">1:55</div>
-      <div class="team-score ct" id="score-ct">0</div>
+      <div class="score-side">
+        <div class="team-score ct" id="score-ct">0</div>
+        <i class="tm hidden" id="tm-ct"></i>
+        <span class="myteam hidden" id="myt-ct">我方</span>
+      </div>
     </div>
 
     <div id="killfeed"></div>
@@ -72,9 +80,44 @@
     <div id="freeze-hint" class="hidden">按 <b>B</b> 打开购买菜单 · 数字键快速购买 · <b>1-5</b> 切换武器</div>
     <div id="respawn-hint" class="hidden">阵亡 · <b id="respawn-sec">5</b> 秒后复活</div>
     <div id="spectate-info" class="hidden"></div>
+    <!-- 狙击镜：圆形遮罩 + 中心十字准星（只用 CSS 画，零资源） -->
+    <div id="scope-overlay" class="hidden">
+      <div class="scope-lens">
+        <i class="sc-h"></i><i class="sc-v"></i>
+        <i class="sc-tick h l1"></i><i class="sc-tick h r1"></i>
+        <i class="sc-tick v t1"></i><i class="sc-tick v b1"></i>
+        <i class="sc-dot"></i>
+      </div>
+    </div>
     <div id="damage-indicators"></div>
     <div id="dmg-numbers"></div>
     <div id="killcam-overlay" class="hidden"></div>
+
+    <!-- Tab 计分板：双方队员 K/D/A -->
+    <div id="scoreboard" class="hidden">
+      <div class="sb-head">
+        <span class="sb-map" id="sb-map">—</span>
+        <span class="sb-mode" id="sb-mode">爆破模式</span>
+        <span class="sb-score"><b class="t" id="sb-t">0</b><i>:</i><b class="ct" id="sb-ct">0</b></span>
+      </div>
+      <div class="sb-teams">
+        <div class="sb-team t">
+          <div class="sb-title">T · 恐怖分子<span id="sb-t-count"></span></div>
+          <table>
+            <thead><tr><th class="nm">玩家</th><th>击杀</th><th>死亡</th><th>助攻</th><th>K/D</th><th class="mn">金钱</th></tr></thead>
+            <tbody id="sb-t-body"></tbody>
+          </table>
+        </div>
+        <div class="sb-team ct">
+          <div class="sb-title">CT · 反恐精英<span id="sb-ct-count"></span></div>
+          <table>
+            <thead><tr><th class="nm">玩家</th><th>击杀</th><th>死亡</th><th>助攻</th><th>K/D</th><th class="mn">金钱</th></tr></thead>
+            <tbody id="sb-ct-body"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="sb-hint">松开 <b>Tab</b> 关闭</div>
+    </div>
     <div id="fps-meter">-- FPS</div>
   </div>
 

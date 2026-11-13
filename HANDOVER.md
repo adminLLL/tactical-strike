@@ -671,6 +671,35 @@ npm run pack
 31. **交付方式**：用户明确要求**不要压缩包，生成一个新文件夹就行**。
     `npm run pack` 默认输出 `../dist/tactical-strike-YYYY-MM-DD/`（普通目录，
     双击 index.html 即玩），`npm run pack:zip` 才生成压缩包。
+32. **视图模型动画要用「父矩阵」，不要在 20+ 个部件上逐处改坐标**：
+    第一人称武器由二十多个 `addInstance` 拼出来，如果给每个部件单独算动画偏移，
+    很容易漏件（弹匣没动、准星歪了）。正确做法：算一个 `parent = T(pivot+offset) · R · T(-pivot)`，
+    所有部件统一左乘它。
+    ⚠️ **批量替换时要小心把辅助函数自己也替换掉**：把 `R.addInstance(` 全局换成 `put(`
+    会把 `put` 内部的实现也换掉 → `put` 递归调用自己 → `RangeError: Maximum call stack size exceeded`，
+    浏览器里每帧 200+ 条报错。改完一定要跑一遍浏览器测试看控制台错误数。
+33. **Bot 的瞄准误差不能每帧随机**：`desiredYaw += (Math.random()-0.5)*err` 在 60Hz 下
+    就是随机噪声 —— 玩家阵亡后观战 Bot 时看到的是「视角疯狂抽搐」。
+    正确做法：误差是**持久偏移**，每 0.35~0.7 秒重采样一次，再用 `dt*8` 平滑收敛。
+    另外脱困逻辑不要再单独 `e.yaw +=` 一次，否则和 `aimAndShoot` 的角速度上限叠加，
+    单帧转角会超过上限（一顿一顿）。统一交给 `aimAndShoot`。
+34. **「隔墙打人」的真凶是开火门漏判**：AI 在 `bot.update` 里置 `wish.fire=true`，
+    开火在稍后的 `match.update` 里执行；即便中间加了视线校验，若开火语句写成
+    `} else if (w && (w.fire==='auto' || e.firePressed)) this.fire(e);`
+    没再判一次 `e.wish.fire`，校验就等于没写。**校验后必须让后续分支重新读这个标志**。
+35. **击杀信息栏抽搐 = 签名里带了会变的字段**：早期 `sig` 拼了 `k.age.toFixed(1)`，
+    每 100ms 变一次 → innerHTML 重建 → 入场动画不停重播。
+    签名只应该有「条目 id 序列」；动画只加在新出现的行上（`.kf.in`）。
+36. **护甲别只做「固定减伤」**：`WEAPONS.damage(...armorPen)` 那种写法让护甲永不损耗、
+    玩家感觉「护甲没用」。改成在 `Entity.applyDamage` 里按部位概率吸伤并把伤害转成耐久消耗
+    （躯干 55%、戴头盔头部 80%、腿部/无头盔 0%），才能既有存在感又会用光。
+    ⚠️ 改了吸伤位置后，原来的 `WEAPONS.damage(w, part, hasArmor, ...)` 调用要改成
+    `false` 传护甲位，否则会双重减伤。
+37. **换边只换阵营不换比分**：`nextRound()` 半场交换 `teams.T/CT` 与 `e.team` 后，
+    `score.T/CT` 还记着旧身份 → 换边后玩家的分挂到对面那栏。比分必须一起交换。
+38. **切出浏览器不该等于暂停**：丢指针锁定有好几种原因（ESC / 关购买菜单 / 切标签页 / Alt-Tab），
+    早期一律 `pause()`，于是「切出去看一眼」回来就变暂停菜单。
+    用 `document.hidden` + `suppressAutoPause` 区分，并在 `visibilitychange` 回来时重新锁定指针。
 
 ---
 

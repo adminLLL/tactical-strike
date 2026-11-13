@@ -58,6 +58,14 @@
     this.stuckWindowStart = null;
     this.forcedObjective = null; // 脱困期间强制走向的新目标
     this.stuckEscapes = 0;
+    // 瞄准误差：必须是**持久偏移**而不是每帧随机数。
+    // 每帧 Math.random() 会让视角在 60Hz 下随机抖动 ——
+    // 玩家死后观战 Bot 时看到的就是「视角疯狂抽搐」。
+    this.aimOffYaw = 0;
+    this.aimOffPitch = 0;
+    this.aimOffTargetYaw = 0;
+    this.aimOffTargetPitch = 0;
+    this.aimOffTimer = 0;
   }
 
   BotController.prototype.setDifficulty = function (d) { this.cfg = DIFF[d] || DIFF.normal; };
@@ -111,6 +119,7 @@
         }
         this.lostTime += dt;
         this.targetVisible = false;
+        this.aimOffTargetYaw = 0; this.aimOffTargetPitch = 0;
         if (this.lostTime > 2.5) { this.target = null; this.aimTime = 0; this.lastKnownPos = null; }
       }
     }
@@ -196,6 +205,18 @@
       this.state = 'hold';
       this.objective = m.bombPos ? [m.bombPos[0], 0, m.bombPos[2]] : null;
       return;
+    }
+
+    // 听到枪声但没看到人 → 主动去查探（记忆保留 6.5 秒）
+    // 这是「感知记忆」的轻量实现：Bot 不该在听到交火后继续原地发呆。
+    if (!this.target && this.lastSoundPos && m.time - this.lastSoundTime < 6.5 &&
+        this.state === 'hold') {
+      const sd = M.v3dist(e.pos, this.lastSoundPos);
+      if (sd > 5 && sd < 45) {
+        this.state = 'to_site';
+        this.objective = [this.lastSoundPos[0], 0, this.lastSoundPos[2]];
+        return;
+      }
     }
 
     // 携带炸弹的 T → 去下包点
@@ -368,8 +389,10 @@
         const dx = this.forcedObjective[0] - e.pos[0];
         const dz = this.forcedObjective[2] - e.pos[2];
         const len = Math.hypot(dx, dz) || 1;
-        const desired = Math.atan2(dx, -dz);
-        e.yaw += M.clamp(M.wrapAngle(desired - e.yaw), -this.cfg.turn * dt, this.cfg.turn * dt);
+        // ⚠️ 不要在这里直接改 e.yaw：aimAndShoot 稍后也会按角速度上限转一次，
+        //    两者叠加会让单帧转角超过上限（观战视角会一顿一顿的）。
+        //    这里只记录"想朝向哪"，由 aimAndShoot 统一平滑。
+        this.escapeYaw = Math.atan2(dx, -dz);
         const loc = this.toLocal(dx / len, dz / len);
         w.f = loc.f; w.r = loc.r;
       } else {
@@ -420,9 +443,9 @@
       // 战术节奏：每 1.1~2.0 秒在「前压 / 拉后 / 探头」之间切换
       this.combatTimer -= dt;
       if (this.combatTimer <= 0) {
-        this.combatTimer = 1.1 + Math.random() * 0.9;
-        const roll = Math.random();
-        this.combatMode = roll < 0.38 ? 'push' : (roll < 0.72 ? 'peek' : 'kite');
+        this.combatTimer = 0.45 + Math.random() * 0.35;
+        // 每 0.5~0.8 秒重新评估一次态势（效用打分，不是随机）
+        this.combatMode = this.scoreCombatModes(ctx);
       }
       // 横向拉扯：周期更长、幅度更小，不再主导移动
       this.strafeTimer -= dt;
@@ -431,6 +454,8 @@
         this.strafe = -this.strafe;
       }
       strafe = this.strafe * 0.50;
+      // 开火瞬间站定：既符合「站定射击更准」，也让观战视角不再像是原地抽搐
+      if (this.match.time - (e.lastFireVisual || -9) < 0.28) strafe *= 0.15;
 
       // 换弹 / 弹尽 / 残血 → 优先撤退到掩体（节流重算，别每帧做射线）
       const st = e.weaponState();
@@ -481,6 +506,14 @@
       else if (this.combatMode === 'push') forwardAmt = 0.70;
       else if (this.combatMode === 'kite') forwardAmt = -0.40;
       else forwardAmt = 0.45;                                // peek 小幅进退
+
+      // 只有刀（弹药打光或还没买枪）时不能站在远处挥空 —— 直接贴脸
+      const curW = e.weapon();
+      if (curW && curW.cls === 'melee') {
+        forwardAmt = 1;
+        strafe *= 0.35;
+        this.settleTimer = 0;
+      }
 
       // 准心对准时短暂急停提高精度，但只停 0.22 秒（不能一直站着不动）
       const angErr = Math.abs(M.wrapAngle(Math.atan2(
@@ -553,6 +586,65 @@
     this.pathIndex = 0;
   };
 
+  /**
+   * 战斗行为效用打分（Utility AI）
+   *
+   * 为什么不用随机轮换：早期是 `roll < 0.38 ? push : ...`，
+   * 结果 Bot 的行为与战场态势完全无关（残血也会压上去送）。
+   * 业界主流做法（Dave Mark 的 Utility AI、F.E.A.R. 的 GOAP、
+   * 以及《最后生还者2》的分层感知）都是「给候选行为打分，取最高」。
+   * 这里用轻量版：3 个候选行为 × 若干态势权重。
+   *   前压 push：血够 / 有弹 / 距离远 / 对方残血 / 拿近战或冲锋枪
+   *   探头 peek：中距离对峙的默认解，有掩体、有队友时更优
+   *   拉后 kite：残血 / 换弹 / 被贴脸时保命
+   * 随机项幅度很小，只用来避免全队完全同步。
+   */
+  BotController.prototype.scoreCombatModes = function (ctx) {
+    const e = this.e, t = this.target;
+    const w = e.weapon();
+    const st = e.weaponState();
+    const ammo = st ? st.ammo : 0;
+    const reloading = e.reloading > 0 || ammo <= 0;
+    const lowHp = e.health < 45, veryLow = e.health < 25;
+    const dist = t ? M.v3dist(e.pos, t.pos) : 20;
+    const threatLow = !!(t && t.health < 45);
+    const melee = !!(w && w.cls === 'melee');
+    const closeRange = !!(w && (w.cls === 'smg' || w.cls === 'shotgun'));
+    const sniper = !!(w && w.cls === 'sniper');
+    const mates = (this.match.teams[e.team] || []).filter(x => x.alive && x !== e).length;
+
+    const sc = { push: 0, peek: 0, kite: 0 };
+    sc.push += lowHp ? -2.2 : 0.6;
+    sc.push += veryLow ? -2.0 : 0;
+    sc.push += reloading ? -3.5 : 0.5;
+    sc.push += dist > 16 ? 1.2 : 0;
+    sc.push += threatLow ? 1.0 : 0;
+    sc.push += melee ? 2.6 : 0;
+    sc.push += closeRange ? 0.8 : 0;
+
+    sc.peek += 1.0;
+    sc.peek += (dist >= 6 && dist <= 24) ? 0.9 : 0;
+    sc.peek += reloading ? -1.5 : 0.4;
+    sc.peek += sniper ? 0.8 : 0;
+    sc.peek += mates >= 2 ? 0.45 : 0;
+
+    sc.kite += lowHp ? 2.2 : 0;
+    sc.kite += veryLow ? 1.4 : 0;
+    sc.kite += reloading ? 2.8 : 0;
+    sc.kite += dist < 9 ? 1.0 : 0;
+    sc.kite += melee ? -2.0 : 0;
+
+    // 极小随机项（≤0.35，远小于主要权重差），避免全队同步
+    sc.push += Math.random() * 0.35;
+    sc.peek += Math.random() * 0.35;
+    sc.kite += Math.random() * 0.35;
+
+    this.utility = sc;
+    let best = 'peek', bv = -Infinity;
+    for (const k in sc) if (sc[k] > bv) { bv = sc[k]; best = k; }
+    return best;
+  };
+
   /* ---------------- 瞄准与射击 ---------------- */
   BotController.prototype.aimAndShoot = function (dt, ctx) {
     const e = this.e;
@@ -562,7 +654,11 @@
     let desiredYaw = e.yaw, desiredPitch = 0;
     let hasTarget = false;
 
-    if (this.target && this.target.alive) {
+    // 脱困期间优先朝脱困方向看（正在从墙角蹭出来，不是交战）
+    if (this.escapeTimer > 0 && this.escapeYaw != null) {
+      desiredYaw = this.escapeYaw;
+      desiredPitch = 0;
+    } else if (this.target && this.target.alive) {
       hasTarget = true;
       const eye = e.eyePos();
       let teye;
@@ -584,13 +680,22 @@
       const skill = Math.min(1, this.aimTime / this.cfg.skillTime);
       const distErr = 1 + Math.min(1.2, M.v3dist(e.pos, this.target.pos) / 28);
       const err = this.cfg.err * distErr * (1 - skill * 0.85) * (this.targetVisible ? 1 : 2.2);
-      desiredYaw += (Math.random() - 0.5) * err * 2;
-      desiredPitch += (Math.random() - 0.5) * err * 1.2;
 
-      if (e.speed() > 2.5) {
-        desiredYaw += (Math.random() - 0.5) * err;
-        desiredPitch += (Math.random() - 0.5) * err * 0.6;
+      // 人类手抖：**持久偏移**，每 0.35~0.7 秒重采样一次，再平滑过渡过去。
+      // ⚠️ 绝不能每帧 Math.random()：那样 60Hz 下视角会疯狂抽搐
+      //    （玩家阵亡后观战 Bot 时最明显），而且命中判定也会变得像随机数。
+      this.aimOffTimer -= dt;
+      if (this.aimOffTimer <= 0) {
+        this.aimOffTimer = 0.35 + Math.random() * 0.35;
+        const moving = e.speed() > 2.5 ? 1.6 : 1;
+        this.aimOffTargetYaw = (Math.random() - 0.5) * err * 2 * moving;
+        this.aimOffTargetPitch = (Math.random() - 0.5) * err * 1.2 * moving;
       }
+      const offK = Math.min(1, dt * 8);   // 约 0.12 秒收敛，肉眼看不到跳变
+      this.aimOffYaw += (this.aimOffTargetYaw - this.aimOffYaw) * offK;
+      this.aimOffPitch += (this.aimOffTargetPitch - this.aimOffPitch) * offK;
+      desiredYaw += this.aimOffYaw;
+      desiredPitch += this.aimOffPitch;
     } else if (this.state === 'to_site' || this.state === 'defuse_move') {
       // ⚠️ 移动时必须把视角转向行进方向。
       //    早期无目标时 desiredYaw 保持原值，Bot 会一直「侧着身子横移」

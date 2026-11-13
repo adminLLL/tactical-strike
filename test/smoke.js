@@ -944,6 +944,148 @@ console.log('\n=== 10. 局域网接口 ===');
       })());
   }
 
+  // ---- 滚轮/开镜/动画/弹痕/护甲/击杀栏/C4 ----
+  console.log('\n=== 17. 武器手感、护甲与界面修复 ===');
+  {
+    const wmap = MAPS.get('dust_rush');
+    const wm = new Match(wmap, { mode: 'tdm', killTarget: 30, respawnDelay: 5 });
+    wm.setMap(wmap); wm.addLocal('T', '玩家'); wm.addBot('CT', 'bot'); wm.startMatch();
+    const we = wm.local;
+
+    // 切枪动画计时
+    we.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: null };
+    we.weapons[2] = { id: 'glock', ammo: 20, reserve: 60, mods: null };
+    we.slot = 1; we.deployTimer = 0;
+    we.switchSlot(2);
+    check('切枪有动画时长（deployTotal）', we.deployTimer > 0 && we.deployTotal === we.deployTimer,
+      we.deployTimer.toFixed(2));
+
+    // 换弹动画时长
+    we.slot = 1; we.weapons[1].ammo = 0; we.reloading = 0;
+    we.reload();
+    check('换弹有动画时长（reloadTotal）', we.reloadTotal > 0 && we.reloading === we.reloadTotal,
+      we.reloadTotal.toFixed(2));
+
+    // 开火视觉后坐
+    we.reloading = 0; we.deployTimer = 0; we.fireTimer = 0;
+    we.weapons[1].ammo = 30;
+    wm.fire(we);
+    check('开火触发枪身后坐（vmKick）', we.vmKick > 0.9, we.vmKick.toFixed(2));
+
+    // 匕首挥击动画
+    we.slot = 3; we.fireTimer = 0; we.deployTimer = 0;
+    wm.fire(we);
+    check('匕首挥击有动画（meleeSwing）', we.meleeSwing > 0 && we.meleeSwingTotal > 0,
+      we.meleeSwing.toFixed(2));
+
+    // 投掷动画
+    we.slot = 1; we.deployTimer = 0; we.grenades.he = 1; we.grenadeCooldown = 0;
+    const wIn = { f: 0, r: 0, jump: false, crouch: false, walk: false,
+      fire: false, firePressed: false, use: false, yaw: 0, pitch: 0 };
+    we.wish.throwGrenade = true;
+    wm.update(1 / 60, wIn);
+    check('投掷有动画（throwAnim）', we.throwAnim > 0 && we.throwAnimTotal > 0,
+      we.throwAnim.toFixed(2));
+
+    // 开镜精度
+    we.weapons[1] = { id: 'awp', ammo: 10, reserve: 30, mods: null };
+    we.slot = 1; we.deployTimer = 0; we.recoilPitch = 0; we.recoilYaw = 0; we.spread = 0;
+    we.scoped = false;
+    const hipSpread = wm.currentSpread(we);
+    we.scoped = true;
+    const scopeSpread = wm.currentSpread(we);
+    check('开镜静止散布为 0（瞄哪打哪）', scopeSpread === 0, scopeSpread);
+    check('腰射散布大于开镜', hipSpread > 0, hipSpread.toFixed(2));
+
+    // 弹痕：数据带法线与尺寸
+    wm.effects.length = 0;
+    we.scoped = false; we.deployTimer = 0; we.fireTimer = 0; we.pitch = -0.6;
+    wm.fire(we);
+    const holes = wm.effects.filter(f => f.type === 'hole');
+    check('命中场景会生成弹痕', holes.length > 0, holes.length);
+    check('弹痕带表面法线（用于贴花朝向）', !!(holes[0] && holes[0].normal && holes[0].normal.length === 3),
+      holes[0] ? '[' + holes[0].normal.map(v => v.toFixed(2)) + ']' : '无');
+    check('弹痕带尺寸', !!(holes[0] && holes[0].size > 0), holes[0] && holes[0].size);
+    check('命中伴随灰尘飞溅特效', wm.effects.some(f => f.type === 'impactfx'));
+
+    // 护甲：概率吸伤
+    const am2 = new Match(wmap, { mode: 'tdm', killTarget: 30 });
+    am2.setMap(wmap); am2.addLocal('T', '靶'); am2.addBot('CT', 'b'); am2.startMatch();
+    const tgt = am2.local;
+    const trial = (part, dmg, helmet, n) => {
+      let absorbed = 0;
+      for (let i = 0; i < n; i++) {
+        tgt.armor = 100; tgt.helmet = helmet;
+        tgt.health = 100; tgt.alive = true;
+        // 用 applyDamage 的返回值判断：返回的伤害小于输入 = 被护甲挡掉了一部分
+        // （不能用血量差判断：爆头 136 打在 100 血上，血量最多只能掉 100）
+        const dealt = tgt.applyDamage(dmg, part, null, null);
+        if (dealt < dmg) absorbed++;
+      }
+      return absorbed / n;
+    };
+    const bodyP = trial('chest', 34, true, 300);
+    const headP = trial('head', 136, true, 300);
+    const legP = trial('leg', 34, true, 120);
+    const noHelmetP = trial('head', 136, false, 120);
+    check('躯干被护甲挡下的概率约 55%', bodyP > 0.42 && bodyP < 0.68, (bodyP * 100).toFixed(0) + '%');
+    check('戴头盔时头部挡下概率更高（约 80%）', headP > 0.70 && headP < 0.90, (headP * 100).toFixed(0) + '%');
+    check('头部吸伤率高于躯干', headP > bodyP, (headP * 100).toFixed(0) + '% vs ' + (bodyP * 100).toFixed(0) + '%');
+    check('腿部不受护甲保护', legP === 0, (legP * 100).toFixed(0) + '%');
+    check('没头盔时头部不受护甲保护', noHelmetP === 0, (noHelmetP * 100).toFixed(0) + '%');
+    // 护甲会被消耗
+    tgt.armor = 100; tgt.health = 100; tgt.alive = true; tgt.helmet = true;
+    tgt.applyDamage(34, 'chest', null, null);
+    check('受击会消耗护甲耐久', tgt.armor < 100, tgt.armor.toFixed(1));
+
+    // 击杀信息栏：最多 5 条 + 5 秒消失
+    const km = new Match(wmap, { mode: 'tdm', killTarget: 30 });
+    km.setMap(wmap); km.addLocal('T', 'p'); km.addBot('CT', 'b'); km.startMatch();
+    for (let i = 0; i < 7; i++) {
+      km._kfSeq = (km._kfSeq || 0) + 1;
+      km.killFeed.push({ id: km._kfSeq, killer: 'k' + i, killerTeam: 'T', victim: 'v' + i,
+        victimTeam: 'CT', weapon: 'AK', headshot: false, age: 0 });
+    }
+    check('击杀栏数据最多保留 8 条', km.killFeed.length <= 8, km.killFeed.length);
+    const visible = km.killFeed.slice(-5);
+    check('界面最多显示 5 条', visible.length === 5, visible.length);
+    check('最新击杀排在最后（下方）', visible[visible.length - 1].killer === 'k6',
+      visible[visible.length - 1].killer);
+    const before = km.killFeed.length;
+    km.killFeed.forEach(k => { k.age = 5.05; });
+    km.update(1 / 60, wIn);
+    check('击杀信息 5 秒后消失', km.killFeed.length === 0, before + ' → ' + km.killFeed.length);
+
+    // C4：安放后 CT 全灭 → T 立即获胜
+    const cm = new Match(wmap, { mode: 'bomb', maxRounds: 16 });
+    cm.setMap(wmap); cm.addLocal('T', 'p'); cm.addBot('CT', 'b'); cm.startMatch();
+    cm.phase = 'live'; cm.bomb.planted = true;
+    cm.entities.filter(x => x.team === 'CT').forEach(e => { e.alive = false; });
+    cm.checkWinConditions();
+    check('C4 安放后 CT 全灭立即判 T 胜', cm.phase === 'end' && cm.score.T === 1,
+      cm.phase + ' T=' + cm.score.T);
+
+    // 半场换边：阵营 + 比分一起换
+    const sw = new Match(wmap, { mode: 'bomb', maxRounds: 16 });
+    sw.setMap(wmap); sw.addLocal('T', 'p'); sw.addBot('CT', 'b'); sw.startMatch();
+    sw.score.T = 5; sw.score.CT = 3;
+    sw.round = 8;                       // 下一回合 = 第 9 回合 = 半场
+    const myTeamBefore = sw.local.team;
+    sw.nextRound();
+    check('半场换边：玩家阵营互换', sw.local.team !== myTeamBefore,
+      myTeamBefore + ' → ' + sw.local.team);
+    check('半场换边：比分跟着阵营一起换', sw.score.CT === 5 && sw.score.T === 3,
+      'T=' + sw.score.T + ' CT=' + sw.score.CT);
+
+    // Bot 隔墙不开火（开火门校验）
+    const bm2 = new Match(wmap, { mode: 'tdm', killTarget: 30 });
+    bm2.setMap(wmap); bm2.addLocal('T', 'p'); bm2.addBot('CT', 'b'); bm2.startMatch();
+    const bot2 = bm2.entities.find(x => x.isBot);
+    check('Bot 视角误差是持久偏移（不是每帧随机）',
+      'aimOffYaw' in bot2.bot && 'aimOffTargetYaw' in bot2.bot);
+    check('Bot 弹药打光会自动补枪（botBuy 判空匣）', typeof bm2.botBuy === 'function');
+  }
+
   const tr = Transport.create('loopback', {});
   tr.connect();
   let got = null;

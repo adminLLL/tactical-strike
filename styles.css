@@ -258,13 +258,28 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #score-strip .team-score.t { background: rgba(224,160,58,.85); color: #17120a; }
 #score-strip .team-score.ct { background: rgba(79,159,224,.85); color: #06131f; }
 #score-strip .timer { background: rgba(10,13,18,.8); padding: 6px 18px; letter-spacing: .08em; }
+/* 我方阵营指示：比分牌下方白色小三角 + "我方" 小标签 */
+#score-strip .score-side { position: relative; display: flex; flex-direction: column; align-items: center; }
+#score-strip .tm {
+  width: 0; height: 0; margin-top: 3px;
+  border-left: 6px solid transparent; border-right: 6px solid transparent;
+  border-top: 7px solid #ffffff;
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .85));
+}
+#score-strip .myteam {
+  margin-top: 1px; font-size: 9px; letter-spacing: .14em;
+  color: rgba(255, 255, 255, .92); text-shadow: 0 1px 3px rgba(0, 0, 0, .9);
+}
+#score-strip .tm.hidden, #score-strip .myteam.hidden { visibility: hidden; }
 #score-strip .timer.warn { color: #ff6b6b; }
 
 #killfeed { position: absolute; right: 16px; top: 16px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
 #killfeed .kf {
   background: rgba(10,13,18,.72); padding: 4px 9px; font-size: 12px; border-radius: 4px;
-  display: flex; gap: 7px; align-items: center; animation: kfIn .16s ease-out;
+  display: flex; gap: 7px; align-items: center;
 }
+/* 入场动画只给"新出现"的条目，避免整栏每帧重播动画看起来在抽搐 */
+#killfeed .kf.in { animation: kfIn .16s ease-out; }
 @keyframes kfIn { from { opacity: 0; transform: translateX(14px) } to { opacity: 1; transform: none } }
 #killfeed .kf .t { color: #e0a03a; } #killfeed .kf .ct { color: #6cb6f0; }
 #killfeed .kf .w { color: #cfd7e2; } #killfeed .kf .hs { color: #ffd166; }
@@ -518,3 +533,121 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   color: #cfe4f5; font-size: 12px; letter-spacing: .06em; white-space: nowrap;
 }
 #spectate-info b { color: #6cb6f0; font-weight: 600; }
+
+/* ===================== 狙击镜（圆形遮罩 + 十字准星） ===================== */
+/* 做法：镜头是一个真正的圆形 div，用 100vmax 的 box-shadow 把圆外全部涂黑，
+   这样无论窗口多大，圆外都是纯黑遮罩，圆内保持清晰的 3D 视野。 */
+#scope-overlay { position: absolute; inset: 0; pointer-events: none; z-index: 11; }
+#scope-overlay.hidden { display: none; }
+
+#scope-overlay .scope-lens {
+  position: absolute; left: 50%; top: 50%;
+  width: min(78vh, 78vw); height: min(78vh, 78vw);
+  transform: translate(-50%, -50%);
+  border-radius: 50%; overflow: hidden;
+  border: 2px solid rgba(6, 9, 6, .92);
+  /* 圆外全黑 + 圆内边缘压暗，模拟镜筒 */
+  box-shadow:
+    0 0 0 100vmax rgba(0, 0, 0, .965),
+    inset 0 0 80px rgba(0, 0, 0, .82),
+    inset 0 0 16px rgba(0, 0, 0, .55);
+  background: radial-gradient(circle at 50% 50%,
+    rgba(150, 185, 150, .045) 0%,
+    rgba(40, 58, 40, .085) 62%,
+    rgba(0, 0, 0, .50) 100%);
+}
+/* 镜片反光 */
+#scope-overlay .scope-lens::after {
+  content: ''; position: absolute; inset: 0;
+  background: radial-gradient(circle at 36% 30%, rgba(255, 255, 255, .055), transparent 44%);
+}
+
+/* 细十字（中心留缺口，不挡住目标） */
+#scope-overlay .sc-h {
+  position: absolute; left: 0; right: 0; top: 50%; height: 1.5px; margin-top: -.75px;
+  background: linear-gradient(90deg,
+    rgba(9, 13, 9, .92) 0 45.5%, transparent 45.5% 54.5%, rgba(9, 13, 9, .92) 54.5% 100%);
+}
+#scope-overlay .sc-v {
+  position: absolute; top: 0; bottom: 0; left: 50%; width: 1.5px; margin-left: -.75px;
+  background: linear-gradient(180deg,
+    rgba(9, 13, 9, .92) 0 45.5%, transparent 45.5% 54.5%, rgba(9, 13, 9, .92) 54.5% 100%);
+}
+/* 分划刻度（密位） */
+#scope-overlay .sc-tick { position: absolute; background: rgba(9, 13, 9, .88); }
+#scope-overlay .sc-tick.h { width: 11px; height: 1.5px; top: 50%; margin-top: -.75px; }
+#scope-overlay .sc-tick.h.l1 { left: 26%; }
+#scope-overlay .sc-tick.h.r1 { right: 26%; }
+#scope-overlay .sc-tick.v { width: 1.5px; height: 11px; left: 50%; margin-left: -.75px; }
+#scope-overlay .sc-tick.v.t1 { top: 26%; }
+#scope-overlay .sc-tick.v.b1 { bottom: 26%; }
+/* 中心命中点 */
+#scope-overlay .sc-dot {
+  position: absolute; left: 50%; top: 50%; width: 4px; height: 4px;
+  margin: -2px 0 0 -2px; border-radius: 50%;
+  background: rgba(255, 74, 62, .9);
+  box-shadow: 0 0 5px rgba(255, 60, 50, .95);
+}
+
+/* 开镜时隐藏腰射准星（hitmarker 仍保留，打中了照样有反馈） */
+#crosshair.scoped .ch-dot,
+#crosshair.scoped .ch-line { opacity: 0; }
+
+/* ===================== Tab 计分板 ===================== */
+#scoreboard {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  z-index: 20; width: min(760px, 92vw);
+  padding: 14px 16px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(10, 16, 24, .93), rgba(6, 10, 16, .95));
+  border: 1px solid rgba(110, 170, 220, .25);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, .6), inset 0 1px 0 rgba(255, 255, 255, .05);
+  color: #d8e6f2; font-size: 13px;
+  backdrop-filter: blur(3px);
+}
+#scoreboard.hidden { display: none; }
+
+#scoreboard .sb-head {
+  display: flex; align-items: center; gap: 12px;
+  padding-bottom: 9px; margin-bottom: 9px;
+  border-bottom: 1px solid rgba(120, 170, 210, .16);
+}
+#scoreboard .sb-map { font-weight: 600; letter-spacing: .06em; color: #eaf4ff; }
+#scoreboard .sb-mode {
+  font-size: 11px; letter-spacing: .1em; color: #7fa8c8;
+  padding: 2px 8px; border: 1px solid rgba(120, 170, 210, .25); border-radius: 999px;
+}
+#scoreboard .sb-score { margin-left: auto; font-size: 20px; font-weight: 700; letter-spacing: .04em; }
+#scoreboard .sb-score b.t { color: #f0a04b; }
+#scoreboard .sb-score b.ct { color: #6cb6f0; }
+#scoreboard .sb-score i { opacity: .35; margin: 0 6px; font-style: normal; }
+
+#scoreboard .sb-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+#scoreboard .sb-team { min-width: 0; }
+#scoreboard .sb-title {
+  font-size: 11px; letter-spacing: .1em; padding: 3px 8px; border-radius: 4px; margin-bottom: 6px;
+}
+#scoreboard .sb-team.t .sb-title { background: rgba(240, 160, 75, .14); color: #f0b273; }
+#scoreboard .sb-team.ct .sb-title { background: rgba(108, 182, 240, .14); color: #8cc6f2; }
+#scoreboard .sb-title span { float: right; opacity: .7; }
+
+#scoreboard table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+#scoreboard th, #scoreboard td {
+  padding: 4px 5px; text-align: center; font-variant-numeric: tabular-nums;
+}
+#scoreboard th { font-size: 10px; font-weight: 500; color: #6f8fa8; letter-spacing: .08em; }
+#scoreboard th.nm, #scoreboard td.nm { text-align: left; width: 38%; }
+#scoreboard td.nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#scoreboard tbody tr { border-top: 1px solid rgba(120, 170, 210, .08); }
+#scoreboard tbody tr.me { background: rgba(110, 190, 255, .10); }
+#scoreboard tbody tr.dead td { opacity: .45; }
+#scoreboard tbody tr.dead td.nm::after {
+  content: '阵亡'; font-size: 9px; margin-left: 6px; padding: 0 4px;
+  border-radius: 3px; background: rgba(255, 90, 80, .18); color: #ff8d82;
+}
+#scoreboard td.kd { color: #9fe0b4; }
+#scoreboard .sb-hint {
+  margin-top: 9px; padding-top: 7px; text-align: center;
+  font-size: 11px; color: #6f8fa8; border-top: 1px solid rgba(120, 170, 210, .12);
+}
+#scoreboard .sb-hint b { color: #9dc4e0; }

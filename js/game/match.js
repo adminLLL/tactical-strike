@@ -269,6 +269,9 @@
       for (const e of this.entities) {
         e.team = e.team === 'T' ? 'CT' : 'T';
       }
+      // ⚠️ 比分也要跟着阵营一起换：score.T / score.CT 记的是"队伍当下的身份"，
+      //    不交换的话，玩家换边后会看到自己的分挂在对面那一栏（得分不跟随）。
+      const sc = this.score.T; this.score.T = this.score.CT; this.score.CT = sc;
       this.emit('teamswap', this);
     }
     // 重置炸弹
@@ -474,13 +477,41 @@
       // 开火
       if (e.wish.fire && e.alive) {
         const w = e.weapon();
-        if (w && w.cls === 'grenade') {
+        // ⚠️ Bot 的「隔墙打人」兜底：AI 是在 bot.update 里决定开火的，
+        //    而移动发生在同一帧稍后 —— 它有可能刚好在这两步之间绕到墙角后面，
+        //    于是「决策时看得见、开火时已经看不见」，子弹就打在墙上。
+        //    这里在真正开火前再确认一次视线，看不见就绝不开枪。
+        if (e.isBot && e.bot && e.bot.target && e.bot.target.alive &&
+            !COL.visible(e.eyePos(), e.bot.target.eyePos())) {
+          e.wish.fire = false;
+        }
+        if (e.wish.fire && e.isBot && w && w.cls === 'melee' &&
+            e.bot.target && M.v3dist(e.pos, e.bot.target.pos) > 2.2) {
+          // 手里只有刀时，远处不许"挥空气"
+          e.wish.fire = false;
+        }
+        if (e.wish.fire && w && w.cls === 'grenade') {
           // 手雷槽位：鼠标左键直接当投掷（不用非得记住 G 键）
           e.wish.throwGrenade = true;
           e.wish.fire = false;
-        } else if (w && (w.fire === 'auto' || e.firePressed)) this.fire(e);
+        } else if (e.wish.fire && w && (w.fire === 'auto' || e.firePressed)) {
+          // ⚠️ 这里必须再判一次 e.wish.fire：上面的视线/近战校验会把它置 false，
+          //    否则校验形同虚设 —— 子弹照样打出去（隔墙开枪的真凶）。
+          this.fire(e);
+        }
       }
       e.firePressed = false;
+
+      // Bot 弹药彻底打光（弹匣 + 备弹都为 0）→ 团队竞技随时补买，
+      // 否则它会一直握着匕首在远处"挥空气"，看起来就像「拿的还是刀」。
+      if (e.isBot && e.alive && this.time - (e._lastRebuy || -99) > 1.2) {
+        const st1 = e.weapons[1], st2 = e.weapons[2];
+        const dry = (s) => !s || s.ammo + s.reserve <= 0;
+        if (dry(st1) && dry(st2) && (this.mode === 'tdm' || this.phase === PHASE.freeze)) {
+          e._lastRebuy = this.time;
+          this.botBuy(e);
+        }
+      }
       // 投掷物
       this.updateThrowables(e, dt);
       // 炸弹交互
@@ -505,7 +536,7 @@
     }
     for (let i = this.killFeed.length - 1; i >= 0; i--) {
       this.killFeed[i].age += dt;
-      if (this.killFeed[i].age > 6) this.killFeed.splice(i, 1);
+      if (this.killFeed[i].age > 5) this.killFeed.splice(i, 1);   // 5 秒后消失
     }
 
     // 胜负判定
@@ -536,6 +567,14 @@
   /* ---------------- 战斗 ---------------- */
   Match.prototype.currentSpread = function (e) {
     const w = e.weapon();
+    // 开镜的狙击枪：站着不动时散布归零 —— 子弹严格沿准星中心飞行，
+    // 也就是「瞄哪打哪」，这是玩家对开镜狙击的核心预期。
+    if (e.scoped && w && w.scope) {
+      const still = e.onGround && e.speed() < 0.45;
+      if (still) return 0;
+      // 移动中开镜：精度仍然大幅优于腰射，但不是绝对精准
+      return (w.spread || 0.5) * 0.28;
+    }
     let s = w ? w.spread : 1;
     if (e.speed() > 0.8) s *= 1 + Math.min(1.6, e.speed() / 3.2);
     if (!e.onGround) s *= 2.2;
@@ -557,11 +596,21 @@
     const w = e.weapon();
     const st = e.weaponState();
     st.ammo--;
-    e.fireTimer = w.cls === 'sniper' ? 0.95 : WEAPONS.interval(w);
-    if (w.cls === 'sniper') { e.scoped = false; e.zoom = 1; }
+    // 开镜狙击开火后**保持开镜**（CS 的 AWP 就是这样：拉栓期间仍然贴着镜）；
+    // 只有换枪 / 换弹 / 主动右键才退出开镜。
+    if (e.scoped && w.cls === 'sniper') e.fireTimer = 0.95;
+    else e.fireTimer = WEAPONS.interval(w);
     e.shotsFired++;
     this.stats.shotsFired++;
     e.lastFireVisual = this.time;
+    // 视觉后坐：占位 0~1，由 Entity.update 按时间衰减
+    e.vmKick = 1;
+    e.vmKickYaw = (Math.random() - 0.5) * 2;
+    // 匕首挥击动画
+    if (w.cls === 'melee') {
+      e.meleeSwingTotal = 0.38;
+      e.meleeSwing = e.meleeSwingTotal;
+    }
 
     // 弹道在"当前后坐力"下计算，开火后才叠加新的后坐力（与 CS 一致：第一枪精准，后续上跳）
     const eye = e.eyePos();
@@ -579,7 +628,7 @@
       if (res) {
         anyHit = true;
         hitEnt = res.ent; hitPart = res.part;
-        let dmg = WEAPONS.damage(w, res.part, res.ent.armor > 0, res.ent.helmet);
+        let dmg = WEAPONS.damage(w, res.part, false, res.ent.helmet);
         // 背后刺杀伤害更高
         const dot = res.ent.forward()[0] * -base[0] + res.ent.forward()[2] * -base[2];
         dmg = Math.round(dmg * (dot > 0.4 ? 2.2 : 1.0));
@@ -603,14 +652,23 @@
         if (res.type === 'entity') {
           anyHit = true;
           hitEnt = res.ent; hitPart = res.part;
-          let dmg = WEAPONS.damage(w, res.part, res.ent.armor > 0, res.ent.helmet);
+          let dmg = WEAPONS.damage(w, res.part, false, res.ent.helmet);
           // 距离衰减
           const fall = Math.max(0.55, 1 - res.dist / 90);
           dmg = Math.round(dmg * fall);
           this.applyDamage(res.ent, dmg, res.part, e, w);
           this.effects.push({ type: 'blood', pos: res.point.slice(), t: 0, life: 0.4, normal: res.normal });
         } else if (res.point) {
-          this.effects.push({ type: 'hole', pos: res.point.slice(), t: 0, life: 24, normal: res.normal, size: 0.14 });
+          // 弹痕：几何体按表面法线朝向（见 main.js 的贴花绘制）
+          this.effects.push({
+            type: 'hole', pos: res.point.slice(), t: 0, life: 26,
+            normal: (res.normal || [0, 1, 0]).slice(), size: 0.13
+          });
+          // 命中瞬间的灰尘/碎屑飞溅（短促，提升打击感）
+          this.effects.push({
+            type: 'impactfx', pos: res.point.slice(), t: 0, life: 0.32,
+            normal: (res.normal || [0, 1, 0]).slice()
+          });
           this.emit('sfx', { name: 'impact', pos: res.point });
         }
       }
@@ -789,7 +847,9 @@
         this.bomb.pos = [victim.pos[0], 0.2, victim.pos[2]];
       }
     }
+    this._kfSeq = (this._kfSeq || 0) + 1;
     this.killFeed.push({
+      id: this._kfSeq,                     // 唯一 id：HUD 用它判断"哪条是新的"
       killer: attacker ? attacker.name : null,
       killerTeam: attacker ? attacker.team : null,
       victim: victim.name, victimTeam: victim.team,
@@ -797,6 +857,8 @@
       headshot: part === 'head',
       age: 0
     });
+    // 只保留最近 8 条，避免长时间对局无限增长
+    if (this.killFeed.length > 8) this.killFeed.splice(0, this.killFeed.length - 8);
     this.emit('sfx', { name: 'death', pos: victim.pos });
     this.emit('kill', { victim, attacker, part, weapon: w });
   };
@@ -817,6 +879,9 @@
           const dir = this.aimDir(e);
           GRENADES.throw(e, wname, e.eyePos(), dir, 18);
           e.grenadeCooldown = 0.75;
+          // 投掷动画（后收 → 前送 → 出手）
+          e.throwAnimTotal = 0.5;
+          e.throwAnim = e.throwAnimTotal;
           this.emit('sfx', { name: 'throw' });
         }
       }
@@ -896,7 +961,9 @@
         this.onKill(e, planter, 'chest', null);
       } else {
         // 自家算自杀，不给击杀奖励
+        this._kfSeq = (this._kfSeq || 0) + 1;
         this.killFeed.push({
+          id: this._kfSeq,
           killer: null, killerTeam: null, victim: e.name, victimTeam: e.team,
           weapon: 'C4', headshot: false, age: 0
         });
@@ -914,7 +981,10 @@
     if (this.bomb.defused) return;
     if (!aliveT.length && !aliveCT.length) return;
     if (this.bomb.planted) {
+      // ⚠️ 安放之后不能只判 T 全灭就 return：
+      //    如果 CT 全灭，T 方应该在**当下**直接获胜，而不是干等 C4 爆炸。
       if (!aliveT.length) this.endRound('CT', 'T 方全部阵亡');
+      else if (!aliveCT.length) this.endRound('T', 'CT 方全部阵亡');
       return;
     }
     if (!aliveCT.length) this.endRound('T', 'CT 方全部阵亡');
@@ -948,15 +1018,27 @@
       return true;
     };
 
+    // ⚠️ 判定「有没有主武器」不能只看槽位是否存在：
+    //    弹匣和备弹都打光的旧枪仍然占着 slot 1，会导致 Bot 永远不再买枪，
+    //    一路握着匕首在远处挥空（用户看到的就是「拿的还是匕首」）。
+    const drySlot = (sl) => {
+      const st = e.weapons[sl];
+      return !st || (st.ammo + st.reserve) <= 0;
+    };
+
     // 主武器
-    if (!e.weapons[1]) {
+    if (drySlot(1)) {
+      if (e.weapons[1]) delete e.weapons[1];      // 打空的旧枪直接丢掉
       if (moneyOf() >= 3100) buy(e.team === 'CT' ? 'm4' : 'ak47');
       else if (moneyOf() >= 2700) buy('ak47');
       else if (moneyOf() >= 1800) buy('galil');
       else if (moneyOf() >= 1250) buy('mp9');
     }
     // 手枪
-    if (!e.weapons[2]) buy(e.team === 'CT' ? 'usp' : 'glock');
+    if (drySlot(2)) {
+      if (e.weapons[2]) delete e.weapons[2];
+      buy(e.team === 'CT' ? 'usp' : 'glock');
+    }
     // 护甲
     if (e.armor <= 0) {
       if (moneyOf() >= 1000) buyGear('kevlar_helmet');
