@@ -742,6 +742,95 @@ console.log('\n=== 10. 局域网接口 ===');
     check('受击事件带伤害值（用于红屏强度）', hurtEvt && hurtEvt.dmg === 30, hurtEvt && hurtEvt.dmg);
   }
 
+  // ---- CS2 经济 / 购买冻结 / Bot 智能 / ESC ----
+  console.log('\n=== 15. CS2 经济、购买冻结与 Bot 智能 ===');
+  {
+    const emap = MAPS.get('dust_rush');
+    // [问题1] 金钱不能每回合重置
+    const em = new Match(emap, { mode: 'bomb', maxRounds: 16 });
+    em.setMap(emap); em.addLocal('T', '玩家'); em.addBot('CT', 'bot'); em.startMatch();
+    const ee = em.local;
+    check('开局起始资金 $800（CS2）', ee.money === 800, ee.money);
+    em.endRound('T', '全歼 CT');
+    check('赢回合奖励 $3250', ee.money === 4050, ee.money);
+    em.phase = 'end'; em.phaseTimer = 0; em.nextRound();
+    check('进入下回合金钱不重置', ee.money === 4050, ee.money);
+    // 死亡玩家也保留金钱
+    ee.money = 9000; ee.alive = false; ee.keepLoadout = false;
+    em.endRound('T', '全歼 CT'); em.phase = 'end'; em.phaseTimer = 0; em.nextRound();
+    check('阵亡玩家金钱仍保留（只是丢装备）', ee.money === 12250, ee.money);
+
+    // 连败档位 1400/1900/2400/2900/3400
+    const lm = new Match(emap, { mode: 'bomb', maxRounds: 16 });
+    lm.setMap(emap); lm.addLocal('CT', '玩家'); lm.addBot('T', 'bot'); lm.startMatch();
+    const le = lm.local; le.money = 0;
+    const gains = [];
+    for (let i = 0; i < 5; i++) {
+      const before = le.money;
+      lm.endRound('T', 'T 胜');
+      gains.push(le.money - before);
+      lm.phase = 'end'; lm.phaseTimer = 0;
+      if (lm.phase !== 'over') lm.nextRound();
+    }
+    check('连败补偿递增且封顶 $3400', JSON.stringify(gains) === '[1400,1900,2400,2900,3400]', gains.join('/'));
+    // 击杀奖励按武器（CS2 标准）
+    check('刀杀 $1500', WEAPONS.killReward(WEAPONS.get('knife')) === 1500);
+    check('SMG 击杀 $600', WEAPONS.killReward(WEAPONS.get('mp9')) === 600);
+    check('AWP 击杀 $100', WEAPONS.killReward(WEAPONS.get('awp')) === 100);
+    check('霰弹枪击杀 $300（原为 900）', WEAPONS.killReward(WEAPONS.get('xm1014')) === 300);
+    // 特殊胜负
+    const bm2 = new Match(emap, { mode: 'bomb', maxRounds: 16 });
+    bm2.setMap(emap); bm2.addLocal('T', 'p'); bm2.addBot('CT', 'b'); bm2.startMatch();
+    bm2.bomb.planted = true; bm2.bomb.exploded = true;
+    const rw = bm2.roundReward('T', 'C4 已引爆');
+    check('炸弹爆炸胜 $3500', rw.win === 3500, rw.win);
+    bm2.bomb.planted = false;   // 超时未下包的场景
+    const rw2 = bm2.roundReward('CT', '时间耗尽');
+    check('T 超时未下包会受经济惩罚', rw2.punishT === true);
+
+    // [问题2] 购买阶段冻结移动
+    const fm = new Match(emap, { mode: 'bomb', maxRounds: 16 });
+    fm.setMap(emap); fm.addLocal('T', '玩家'); fm.addBot('CT', 'bot'); fm.startMatch();
+    const fe = fm.local; const p0 = fe.pos.slice();
+    const moveInp = { f: 1, r: 1, jump: true, crouch: true, walk: false, fire: true,
+      use: false, firePressed: true, yaw: 0, pitch: 0 };
+    for (let i = 0; i < 60; i++) fm.update(1 / 60, moveInp);
+    const moved = Math.hypot(fe.pos[0] - p0[0], fe.pos[2] - p0[2]);
+    check('购买阶段（freeze）玩家被冻结', fm.phase === 'freeze' && moved < 0.1, '位移 ' + moved.toFixed(2) + 'm');
+    check('购买阶段禁止开火', fe.wish.fire === false);
+    // 冻结结束后恢复移动
+    fm.phase = 'live'; fm.phaseTimer = 100;
+    for (let i = 0; i < 60; i++) fm.update(1 / 60, moveInp);
+    const moved2 = Math.hypot(fe.pos[0] - p0[0], fe.pos[2] - p0[2]);
+    check('回合开始后恢复移动', moved2 > 0.5, '位移 ' + moved2.toFixed(2) + 'm');
+
+    // [问题3] Bot 交火不再只会左右平移
+    const gm = new Match(emap, { mode: 'bomb', maxRounds: 16 });
+    gm.setMap(emap); gm.addLocal('T', '玩家'); gm.addBot('CT', 'bot'); gm.startMatch();
+    const be = gm.entities.find(x => x.isBot);
+    const bot = be && be.bot;
+    if (bot) {
+      bot.target = gm.local; bot.targetVisible = true; bot.state = 'hold';
+      bot.objective = [be.pos[0], be.pos[1], be.pos[2]]; bot.path = [];
+      gm.phase = 'live';
+      const bctx = { entities: gm.entities, match: gm, local: gm.local, effects: gm.effects };
+      let fSum = 0, rSum = 0, zero = 0;
+      const N = 240;
+      for (let i = 0; i < N; i++) {
+        be.wish.f = 0; be.wish.r = 0;
+        bot.update(1 / 60, bctx);
+        fSum += Math.abs(be.wish.f); rSum += Math.abs(be.wish.r);
+        if (Math.abs(be.wish.f) < 0.01) zero++;
+      }
+      check('Bot 交火时不再 100% 原地横移', zero < N * 0.2,
+        '不前进帧 ' + Math.round(zero / N * 100) + '%');
+      check('Bot 有前压/后撤成分（不是纯横向）', fSum / N > 0.15,
+        '前进 ' + (fSum / N).toFixed(3) + ' / 横向 ' + (rSum / N).toFixed(3));
+      check('Bot 具备掩体搜索能力', typeof bot.findCover === 'function');
+      check('Bot 具备听声定位状态', 'lastSoundPos' in bot);
+    }
+  }
+
   const tr = Transport.create('loopback', {});
   tr.connect();
   let got = null;

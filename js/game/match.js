@@ -296,9 +296,11 @@
         e.damagedBy = new Map();
         e.hasBomb = false; e.hasDefuse = false;
         // 存活保留装备，死亡丢失
+        // ⚠️ CS2 规则：**金钱永不重置**（死亡只是丢装备，钱照样带到下回合）。
+        //    早期版本在这里写了 e.money = 800 —— 导致「每回合钱都会重置」，
+        //    赢了 3250 下回合又被打回 800，连败补偿也永远看不到。
         if (!e.keepLoadout) {
           e.resetLoadout();
-          e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 800;
           // 默认手枪（CS 规则：出生即持有）
           const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
           if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
@@ -328,22 +330,59 @@
     });
   };
 
+  /**
+   * CS2 回合奖励（参考 17173《科普篇2|CS2的经济系统究竟是怎么算的？》）
+   *
+   * 基础收入：
+   *   赢得回合 $3250；输掉回合 $1400 起
+   *   连败补偿：每连续输一回合 +$500，封顶 $3400（第 5 次连败后）
+   * 特殊胜负：
+   *   T  炸弹爆炸胜 $3500 / 全歼 CT 胜 $3250 / 被拆弹负 $1900 / 被全歼负 $1400+连败
+   *   CT 拆除炸弹胜 $3500 / 全歼 T  胜 $3250 / 炸弹爆炸负 $1900 / 被全歼负 $1400+连败
+   * 额外：
+   *   C4 爆炸给 T 方所有存活玩家 $300
+   *   T 到时间不下包 → 存活的 T 该回合收入为 0（经济惩罚）
+   */
+  Match.prototype.roundReward = function (winner, reason) {
+    const loser = winner === 'T' ? 'CT' : 'T';
+    const lossStreak = this.lossStreak[loser];   // 本回合结算前已递增（1=首败）
+    // CS2 连败档位：$1400 / 1900 / 2400 / 2900 / 3400（第 5 次连败后封顶）
+    // ⚠️ streak=1 是第一次输，必须拿基础 1400，所以要 -1
+    const lossBase = Math.min(3400, 1400 + Math.max(0, lossStreak - 1) * 500);
+    const bombPlanted = !!this.bomb.planted;
+
+    let win = 3250, lose = lossBase;
+
+    if (winner === 'T') {
+      if (bombPlanted && /引爆|C4|爆炸/.test(reason || '')) win = 3500;   // 炸弹爆炸胜
+      if (/拆弹|被拆/.test(reason || '')) lose = 1900;                    // CT 拆弹赢时 T 的补偿
+    } else {
+      if (/拆弹|拆除/.test(reason || '')) win = 3500;                      // CT 拆弹胜
+      if (bombPlanted && /引爆|C4|爆炸/.test(reason || '')) lose = 1900;    // 炸弹爆炸时 CT 的补偿
+    }
+
+    // T 到时间没下包 → 存活的 T 收入为 0
+    const punishT = (winner === 'CT' && !bombPlanted && /时间耗尽|超时/.test(reason || ''));
+    return { win, lose, loser, punishT };
+  };
+
   Match.prototype.endRound = function (winner, reason) {
     if (this.phase === PHASE.end || this.phase === PHASE.over) return;
     this.phase = PHASE.end;
     this.phaseTimer = 5.5;
     this.score[winner]++;
     this.lossStreak[winner] = 0;
-    this.lossStreak[winner === 'T' ? 'CT' : 'T'] = Math.min(4, this.lossStreak[winner === 'T' ? 'CT' : 'T'] + 1);
-    // 经济结算
-    const winMoney = 3250;
-    const loseBase = 1400 + this.lossStreak[winner === 'T' ? 'CT' : 'T'] * 500;
+    this.lossStreak[winner === 'T' ? 'CT' : 'T'] = Math.min(5, this.lossStreak[winner === 'T' ? 'CT' : 'T'] + 1);
+
+    // 经济结算（CS2 规则）
+    const r = this.roundReward(winner, reason);
     for (const e of this.entities) {
-      if (e.team === winner) this.addMoney(e, winMoney);
-      else this.addMoney(e, loseBase);
+      if (r.punishT && e.team === 'T' && e.alive) continue;   // 没下包还活着 → 0 收入
+      this.addMoney(e, e.team === winner ? r.win : r.lose);
     }
-    if (this.bomb.planted && winner === 'T') {
-      for (const e of this.teams.T) this.addMoney(e, 800);
+    // C4 爆炸：给 T 方所有存活玩家额外 $300
+    if (this.bomb.exploded) {
+      for (const e of this.teams.T) if (e.alive) this.addMoney(e, 300);
     }
     this.emit('banner', {
       title: (winner === 'T' ? 'T 方' : 'CT 方') + ' 获胜',
@@ -464,12 +503,21 @@
   };
 
   Match.prototype.applyLocalInput = function (e, input) {
-    e.wish.f = input.f; e.wish.r = input.r;
-    e.wish.jump = input.jump; e.wish.crouch = input.crouch;
-    e.wish.walk = input.walk; e.wish.fire = input.fire;
-    e.wish.use = input.use;
-    e.firePressed = !!input.firePressed;
+    // 购买阶段（freeze time）：CS 规则是双方原地冻结，可以转头、买枪、切枪，
+    // 但**不能移动/跳跃/蹲下/开火**。早期版本无条件写入 wish，
+    // 导致玩家在购买时间就能跑出出生点（实测 1 秒跑 5.89m）。
+    const frozen = this.mode !== 'tdm' && this.phase === PHASE.freeze;
+    e.wish.f = frozen ? 0 : input.f;
+    e.wish.r = frozen ? 0 : input.r;
+    e.wish.jump = frozen ? false : input.jump;
+    e.wish.crouch = frozen ? false : input.crouch;
+    e.wish.walk = frozen ? false : input.walk;
+    e.wish.fire = frozen ? false : input.fire;
+    e.wish.use = frozen ? false : input.use;
+    e.firePressed = frozen ? false : !!input.firePressed;
+    // 视角始终允许转动（CS 的 freeze time 可以转头观察）
     e.yaw = input.yaw; e.pitch = input.pitch;
+    if (frozen) { e.vel[0] = 0; e.vel[2] = 0; }   // 冻结时清掉残留速度
   };
 
   /* ---------------- 战斗 ---------------- */

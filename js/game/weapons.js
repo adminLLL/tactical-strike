@@ -75,7 +75,7 @@
       id: 'xm1014', vmLayer: 'gun_wood', name: 'XM1014 霰弹枪', short: '霰弹枪', cls: 'heavy', slot: 1,
       price: 2000, damage: 26, pellets: 8, armorPen: 0.62, rpm: 171, mag: 7, reserve: 32,
       reload: 3.4, spread: 3.2, moveMul: 0.95, recoilV: 3.2, recoilH: 1.1,
-      recover: 5.0, fire: 'semi', kill: 900, shape: 'shotgun', sound: 'shotgun',
+      recover: 5.0, fire: 'semi', kill: 300, shape: 'shotgun', sound: 'shotgun',
       desc: '近距离毁灭级武器，一发可击倒多人，对霰弹散布敏感。'
     },
     m249: {

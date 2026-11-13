@@ -915,6 +915,93 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const cursorSafe = /"noLock":true/.test(cursorState) && /"locked":false/.test(cursorState);
   console.log('  鼠标自检: ' + cursorState + (cursorSafe ? ' ✅ 未接管系统鼠标' : ' ❌ 指针可能被锁定'));
 
+  // ---- 本轮 4 项修复的端到端验证 ----
+  // 1) CS2 经济：赢一回合后金钱必须带到下回合（不能重置成 800）
+  const econTest = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var mm = new Match(map, {mode:'bomb', maxRounds:16});
+    mm.setMap(map); mm.addLocal('T','p'); mm.addBot('CT','b'); mm.startMatch();
+    var e = mm.local;
+    var start = e.money;
+    mm.endRound('T','全歼 CT');
+    var afterWin = e.money;
+    mm.phase='end'; mm.phaseTimer=0; mm.nextRound();
+    return JSON.stringify({start:start, afterWin:afterWin, nextRound:e.money,
+      kept: e.money === afterWin});
+  })()`);
+  console.log('  CS2 经济(不重置): ' + econTest);
+  const lossTest = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var mm = new Match(map, {mode:'bomb', maxRounds:16});
+    mm.setMap(map); mm.addLocal('CT','p'); mm.addBot('T','b'); mm.startMatch();
+    var e = mm.local; e.money = 0;
+    var gains = [];
+    for (var i=0;i<5;i++){
+      var before = e.money;
+      mm.endRound('T','T 胜');
+      gains.push(e.money - before);
+      mm.phase='end'; mm.phaseTimer=0;
+      if (mm.phase!=='over') mm.nextRound();
+    }
+    return JSON.stringify(gains);
+  })()`);
+  console.log('  CS2 连败档位(应 1400/1900/2400/2900/3400): ' + lossTest);
+
+  // 2) 购买阶段冻结移动（用页内 input 直接驱动 match.update 避免受真实按键干扰）
+  const freezeTest = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var mm = new Match(map, {mode:'bomb', maxRounds:16});
+    mm.setMap(map); mm.addLocal('T','p'); mm.addBot('CT','b'); mm.startMatch();
+    var e = mm.local, p0 = e.pos.slice();
+    var inp = {f:1,r:1,jump:false,crouch:false,walk:false,fire:false,use:false,
+               firePressed:false,yaw:0,pitch:0};
+    for (var i=0;i<60;i++) mm.update(1/60, inp);
+    var d = Math.hypot(e.pos[0]-p0[0], e.pos[2]-p0[2]);
+    return JSON.stringify({phase:mm.phase, moved:+d.toFixed(2), frozen:d<0.1});
+  })()`);
+  console.log('  购买阶段冻结: ' + freezeTest);
+
+  // 3) Bot 智能：交火时不能 100% 只做横向平移
+  const botTest = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var mm = new Match(map, {mode:'bomb', maxRounds:16});
+    mm.setMap(map); mm.addLocal('T','p'); mm.addBot('CT','b'); mm.startMatch();
+    var be = mm.entities.filter(function(x){return x.isBot;})[0];
+    if (!be || !be.bot) return JSON.stringify({err:'no bot'});
+    var bot = be.bot;
+    bot.target = mm.local; bot.targetVisible = true; bot.state='hold';
+    bot.objective = [be.pos[0],be.pos[1],be.pos[2]]; bot.path=[];
+    mm.phase='live';
+    var ctx2={entities:mm.entities,match:mm,local:mm.local,effects:mm.effects};
+    var f=0,r=0,zero=0,n=240;
+    for(var i=0;i<n;i++){ be.wish.f=0;be.wish.r=0;bot.update(1/60,ctx2);
+      f+=Math.abs(be.wish.f);r+=Math.abs(be.wish.r);
+      if(Math.abs(be.wish.f)<0.01)zero++; }
+    return JSON.stringify({fwdAvg:+(f/n).toFixed(3),strafeAvg:+(r/n).toFixed(3),
+      zeroFwdPct:Math.round(zero/n*100)});
+  })()`);
+  console.log('  Bot 交火移动(不前进帧应为 0%): ' + botTest);
+
+  // 4) ESC 关闭购买菜单：不应触发 pause（弹出暂停/退出菜单）
+  //    在页内同步派发键盘事件，避免 CDP 异步期间被其他测试步骤改状态
+  const escTest = await evaluate(`(function(){
+   try {
+    App.state = 'playing';
+    App.pointerLockGraceUntil = 0;
+    BUYMENU.open = true;               // 直接置位（此时已回到主菜单，App.match 为 null）
+    var before = {open: BUYMENU.open, state: App.state};
+    document.dispatchEvent(new KeyboardEvent('keydown',
+      {code:'Escape', key:'Escape', bubbles:true, cancelable:true}));
+    var after = {
+      open: BUYMENU.open, state: App.state,
+      grace: App.pointerLockGraceUntil > (window.performance ? performance.now() : Date.now())
+    };
+    return 'before(open=' + before.open + ',state=' + before.state +
+      ') after(open=' + after.open + ',state=' + after.state + ',grace=' + after.grace + ')';
+   } catch (err) { return 'ERR: ' + err.message + ' | ' + String(err.stack).slice(0,180); }
+  })()`);
+  console.log('  ESC 关购买菜单: ' + (typeof escTest === 'string' ? escTest : JSON.stringify(escTest)));
+
   // 先用 CDP 优雅关闭浏览器（Browser.close 会带走整棵子进程树），再兜底强扫
   try { await cmd('Browser.close', {}); } catch (e) { /* ignore */ }
   await sleep(1200);

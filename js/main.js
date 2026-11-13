@@ -23,6 +23,9 @@
     freeCam: false,
     // 受击反馈：镜头抖动状态
     hurtShake: { t: 0, dur: 0, mag: 0, seed: 0 },
+    // ESC 关闭购买菜单后，浏览器会短暂拒绝 requestPointerLock。
+    // 这段宽限期内忽略 pointerlockchange 的自动暂停，避免误弹暂停/退出菜单。
+    pointerLockGraceUntil: 0,
 
     /* ============================================================
        启动
@@ -87,7 +90,8 @@
         this.keys[k] = true;
         if (k === 'Escape') {
           e.preventDefault();
-          if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); return; }
+          // ESC 优先关闭购买菜单，绝不能触发 pause/resume
+          if (BUYMENU.open) { this.closeBuyMenu(); return; }
           if (this.state === 'playing') this.pause();
           else if (this.state === 'paused') this.resume();
           return;
@@ -95,7 +99,7 @@
         if (this.state !== 'playing') return;
         if (k === 'KeyB') {
           e.preventDefault();
-          if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); }
+          if (BUYMENU.open) { this.closeBuyMenu(); }
           else if (BUYMENU.show()) { document.exitPointerLock && document.exitPointerLock(); }
           return;
         }
@@ -155,6 +159,9 @@
 
       document.addEventListener('pointerlockchange', () => {
         this.pointerLocked = (document.pointerLockElement === this.canvas);
+        // 刚关闭购买菜单时不要自动暂停（见 closeBuyMenu 的说明）
+        const now = global.performance ? performance.now() : Date.now();
+        if (now < this.pointerLockGraceUntil) return;
         if (!this.pointerLocked && this.state === 'playing' && !BUYMENU.open) {
           this.pause();
         }
@@ -165,6 +172,28 @@
       if (this.state !== 'playing') return;
       const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
       if (p && p.catch) p.catch(() => { });
+    },
+
+    /**
+     * 统一关闭购买菜单（ESC / B / 购买时间结束都走这里）
+     *
+     * ⚠️ 早期版本直接 hide() + lockPointer()：
+     *    浏览器在 ESC 刚按下时会**拒绝** requestPointerLock（用户手势限制），
+     *    于是 pointerlockchange 带着 open=false 触发，
+     *    被误判成「用户退出了指针锁定」→ 自动 pause() 弹出暂停/退出菜单。
+     *    用户看到的正是「按 ESC 关购买菜单，却先弹出退出菜单」。
+     * 修法：
+     *    1) 给 pointerlockchange 加宽限期，期间不自动暂停
+     *    2) 延迟重新锁定，避开 ESC 的默认行为窗口
+     *    3) 即使锁定失败，用户点一下画面也会由 mousedown 兜底重新锁定
+     */
+    closeBuyMenu() {
+      if (!BUYMENU.open) return;
+      BUYMENU.hide();
+      this.pointerLockGraceUntil = (global.performance ? performance.now() : Date.now()) + 1200;
+      setTimeout(() => {
+        if (this.state === 'playing' && !BUYMENU.open && !this.pointerLocked) this.lockPointer();
+      }, 180);
     },
 
     onSetting(key, v) {
@@ -361,7 +390,7 @@
         else if (s.name === 'lose') Audio.play('lose');
       });
       m.on('buytimeover', () => {
-        if (BUYMENU.open) { BUYMENU.hide(); this.lockPointer(); }
+        if (BUYMENU.open) { this.closeBuyMenu(); }
       });
       // 命中反馈：每次打中都触发 hitmarker（不只在击杀时）
       m.on('hit', (h) => {

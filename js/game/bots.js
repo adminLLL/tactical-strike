@@ -36,6 +36,14 @@
     this.burstPause = 0;
     this.burstCount = 0;
     this.plantTimer = 0;
+    // ---- 战术智能（避免原地左右平移）----
+    this.combatTimer = 0;        // 交火节奏计时
+    this.combatMode = 'peek';    // push(前压) / kite(拉后) / peek(探头)
+    this.settleTimer = 0;        // 急停瞄准计时（只停很短，不能一直站着）
+    this.coverPoint = null;      // 缓存的掩体点
+    this.coverTimer = 0;         // 掩体重算节流
+    this.lastSoundPos = null;    // 最近一次枪声方位
+    this.lastSoundTime = -99;
   }
 
   BotController.prototype.setDifficulty = function (d) { this.cfg = DIFF[d] || DIFF.normal; };
@@ -45,6 +53,14 @@
     const e = this.e;
     if (!e.alive) {
       e.wish.f = 0; e.wish.r = 0; e.wish.fire = false;
+      return;
+    }
+    // 购买阶段双方冻结：Bot 也不能提前跑出出生点（与本地玩家规则一致）
+    const m = ctx && ctx.match;
+    if (m && m.mode !== 'tdm' && m.phase === 'freeze') {
+      e.wish.f = 0; e.wish.r = 0; e.wish.fire = false;
+      e.wish.use = false; e.wish.jump = false; e.wish.crouch = false;
+      e.vel[0] = 0; e.vel[2] = 0;
       return;
     }
     e.wish.use = false;
@@ -79,20 +95,34 @@
     this.perceptTimer = 0.08;
 
     let best = null, bestD = Infinity;
+    let sound = null, soundD = Infinity;
     for (const other of ctx.entities) {
       if (other === e || !other.alive) continue;
       if (other.team === e.team) continue;
       const d = M.v3dist(eye, other.eyePos());
       if (d > this.cfg.hearing) continue;
+
+      // 听声定位：最近 0.7 秒内开过火的敌人，即使不在视锥里也能判断方位
+      const m = this.match;
+      if (m.time - (other.lastFireVisual || -99) < 0.7 && d < this.cfg.hearing * 1.6 && d < soundD) {
+        sound = other; soundD = d;
+      }
+
       // 先用视锥粗筛，再做视线射线（省射线）
       const dir = [other.eyePos()[0] - eye[0], other.eyePos()[1] - eye[1], other.eyePos()[2] - eye[2]];
       const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
       const fwd = e.forward();
       const dot = (dir[0] * fwd[0] + dir[1] * fwd[1] + dir[2] * fwd[2]) / len;
       const ang = Math.acos(M.clamp(dot, -1, 1));
-      if (ang > 1.4 && d > 8) continue;
+      // 刚开过枪的敌人放宽视锥（转身查看枪声方向）
+      const coneLimit = (other === sound) ? 2.4 : 1.4;
+      if (ang > coneLimit && d > 8) continue;
       if (!COL.visible(eye, other.eyePos())) continue;
       if (d < bestD) { bestD = d; best = other; }
+    }
+    if (sound) {
+      this.lastSoundPos = [sound.pos[0], sound.pos[1], sound.pos[2]];
+      this.lastSoundTime = this.match.time;
     }
     if (best && best !== this.target) {
       this.target = best;
@@ -195,11 +225,40 @@
     return best;
   };
 
-  /** 在目标点附近取一个错开的站位，避免叠在一起 */
+  /** 在目标点附近取一个错开的站位，避免全队叠在一起（分路推进） */
   BotController.prototype.scatter = function (target) {
-    const r = 2.0 + (this.spread % 1) * 3.5;
+    // 半径从 2~5.5m 加大到 4~11m，让队友真正分散开而不是挤成一团
+    const r = 4.0 + (this.spread % 1) * 7.0;
     const a = this.spread;
     return [target[0] + Math.cos(a) * r, target[1], target[2] + Math.sin(a) * r];
+  };
+
+  /**
+   * 找掩体：在附近找一个能挡住威胁视线的箱子背面站位。
+   * 用于换弹 / 弹尽 / 残血时撤退，而不是站在原地挨打。
+   */
+  BotController.prototype.findCover = function (ctx, threat) {
+    const e = this.e;
+    const boxes = this.match.map && this.match.map.boxes;
+    if (!boxes || !threat) return null;
+    let best = null, bestScore = -Infinity;
+    for (const b of boxes) {
+      if (b.solid === false) continue;      // 地面装饰不算掩体
+      if (!b.s || b.s[1] < 0.9) continue;   // 太矮挡不住
+      const dx = b.p[0] - e.pos[0], dz = b.p[2] - e.pos[2];
+      const d = Math.hypot(dx, dz);
+      if (d > 9 || d < 0.8) continue;
+      // 掩体点 = 箱子中心沿「威胁→箱子」方向再往外一点（躲在背面）
+      const tx = b.p[0] - threat[0], tz = b.p[2] - threat[2];
+      const tl = Math.hypot(tx, tz) || 1;
+      const r = Math.max(b.s[0], b.s[2]) * 0.5 + 0.85;
+      const cx = b.p[0] + tx / tl * r, cz = b.p[2] + tz / tl * r;
+      const eyeY = e.pos[1] + 1.2;
+      if (COL.visible([cx, eyeY, cz], [threat[0], threat[1] + 1.2, threat[2]])) continue;
+      const score = 12 - d;
+      if (score > bestScore) { bestScore = score; best = [cx, e.pos[1], cz]; }
+    }
+    return best;
   };
 
   /* ---------------- 移动 ---------------- */
@@ -242,50 +301,96 @@
       if (len > 0.05) { nx = dx / len; nz = dz / len; hasDir = true; }
     }
 
-    // ---- 交战时的横向拉扯 ----
+    // ---- 交战移动：有前后节奏 + 掩体，而不是原地左右平移 ----
+    // ⚠️ 早期版本在准心对准目标时把 forwardAmt 直接置 0，只剩 strafe 横向分量，
+    //    实测 100% 的帧都完全不前进 —— 观感就是 Bot 只会左右晃。
+    //    CS 里 Bot 应该会前压找角度、拉后撤、探头急停、找掩体换弹。
     let strafe = 0;
-    if (this.target && this.targetVisible && this.state !== 'defuse') {
+    let coverOverride = null;
+    const inCombat = this.target && this.targetVisible && this.state !== 'defuse';
+    if (inCombat) {
+      const dist = M.v3dist(e.pos, this.target.pos);
+      // 战术节奏：每 1.1~2.0 秒在「前压 / 拉后 / 探头」之间切换
+      this.combatTimer -= dt;
+      if (this.combatTimer <= 0) {
+        this.combatTimer = 1.1 + Math.random() * 0.9;
+        const roll = Math.random();
+        this.combatMode = roll < 0.38 ? 'push' : (roll < 0.72 ? 'peek' : 'kite');
+      }
+      // 横向拉扯：周期更长、幅度更小，不再主导移动
       this.strafeTimer -= dt;
       if (this.strafeTimer <= 0) {
-        this.strafeTimer = 0.45 + Math.random() * 0.85;
+        this.strafeTimer = 0.8 + Math.random() * 0.9;
         this.strafe = -this.strafe;
       }
-      strafe = this.strafe;
+      strafe = this.strafe * 0.50;
+
+      // 换弹 / 弹尽 / 残血 → 优先撤退到掩体（节流重算，别每帧做射线）
+      const st = e.weaponState();
+      const needRetreat = e.reloading > 0 || (st && st.ammo <= 0) || e.health < 32;
+      this.coverTimer -= dt;
+      if (needRetreat) {
+        if (this.coverTimer <= 0 || !this.coverPoint) {
+          this.coverTimer = 0.8;
+          this.coverPoint = this.findCover(ctx, this.target.pos);
+        }
+        coverOverride = this.coverPoint;
+      } else {
+        this.coverPoint = null;
+      }
     }
 
     if (!hasDir) {
-      // 站桩：守点时小幅移动
+      // 站桩：守点时小幅游走（不再纯原地），并朝向枪声/来路预瞄
       if (this.state === 'hold' && this.objective) {
         const d = M.v3dist(e.pos, this.objective);
         if (d > 4) {
           const dx = this.objective[0] - e.pos[0], dz = this.objective[2] - e.pos[2];
           const len = Math.hypot(dx, dz) || 1;
           const f = this.toLocal(dx / len, dz / len);
-          w.f = f.f; w.r = f.r;
+          w.f = f.f * 0.6; w.r = f.r * 0.6;
         } else {
-          // 小范围游走
-          const a = this.watchYaw + Math.PI * 0.5;
-          const f = this.toLocal(Math.sin(a) * 0.25, -Math.cos(a) * 0.25);
+          // 周期性的小范围游走 + 前后成分，避免看起来像卡住
+          const t = this.match.time * 0.7 + this.spread;
+          const fx = Math.sin(t) * 0.35, fz = Math.cos(t * 0.83) * 0.35;
+          const f = this.toLocal(fx, fz);
           w.f = f.f; w.r = f.r;
         }
       }
       return;
     }
 
-    // 组合：前进 + 横向
+    // 组合：前进 + 横向（前进始终有非零成分）
     let forwardAmt = 1;
-    if (this.target && this.targetVisible) {
+    if (inCombat) {
       const dist = M.v3dist(e.pos, this.target.pos);
-      if (dist < 6) forwardAmt = -0.35;       // 太近则后撤
-      else if (dist > 20) forwardAmt = 1.0;
-      else forwardAmt = 0.45;
-      // 准心接近目标时停下射击以提高精度
-      const angErr = Math.abs(M.wrapAngle(Math.atan2(this.target.pos[0] - e.pos[0], -(this.target.pos[2] - e.pos[2])) - e.yaw));
-      if (dist < 26 && angErr < 0.10) forwardAmt = 0;
+      if (dist < 5) forwardAmt = -0.7;                       // 贴脸 → 拉距离
+      else if (dist > 18) forwardAmt = 0.85;                 // 远距离 → 前压找角度
+      else if (this.combatMode === 'push') forwardAmt = 0.70;
+      else if (this.combatMode === 'kite') forwardAmt = -0.40;
+      else forwardAmt = 0.45;                                // peek 小幅进退
+
+      // 准心对准时短暂急停提高精度，但只停 0.22 秒（不能一直站着不动）
+      const angErr = Math.abs(M.wrapAngle(Math.atan2(
+        this.target.pos[0] - e.pos[0], -(this.target.pos[2] - e.pos[2])) - e.yaw));
+      if (angErr < 0.10 && dist < 26) {
+        this.settleTimer += dt;
+        forwardAmt *= (this.settleTimer < 0.22) ? 0.15 : 0.55;
+      } else this.settleTimer = 0;
     }
+
+    // 撤退覆盖：直接朝掩体点走，覆盖掉交火时的前后/横向
+    if (coverOverride) {
+      const cx = coverOverride[0] - e.pos[0], cz = coverOverride[2] - e.pos[2];
+      const cl = Math.hypot(cx, cz) || 1;
+      const local = this.toLocal(cx / cl, cz / cl);
+      w.f = local.f; w.r = local.r;
+      return;
+    }
+
     const rx = -nz * strafe, rz = nx * strafe;
-    const wx = nx * forwardAmt + rx * 0.85;
-    const wz = nz * forwardAmt + rz * 0.85;
+    const wx = nx * forwardAmt + rx * 0.70;
+    const wz = nz * forwardAmt + rz * 0.70;
     const local = this.toLocal(wx, wz);
     w.f = local.f; w.r = local.r;
 
@@ -364,10 +469,21 @@
         desiredYaw += (Math.random() - 0.5) * err;
         desiredPitch += (Math.random() - 0.5) * err * 0.6;
       }
-    } else if (this.state === 'hold' && this.objective) {
-      // 守点：看向来路
-      const dx = this.objective[0] - e.pos[0], dz = this.objective[2] - e.pos[2];
-      if (Math.hypot(dx, dz) > 0.5) { desiredYaw = Math.atan2(dx, -dz); desiredPitch = 0; }
+    } else if (this.state === 'hold') {
+      // 守点预瞄：优先朝最近的枪声方向，否则朝敌方出生点（可能的来路），
+      // 而不是傻盯着脚下那个 objective 点
+      const m = this.match;
+      let px = null, pz = null;
+      if (this.lastSoundPos && m.time - this.lastSoundTime < 3.5) {
+        px = this.lastSoundPos[0]; pz = this.lastSoundPos[2];
+      } else {
+        const spawns = m.map && m.map.spawns && m.map.spawns[e.team === 'T' ? 'CT' : 'T'];
+        if (spawns && spawns.length) { px = spawns[0][0]; pz = spawns[0][1]; }
+      }
+      if (px !== null) {
+        const dx = px - e.pos[0], dz = pz - e.pos[2];
+        if (Math.hypot(dx, dz) > 0.5) { desiredYaw = Math.atan2(dx, -dz); desiredPitch = 0; }
+      }
     }
 
     // 平滑转向

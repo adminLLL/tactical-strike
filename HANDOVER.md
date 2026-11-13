@@ -612,6 +612,33 @@ npm run pack
     - `App.addHurtShake(dmg)` + `updateHurtShake(dt)` → **3D 相机抖动**
       （抖相机而不是抖 DOM，否则 HUD 会跟着一起抖）
     ⚠️ 径向渐晕的椭圆半径必须 **< 100%**，用 120% 的话红色全堆在屏幕外看不见。
+22. **经济系统的钱绝不能在 nextRound 里重置**：早期 `resetLoadout()` 旁边写了
+    `e.money = 800` —— 赢了 $3250 下回合又被打回原点，连败补偿也永远看不到。
+    **CS2 规则是金钱永不重置**（阵亡只丢装备，钱照样带走）。
+    参考 17173《科普篇2|CS2的经济系统究竟是怎么算的？》，本项目实现：
+    - 起始 $800 / 上限 $16000
+    - 胜 $3250；负 $1400 起，连败每回合 +$500，档位 1400/1900/2400/2900/3400 封顶
+      ⚠️ `lossStreak` 在结算前已 +1，所以首败要用 `streak - 1` 才是 $1400（off-by-one）
+    - 炸弹爆炸胜 / 拆弹胜 $3500；被拆弹负 / 炸弹爆炸负 $1900
+    - 击杀奖励：刀 1500 / SMG 600 / 步枪·手枪·霰弹·机枪 300 / AWP 100
+    - C4 爆炸给 T 方存活玩家 +$300；T 超时未下包 → 存活 T 该回合 0 收入
+23. **freeze 阶段必须冻结双方移动**：`applyLocalInput()` 早期无条件写 wish，
+    玩家在购买时间就能跑出出生点（实测 1 秒 5.89m）。
+    正确做法：freeze 时把 f/r/jump/crouch/fire/use 清零并清残留速度，
+    **但保留 yaw/pitch**（CS 的 freeze time 可以转头、买枪），Bot 同步冻结。
+24. **Bot 交火别把 forwardAmt 置 0**：早期「准心对准目标时停下射击」直接
+    `forwardAmt = 0`，只剩 strafe 横向分量 —— 实测 **100% 的帧完全不前进**，
+    观感就是 Bot 只会原地左右平移。
+    正确做法：前压(push)/拉后(kite)/探头(peek) 三种节奏轮换、急停只停 0.22 秒、
+    换弹/弹尽/残血时找掩体撤退（`findCover` 用 COL.visible 找箱子背面）、
+    听声定位（敌人 `lastFireVisual` 0.7 秒内放宽视锥）、守点朝枪声/敌方出生点预瞄、
+    `scatter` 半径加大到 4~11m 真正分路。
+25. **ESC 关购买菜单会误弹暂停菜单**：`BUYMENU.hide()` 把 open 置 false 后
+    立刻 `lockPointer()`，但浏览器在 ESC 刚按下时**拒绝** requestPointerLock，
+    于是 `pointerlockchange` 带着 open=false 触发，被误判成「用户退出指针锁定」
+    → 自动 `pause()` 弹出暂停/退出菜单。
+    正确做法：统一 `App.closeBuyMenu()`，给 pointerlockchange 加 1.2 秒宽限期，
+    延迟 180ms 再请求锁定，失败时由 mousedown 兜底重新锁定。
 
 ---
 
