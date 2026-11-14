@@ -1197,6 +1197,30 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  Tab 长按/分类顺序: ' + tabTest);
 
+  // 9) 购买阶段数字键只切枪、不乱买；Ctrl 组合键被吞掉
+  const buyKeyTest = await evaluate(`(function(){
+    var mm = App.match;
+    if (!mm) return 'ERR: no match';
+    var e = mm.local;
+    // 造一把 AWP 和一点钱，进入冻结期
+    e.weapons[1] = {id:'awp', ammo:10, reserve:30, mods:null};
+    e.money = 12000;
+    mm.phase = 'freeze'; mm.phaseTimer = 15;
+    e.slot = 2;
+    var w0 = e.weapons[1].id, m0 = e.money;
+    var ev = new KeyboardEvent('keydown', {code:'Digit1', key:'1', bubbles:true, cancelable:true});
+    document.dispatchEvent(ev);
+    var after = {gun: e.weapons[1].id, money: e.money, slot: e.slot};
+    // Ctrl 组合键
+    var ctrlEv = new KeyboardEvent('keydown', {code:'KeyW', key:'w', ctrlKey:true, bubbles:true, cancelable:true});
+    document.dispatchEvent(ctrlEv);
+    var ctrlBlocked = ctrlEv.defaultPrevented;
+    mm.phase = 'live';
+    return 'gun=' + w0 + '>' + after.gun + ' money=' + (m0 === after.money ? '不变' : (m0 + '>' + after.money)) +
+      ' slot=' + after.slot + ' ctrlBlocked=' + ctrlBlocked;
+  })()`);
+  console.log('  购买期数字键/Ctrl 屏蔽: ' + buyKeyTest);
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });

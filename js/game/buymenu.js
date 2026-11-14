@@ -100,7 +100,12 @@
       const e = this.entity;
       if (e) this.el.money.textContent = (this.match && this.match.moneyDisplay) ? this.match.moneyDisplay(e) : e.money;
       if (this.el.hint) {
-        if (this.keyState === 'cat') {
+        if (this._lastSwap) {
+          // 明确告诉玩家「刚买的东西替换了手里的枪」，不再静默丢失
+          this.el.hint.innerHTML = '已购买 <b>' + this._lastSwap.to + '</b> · 替换了 ' +
+            this._lastSwap.from + '（主武器返还 30%）';
+          this.el.hint.className = 'buy-hint active';
+        } else if (this.keyState === 'cat') {
           const cat = WEAPONS.CATEGORIES[this.keyCat];
           this.el.hint.innerHTML = '已选 <b>' + cat.name + '</b> → 再按数字键选物品（1-' + cat.items.length + '）';
           this.el.hint.className = 'buy-hint active';
@@ -284,10 +289,14 @@
         } else {
           const slot = w.slot;
           const old = e.weapons[slot];
-          if (old && slot === 1) {
-            // 换枪：丢弃旧枪
+          this._lastSwap = null;
+          if (old && old.id !== w.id) {
+            // 换枪：丢弃旧枪（主武器返还 30%）
             const ow = WEAPONS.get(old.id);
-            if (ow && this.match) this.match.addMoney(e, Math.floor(ow.price * 0.3));
+            this._lastSwap = { from: ow ? ow.name : old.id, to: w.name };
+            if (ow && slot === 1 && this.match) {
+              this.match.addMoney(e, Math.floor(ow.price * 0.3));
+            }
           }
           e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
           e.slot = slot;

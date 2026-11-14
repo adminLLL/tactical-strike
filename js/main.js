@@ -96,6 +96,17 @@
 
       document.addEventListener('keydown', (e) => {
         const k = e.code;
+        // ---- 浏览器快捷键防护 ----
+        // 游戏里按 Ctrl+W/A/S/D 会触发浏览器的关闭标签、保存网页等动作，
+        // 玩家正操作时很容易误触（尤其 Ctrl 蹲 + WASD 一起按）。
+        // 这里在游戏状态下统一吞掉 Ctrl/Cmd 组合键；Ctrl+W 这类浏览器保留键
+        // 拦不住，靠 beforeunload 二次确认兜底（见下方）。
+        const inField = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
+        if (!inField && (e.ctrlKey || e.metaKey) && this.state !== 'menu') {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
         // ⚠️ Tab 的默认行为必须在**所有分支之前**无条件拦掉：
         //    原来 `if (e.repeat) return;` 写在最前面，长按 Tab 时重复事件的
         //    repeat=true 直接 return，preventDefault 没执行 → 浏览器开始切换焦点，
@@ -136,11 +147,10 @@
         const m = this.match;
         if (!m || !m.local) return;
         const e2 = m.local;
-        // 冻结时间：数字键 = 快速购买（与 CS 一致）；其余时间 = 切换武器
-        if ((m.phase === 'freeze' || m.phase === 'warmup') && k.startsWith('Digit')) {
-          const n = parseInt(k.slice(5), 10);
-          if (n >= 1 && n <= 6) { BUYMENU.quickBuySlot(n); e.preventDefault(); return; }
-        }
+        // ⚠️ 数字键**永远**只切换武器，不再在购买阶段变成"快速购买"。
+        //    早期这里是「freeze 阶段数字键=快速购买」，于是玩家下一回合想按 1
+        //    切回主武器，实际却买了一把 AK47 —— AWP 被顶掉还扣了钱。
+        //    现在买枪只能通过 B 打开购买菜单（或菜单里的数字快捷键）。
         switch (k) {
           case 'Digit1': this.selectSlot(1); break;
           case 'Digit2': this.selectSlot(2); break;
@@ -199,6 +209,29 @@
         if (e.button === 2) this.rightDown = false;
       });
       document.addEventListener('contextmenu', (e) => e.preventDefault());
+
+      // 比赛进行中关标签 / Ctrl+W 会被浏览器拦成"确认离开"，避免误关丢掉对局
+      global.addEventListener('beforeunload', (ev) => {
+        if (this.state === 'playing' && this.match) {
+          ev.preventDefault();
+          ev.returnValue = '比赛进行中，确定要离开吗？';
+          return ev.returnValue;
+        }
+        return undefined;
+      });
+
+      // 全屏时尝试锁定键盘（Keyboard Lock API）：可以把 Ctrl+W 这类
+      // 浏览器保留快捷键交给页面，是唯一能真正拦住它的官方手段。
+      const tryLockKeyboard = () => {
+        const kb = navigator.keyboard;
+        if (!kb || !kb.lock) return;
+        if (!document.fullscreenElement) { if (kb.unlock) kb.unlock(); return; }
+        try {
+          const p = kb.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Escape', 'Tab', 'Space']);
+          if (p && p.catch) p.catch(() => { });
+        } catch (err) { /* 非全屏或不支持，忽略 */ }
+      };
+      document.addEventListener('fullscreenchange', tryLockKeyboard);
 
       document.addEventListener('pointerlockchange', () => {
         this.pointerLocked = (document.pointerLockElement === this.canvas);

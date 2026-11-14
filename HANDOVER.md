@@ -713,6 +713,13 @@ npm run pack
     keydown 最前面时，长按 Tab 产生的 repeat 事件会直接 return，
     preventDefault 没执行 → 浏览器开始切换焦点，长按久了焦点跑出画布甚至切走窗口。
     Tab 分支要提到 repeat 判断之前，并且无条件 preventDefault。
+42. **数字键千万不要在购买阶段改语义**：早期「freeze 时数字键 = 快速购买」，
+    于是玩家下一回合想按 `1` 切回主武器，实际买了一把 AK47 —— AWP 被顶掉还扣钱。
+    数字键应当**永远**只做「切武器」；买东西统一走 `B` 菜单。
+43. **浏览器快捷键会吃掉游戏操作**：Ctrl 蹲 + WASD 很容易触发 Ctrl+W（关标签）、
+    Ctrl+S（保存）等。`keydown` 里对 `ctrlKey/metaKey` 组合统一 preventDefault
+    （输入框内除外）；Ctrl+W 拦不住，用 `beforeunload` 二次确认兜底，
+    全屏时再调 `navigator.keyboard.lock()`（Keyboard Lock API）。
 
 ---
 
