@@ -700,6 +700,19 @@ npm run pack
 38. **切出浏览器不该等于暂停**：丢指针锁定有好几种原因（ESC / 关购买菜单 / 切标签页 / Alt-Tab），
     早期一律 `pause()`，于是「切出去看一眼」回来就变暂停菜单。
     用 `document.hidden` + `suppressAutoPause` 区分，并在 `visibilitychange` 回来时重新锁定指针。
+39. **购买菜单的分类编号必须和购买期数字键对齐**：早期 CATEGORIES 是
+    `pistol/smg/rifle/sniper/heavy/gear/grenade`，于是菜单里按 `4` 是「狙击枪」，
+    再按 `1` 就买了 AWP —— 玩家以为在买手雷，结果**主武器被顶掉**。
+    现在统一为 `rifle/pistol/gear/grenade/smg/sniper/heavy`，前 4 个与
+    「1 主武器 / 2 手枪 / 3 装备 / 4 手雷」一一对应。
+40. **投掷物必须有上限**：早期只判 `moneyOf()`，同一颗手雷可以无限买。
+    上限放在 `WEAPONS.GRENADE_CAP = { he:1, smoke:1, flash:2, total:4 }`，
+    并且**必须在扣钱之前判断**，否则买满后仍会白扣钱。
+    `owns()` 也要按上限判断，菜单才会显示「已装备」。
+41. **Tab 的 preventDefault 必须在重复事件之前**：`if (e.repeat) return;` 写在
+    keydown 最前面时，长按 Tab 产生的 repeat 事件会直接 return，
+    preventDefault 没执行 → 浏览器开始切换焦点，长按久了焦点跑出画布甚至切走窗口。
+    Tab 分支要提到 repeat 判断之前，并且无条件 preventDefault。
 
 ---
 

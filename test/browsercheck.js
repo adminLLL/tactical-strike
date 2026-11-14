@@ -1176,6 +1176,27 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  滚轮/开镜/动画/弹痕/Tab: ' + fxSetup);
 
+  // 8) Tab 长按：重复事件也必须 preventDefault（否则浏览器会切换焦点/切走窗口）
+  const tabTest = await evaluate(`(function(){
+    var mm = App.match;
+    if (!mm) return 'ERR: no match';
+    HUD.showScoreboard(false);
+    var ev1 = new KeyboardEvent('keydown', {code:'Tab', key:'Tab', bubbles:true, cancelable:true});
+    document.dispatchEvent(ev1);
+    var shown = HUD.sbVisible;
+    // 模拟长按产生的 repeat 事件
+    var ev2 = new KeyboardEvent('keydown', {code:'Tab', key:'Tab', bubbles:true, cancelable:true, repeat:true});
+    document.dispatchEvent(ev2);
+    var stillShown = HUD.sbVisible;
+    var prevented = ev1.defaultPrevented && ev2.defaultPrevented;
+    var kd = new KeyboardEvent('keyup', {code:'Tab', key:'Tab', bubbles:true, cancelable:true});
+    document.dispatchEvent(kd);
+    return 'shown=' + shown + ' repeatShown=' + stillShown +
+      ' bothPrevented=' + prevented + ' afterUp=' + HUD.sbVisible +
+      ' cats=' + WEAPONS.CATEGORIES.map(function(c){return c.id;}).join('>');
+  })()`);
+  console.log('  Tab 长按/分类顺序: ' + tabTest);
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });

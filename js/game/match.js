@@ -1046,8 +1046,11 @@
     }
     // 拆弹器
     if (e.team === 'CT' && !e.hasDefuse && moneyOf() >= 400) buyGear('defuse');
-    // 手雷
-    if (moneyOf() >= 600) { buy('he'); buy('smoke'); }
+    // 手雷（受每类上限与总数 4 限制，不能无限囤）
+    const cap = WEAPONS.GRENADE_CAP || { he: 1, smoke: 1, flash: 2, total: 4 };
+    const gTotal = () => (e.grenades.he || 0) + (e.grenades.smoke || 0) + (e.grenades.flash || 0);
+    const canTake = (t) => (e.grenades[t] || 0) < (cap[t] || 1) && gTotal() < (cap.total || 4);
+    if (moneyOf() >= 600 && canTake('he')) { buy('he'); buy('smoke'); }
     // 买完统一切到最有利的武器（主武器 > 手枪 > 刀）
     e.selectBestWeapon();
   };

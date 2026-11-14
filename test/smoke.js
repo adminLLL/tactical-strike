@@ -378,29 +378,31 @@ console.log('\n=== 9. 两级数字快捷购买 (B-1-1) ===');
   check('菜单已打开', bm.open === true);
   check('初始为待选分类状态', bm.keyState === 'idle');
 
-  // B → 1 → 1 ＝ 格洛克 17
-  bm.handleHotkey(1);
-  check('按 1 选中「手枪」分类', bm.category === 'pistol' && bm.keyState === 'cat', bm.category + '/' + bm.keyState);
+  // 分类顺序：1 步枪 / 2 手枪 / 3 装备 / 4 投掷物 / 5 冲锋枪 / 6 狙击 / 7 重型
+  // （与购买期数字键 1 主武器 / 2 手枪 / 3 装备 / 4 手雷 对齐）
+  // B → 2 → 1 ＝ 格洛克 17
+  bm.handleHotkey(2);
+  check('按 2 选中「手枪」分类', bm.category === 'pistol' && bm.keyState === 'cat', bm.category + '/' + bm.keyState);
   const money0 = e.money;
   bm.handleHotkey(1);
   check('再按 1 买到格洛克 17', e.weapons[2] && e.weapons[2].id === 'glock', e.weapons[2] && e.weapons[2].id);
   check('购买后扣钱', e.money < money0, money0 + '→' + e.money);
   check('购买后回到待选分类状态', bm.keyState === 'idle');
 
-  // B → 3 → 3 ＝ M4A4（步枪分类：1 Galil / 2 AK-47 / 3 M4A4）
+  // B → 1 → 2/3 ＝ AK-47 / M4A4（步枪分类：1 Galil / 2 AK-47 / 3 M4A4）
   e.money = 9000;
-  bm.handleHotkey(3);
-  check('按 3 选中「步枪」分类', bm.category === 'rifle', bm.category);
+  bm.handleHotkey(1);
+  check('按 1 选中「步枪」分类', bm.category === 'rifle', bm.category);
   bm.handleHotkey(2);
   check('步枪分类按 2 买到 AK-47', e.weapons[1] && e.weapons[1].id === 'ak47', e.weapons[1] && e.weapons[1].id);
-  bm.handleHotkey(3);
+  bm.handleHotkey(1);
   bm.handleHotkey(3);
   check('步枪分类按 3 买到 M4A4', e.weapons[1] && e.weapons[1].id === 'm4', e.weapons[1] && e.weapons[1].id);
 
-  // B → 6 → 1 ＝ 防弹衣（装备分类第 1 项）
+  // B → 3 → 1 ＝ 防弹衣（装备分类第 1 项）
   e.money = 2000;
-  bm.handleHotkey(6);
-  check('按 6 选中「装备」分类', bm.category === 'gear', bm.category);
+  bm.handleHotkey(3);
+  check('按 3 选中「装备」分类', bm.category === 'gear', bm.category);
   bm.handleHotkey(1);
   check('再按 1 买到防弹衣', e.armor === 100, e.armor);
 
@@ -1064,6 +1066,40 @@ console.log('\n=== 10. 局域网接口 ===');
     cm.checkWinConditions();
     check('C4 安放后 CT 全灭立即判 T 胜', cm.phase === 'end' && cm.score.T === 1,
       cm.phase + ' T=' + cm.score.T);
+
+    // 购买菜单：分类编号对齐 + 手雷上限
+    {
+      const gp = new Match(wmap, { mode: 'bomb', maxRounds: 16 });
+      gp.setMap(wmap); gp.addLocal('T', '买'); gp.addBot('CT', 'b'); gp.startMatch();
+      const ge = gp.local; ge.money = 16000;
+      BUYMENU.setContext(ge, gp);
+      BUYMENU.resetKeys();
+
+      check('分类编号与购买键一致（4 = 投掷物）',
+        WEAPONS.CATEGORIES[3] && WEAPONS.CATEGORIES[3].id === 'grenade',
+        WEAPONS.CATEGORIES.map(c => c.id).join('>'));
+
+      BUYMENU.buy('ak47');
+      const gunBefore = ge.weapons[1] && ge.weapons[1].id;
+      // 模拟真实误操作：菜单里按 4（以为买手雷）再按 1
+      BUYMENU.handleHotkey(4);
+      BUYMENU.handleHotkey(1);
+      check('菜单买手雷不会顶掉主武器', ge.weapons[1] && ge.weapons[1].id === gunBefore,
+        gunBefore + ' → ' + (ge.weapons[1] && ge.weapons[1].id));
+      check('菜单 4→1 买到的确实是 HE', (ge.grenades.he || 0) === 1, ge.grenades.he);
+
+      let extra = 0;
+      for (let i = 0; i < 5; i++) if (BUYMENU.buy('he')) extra++;
+      check('高爆手雷最多 1 颗', ge.grenades.he === 1, ge.grenades.he + '（又多买了 ' + extra + '）');
+      BUYMENU.buy('smoke');
+      for (let i = 0; i < 4; i++) BUYMENU.buy('flash');
+      check('闪光弹最多 2 颗', ge.grenades.flash === 2, ge.grenades.flash);
+      const gt = (ge.grenades.he || 0) + (ge.grenades.smoke || 0) + (ge.grenades.flash || 0);
+      check('投掷物总数最多 4 颗', gt === 4, gt);
+      const cash = ge.money;
+      BUYMENU.buy('he');
+      check('买满后再买不白扣钱', ge.money === cash, cash + ' → ' + ge.money);
+    }
 
     // 半场换边：阵营 + 比分一起换
     const sw = new Match(wmap, { mode: 'bomb', maxRounds: 16 });

@@ -95,8 +95,21 @@
       const canvas = this.canvas;
 
       document.addEventListener('keydown', (e) => {
-        if (e.repeat) return;
         const k = e.code;
+        // ⚠️ Tab 的默认行为必须在**所有分支之前**无条件拦掉：
+        //    原来 `if (e.repeat) return;` 写在最前面，长按 Tab 时重复事件的
+        //    repeat=true 直接 return，preventDefault 没执行 → 浏览器开始切换焦点，
+        //    长按久了焦点跑出画布甚至切走窗口。
+        if (k === 'Tab') {
+          e.preventDefault();
+          if (this.state === 'playing' && !BUYMENU.open) {
+            this.toggleScoreboard = true;
+            if (global.HUD) HUD.showScoreboard(true);
+          }
+          this.keys[k] = true;
+          return;
+        }
+        if (e.repeat) return;
         this.keys[k] = true;
         if (k === 'Escape') {
           e.preventDefault();
@@ -111,12 +124,6 @@
           e.preventDefault();
           if (BUYMENU.open) { this.closeBuyMenu(); }
           else if (BUYMENU.show()) { document.exitPointerLock && document.exitPointerLock(); }
-          return;
-        }
-        if (k === 'Tab') {
-          e.preventDefault();
-          this.toggleScoreboard = true;
-          if (global.HUD) HUD.showScoreboard(true);   // Tab 按住显示双方 K/D
           return;
         }
         if (BUYMENU.open) {

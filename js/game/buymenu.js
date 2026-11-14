@@ -140,6 +140,17 @@
       this.el.items.appendChild(frag);
     },
 
+    /** 手雷还能不能再拿一颗（每类有上限，总数 4） */
+    canCarryMoreGrenade(id) {
+      const e = this.entity;
+      if (!e) return false;
+      const cap = (WEAPONS.GRENADE_CAP && WEAPONS.GRENADE_CAP[id]) || 1;
+      if ((e.grenades[id] || 0) >= cap) return false;
+      const total = (e.grenades.he || 0) + (e.grenades.smoke || 0) + (e.grenades.flash || 0);
+      const maxTotal = (WEAPONS.GRENADE_CAP && WEAPONS.GRENADE_CAP.total) || 4;
+      return total < maxTotal;
+    },
+
     owns(id) {
       const e = this.entity;
       if (!e) return false;
@@ -151,7 +162,10 @@
         if (g.defuse && e.hasDefuse) return true;
         return false;
       }
-      if (w.cls === 'grenade') return (e.grenades[w.id] || 0) > 0;
+      if (w.cls === 'grenade') {
+        const cap = (WEAPONS.GRENADE_CAP && WEAPONS.GRENADE_CAP[w.id]) || 1;
+        return (e.grenades[w.id] || 0) >= cap;      // 到上限才算"买满"
+      }
       for (const k in e.weapons) if (e.weapons[k].id === id) return true;
       return false;
     },
@@ -193,14 +207,14 @@
           break;
         }
         case 4:
-          if ((e.grenades.he || 0) < 1 && this.moneyOf(e) >= WEAPONS.get('he').price) bought = this.buy('he');
-          if ((e.grenades.smoke || 0) < 1 && this.moneyOf(e) >= WEAPONS.get('smoke').price) bought = this.buy('smoke');
+          if (this.canCarryMoreGrenade('he') && this.moneyOf(e) >= WEAPONS.get('he').price) bought = this.buy('he');
+          if (this.canCarryMoreGrenade('smoke') && this.moneyOf(e) >= WEAPONS.get('smoke').price) bought = this.buy('smoke');
           break;
         case 5:
           if (team === 'CT' && !e.hasDefuse && this.moneyOf(e) >= WEAPONS.gear('defuse').price) bought = this.buy('defuse');
           break;
         case 6:
-          if ((e.grenades.flash || 0) < 1 && this.moneyOf(e) >= WEAPONS.get('flash').price) bought = this.buy('flash');
+          if (this.canCarryMoreGrenade('flash') && this.moneyOf(e) >= WEAPONS.get('flash').price) bought = this.buy('flash');
           break;
       }
       if (bought && global.Audio) Audio.play('buy');
@@ -260,6 +274,8 @@
       if (!e || !this.canBuy()) return false;
       const w = WEAPONS.get(id);
       if (w) {
+        // ⚠️ 手雷上限必须在扣钱**之前**判断，否则会白扣钱还买不到
+        if (w.cls === 'grenade' && !this.canCarryMoreGrenade(w.id)) return false;
         // 用 match.spendMoney / moneyOf：团队竞技下是无限金钱，不该真的扣钱
         if (!this.match || !this.match.spendMoney(e, w.price)) return false;
         if (w.cls === 'grenade') {

@@ -8,6 +8,9 @@
   /* 伤害倍率 */
   const HIT = { head: 4.0, chest: 1.0, stomach: 1.25, arm: 0.75, leg: 0.75 };
 
+  /* 投掷物上限（CS 规则：每类有限，总数 4） */
+  const GRENADE_CAP = { he: 1, smoke: 1, flash: 2, total: 4 };
+
   const W = {
     /* ---------------- 手枪 ---------------- */
     glock: {
@@ -167,10 +170,18 @@
     }
   ];
 
+  /* 分类顺序：前 4 个必须与购买期数字键一致（1 主武器 / 2 手枪 / 3 装备 / 4 投掷物）。
+   * 早期顺序是 pistol/smg/rifle/sniper/heavy/gear/grenade，
+   * 购买菜单里按 4 其实是「狙击枪」，再按 1 就买了 AWP ——
+   * 玩家以为在买手雷，结果主武器被顶掉。 */
+  const CAT_ORDER = ['rifle', 'pistol', 'gear', 'grenade', 'smg', 'sniper', 'heavy'];
+  CATEGORIES.sort(function (a, b) { return CAT_ORDER.indexOf(a.id) - CAT_ORDER.indexOf(b.id); });
+
   global.WEAPONS = {
     ALL: W,
     GEAR: GEAR,
     CATEGORIES: CATEGORIES,
+    GRENADE_CAP: GRENADE_CAP,
     HIT: HIT,
     get: function (id) { return W[id] || null; },
     gear: function (id) { return GEAR[id] || null; },
