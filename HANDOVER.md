@@ -727,6 +727,23 @@ npm run pack
 45. **护甲/头盔不能无条件清零**：`nextRound()` 里 `e.armor = 0; e.helmet = false;`
     写在统一重置段，存活玩家也会掉甲。要把护甲、头盔、手雷、拆弹器的丢失
     放到「阵亡分支」里，存活者保留剩余护甲数值。
+46. **「不弹暂停」≠「游戏继续」**：这是做这条需求时最容易搞错的地方。
+    浏览器在标签页隐藏 / 窗口被完全遮挡时会**彻底停掉 `requestAnimationFrame`**，
+    所以只去掉自动 `pause()` 是不够的 —— 主循环一步都不走，回来时像时间被抽走。
+    正确做法：把逻辑推进从 rAF 里抽成 `App.simulate(realDt, maxSteps)`，
+    页面隐藏时用**后台心跳**驱动它：
+    - Web Worker 里的 `setInterval(100ms)`（后台节流比主线程宽松）
+    - 主线程 `setInterval(250ms)` 兜底（Worker 被 CSP / file:// 拦掉时仍能跑）
+    - 两条通道都按「距上次 tick 的真实时间差」推进，同时触发也不会重复计时
+    - 心跳只跑逻辑不渲染，且 `maxSteps` 给大值（可能被节流到 1 秒才醒）
+    ⚠️ 三个必须配套处理的点：
+      ① 切出时 `clearInputState()` —— `keyup`/`mouseup` 收不到，回来人物会自己跑
+      ② 后台静音（`Audio.enabled = false` 并备份原值，回来还原，
+         注意测试静音模式下原值本来就是 false，不能硬置 true）
+      ③ `stopBgDriver()` 要 `terminate()` Worker + `revokeObjectURL` + `clearInterval`，
+         否则反复切出会累积定时器
+    验证方式：在页内把 `App.loop` 覆盖成空函数断开 rAF 链，再等 1.7 秒，
+    看 `match.time` 是否推进约 1.7 秒、Bot 是否移动（这才是真证据）。
 
 ---
 

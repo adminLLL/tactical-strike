@@ -27,6 +27,10 @@
     // ESC 关闭购买菜单后，浏览器会短暂拒绝 requestPointerLock。
     // 这段宽限期内忽略 pointerlockchange 的自动暂停，避免误弹暂停/退出菜单。
     pointerLockGraceUntil: 0,
+    // 后台驱动：网页隐藏时 rAF 会被浏览器完全停掉，游戏会冻结。
+    // 用 Worker 心跳 + setInterval 兜底继续推进逻辑（只算不回渲染）。
+    bgWorker: null, bgTimer: null, bgLast: 0, bgActive: false,
+    _audioWasEnabled: true,
 
     /* ============================================================
        启动
@@ -249,22 +253,16 @@
 
       // 页面隐藏/恢复：保持 playing 状态，回来后自动重新锁定指针
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) {
-          this.suppressAutoPause = true;      // 隐藏期间的 pointerlockchange 一律忽略
-          if (this.state === 'playing') this.hiddenWhilePlaying = true;
-        } else {
-          // 给浏览器一点时间稳定，再解除抑制并尝试重新锁定
-          setTimeout(() => {
-            this.suppressAutoPause = false;
-            if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) {
-              this.pointerLockGraceUntil = (global.performance ? performance.now() : Date.now()) + 600;
-              this.lockPointer();
-            }
-          }, 260);
-        }
+        // 隐藏 → 游戏继续（后台心跳推进）；可见 → 恢复音频与指针锁定
+        this.onVisibilityChange(!!document.hidden);
       });
       // 窗口失焦不算暂停（只影响指针锁定）
-      global.addEventListener('blur', () => { this.blurred = true; });
+      global.addEventListener('blur', () => {
+        this.blurred = true;
+        // Alt-Tab 走了以后 keyup/mouseup 收不到，必须清掉按键状态，
+        // 否则回来后人物会自己一直往前走
+        this.clearInputState();
+      });
       global.addEventListener('focus', () => {
         this.blurred = false;
         if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) this.lockPointer();
@@ -669,17 +667,142 @@
       }
 
       if (this.state === 'playing' && this.match) {
-        this.acc += dt;
-        let steps = 0;
-        while (this.acc >= this.fixed && steps < 5) {
-          this.step(this.fixed);
-          this.acc -= this.fixed;
-          steps++;
-        }
-        if (steps === 5) this.acc = 0;
-        this.render(dt);
+        this.simulate(dt, 5);
+        // 隐藏时不渲染（此时 rAF 本来也被浏览器停掉了，这里只是兜底）
+        if (!document.hidden) this.render(dt);
       } else if (this.match && this.state === 'paused') {
         this.render(dt);
+      }
+    },
+
+    /**
+     * 只推进游戏逻辑，不做渲染。
+     * 前台由 rAF 驱动（maxSteps 小，防"螺旋死亡"）；
+     * 后台由心跳驱动（maxSteps 大，因为可能被节流到 1 秒才醒一次）。
+     * @param {number} realDt 距上次推进的真实经过秒数
+     * @param {number} maxSteps 本次最多跑多少个定长步
+     * @returns {number} 实际推进的步数
+     */
+    simulate(realDt, maxSteps) {
+      if (this.state !== 'playing' || !this.match) return 0;
+      let dt = realDt;
+      if (!(dt > 0)) return 0;
+      if (dt > 20) dt = 20;              // 极端情况（休眠/长时间冻结）不一次性补太多
+      const limit = maxSteps || 5;
+      this.acc += dt;
+      let steps = 0;
+      while (this.acc >= this.fixed && steps < limit) {
+        this.step(this.fixed);
+        this.acc -= this.fixed;
+        steps++;
+      }
+      if (steps >= limit) this.acc = 0;
+      return steps;
+    },
+
+    /* ---------------- 后台驱动：隐藏页面时游戏继续 ---------------- */
+
+    /**
+     * 启动后台心跳。为什么需要它：
+     *   浏览器在标签页隐藏 / 窗口被完全遮挡时会**完全停止 requestAnimationFrame**，
+     *   光靠「不弹暂停菜单」是没用的 —— 逻辑一步都不会走，回来时像时间被抽走了。
+     * 这里用两条通道并存驱动：
+     *   1) Web Worker 里的 setInterval（后台节流比主线程宽松，颗粒更细）
+     *   2) 主线程 setInterval 兜底（Worker 被 CSP/文件协议拦掉时仍能跑）
+     * 两条通道都用「距上次 tick 的真实时间差」推进，因此同时触发也不会重复计时。
+     */
+    startBgDriver() {
+      if (this.bgActive) return;
+      this.bgActive = true;
+      const nowFn = () => (global.performance ? performance.now() : Date.now());
+      this.bgLast = nowFn();
+
+      const tick = () => {
+        const now = nowFn();
+        const dt = (now - this.bgLast) / 1000;
+        this.bgLast = now;
+        // 后台期间对局已经结束（退出/结算）→ 心跳自动收工，不要空转
+        if (this.state !== 'playing' || !this.match) { this.stopBgDriver(); return; }
+        // 后台推进不渲染，也不能吃输入残留：
+        // 切出去时按住的键收不到 keyup，必须清零，否则回来人物自己在跑
+        this.clearInputState();
+        this.simulate(dt, 1200);
+      };
+      this._bgTick = tick;
+
+      // 通道 1：Worker 心跳
+      try {
+        const src = 'var t=null;onmessage=function(e){' +
+          'if(e&&e.data==="start"){if(t)clearInterval(t);t=setInterval(function(){postMessage(1)},100);}' +
+          'else{if(t)clearInterval(t);t=null;}};';
+        const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+        const wk = new Worker(url);
+        wk.onmessage = tick;
+        wk.postMessage('start');
+        this.bgWorker = wk;
+        this._bgWorkerUrl = url;
+      } catch (err) {
+        this.bgWorker = null;
+      }
+
+      // 通道 2：主线程兜底心跳
+      this.bgTimer = setInterval(tick, 250);
+
+      // 后台静音：玩家不在看画面时不该突然传出枪声
+      if (global.Audio) {
+        this._audioWasEnabled = Audio.enabled !== false;
+        Audio.enabled = false;
+      }
+    },
+
+    stopBgDriver() {
+      if (!this.bgActive) return;
+      this.bgActive = false;
+      if (this.bgWorker) {
+        try { this.bgWorker.postMessage('stop'); this.bgWorker.terminate(); } catch (err) { }
+        this.bgWorker = null;
+      }
+      if (this._bgWorkerUrl) {
+        try { URL.revokeObjectURL(this._bgWorkerUrl); } catch (err) { }
+        this._bgWorkerUrl = null;
+      }
+      if (this.bgTimer) { clearInterval(this.bgTimer); this.bgTimer = null; }
+      // 恢复音频（测试静音模式下本来就该是关的，用备份值还原）
+      if (global.Audio && this._audioWasEnabled) Audio.enabled = true;
+      // 回前台后从"现在"重新计时，避免把后台那段时间再补一遍
+      this.bgLast = 0;
+      this.lastTime = (global.performance ? performance.now() : Date.now());
+      this.acc = 0;
+    },
+
+    /** 清空输入残留（切出画面时收不到 keyup / mouseup） */
+    clearInputState() {
+      for (const k in this.keys) this.keys[k] = false;
+      this.mouseDX = 0; this.mouseDY = 0;
+      this.mouseDown = false;
+      this.rightDown = false;
+      this.prevMouseDown = false;
+      this.toggleScoreboard = false;
+    },
+
+    /** 页面显示/隐藏的统一处理（抽成方法便于测试） */
+    onVisibilityChange(hidden) {
+      if (hidden) {
+        this.suppressAutoPause = true;
+        this.clearInputState();
+        if (this.state === 'playing') {
+          this.hiddenWhilePlaying = true;
+          this.startBgDriver();          // 隐藏期间游戏继续跑
+        }
+      } else {
+        this.stopBgDriver();
+        setTimeout(() => {
+          this.suppressAutoPause = false;
+          if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) {
+            this.pointerLockGraceUntil = (global.performance ? performance.now() : Date.now()) + 600;
+            this.lockPointer();
+          }
+        }, 260);
       }
     },
 

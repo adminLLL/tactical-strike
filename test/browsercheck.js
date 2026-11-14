@@ -1223,6 +1223,80 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  购买期数字键/Ctrl 屏蔽: ' + buyKeyTest);
 
+  // 10) 切出画面游戏继续：断开 rAF 后仅靠后台心跳推进逻辑
+  const bgSetup = await evaluate(`(function(){
+    try {
+      var map = MAPS.get('dust_rush');
+      var mm = new Match(map, {mode:'tdm', killTarget:60, respawnDelay:5});
+      mm.setMap(map); mm.addLocal('T','玩家');
+      for (var i=0;i<3;i++) mm.addBot(i%2?'CT':'T','b'+i);
+      mm.startMatch();
+      window.__bgSaved = {match: App.match, state: App.state, loop: App.loop};
+      App.match = mm; App.state = 'playing';
+      // 断开 rAF 链：原 loop 内部才会排下一帧，覆盖后链就断了
+      App.loop = function(){};
+      window.__bgT0 = mm.time;
+      window.__bgAmmo = mm.local.weapons[1] ? mm.local.weapons[1].ammo : -1;
+      return 'rAF 已断开, t0=' + mm.time.toFixed(2);
+    } catch (err) { return 'ERR: ' + err.message; }
+  })()`);
+  console.log('  ' + bgSetup);
+
+  const drvState = await evaluate(`(function(){
+    App.onVisibilityChange(true);            // 模拟切出画面
+    return 'active=' + App.bgActive + ' timer=' + !!App.bgTimer + ' worker=' + !!App.bgWorker +
+      ' audioMuted=' + (Audio.enabled === false);
+  })()`);
+  console.log('  后台驱动通道: ' + drvState);
+
+  await sleep(1700);                          // 真实等待 1.7 秒
+
+  const bgProgress = await evaluate(`(function(){
+    try {
+      var mm = App.match;
+      var gained = mm.time - window.__bgT0;
+      var botsMoved = mm.entities.filter(function(x){ return x.isBot; })
+        .some(function(b){ return Math.abs(b.pos[0]) + Math.abs(b.pos[2]) > 0.01; });
+      App.onVisibilityChange(false);          // 恢复
+      App.suppressAutoPause = false;
+      App.loop = window.__bgSaved.loop;
+      App.lastTime = performance.now();
+      requestAnimationFrame(function(t){ App.loop(t); });
+      return {
+        gained: +gained.toFixed(2),
+        steps: Math.round(gained * 60),
+        botsMoved: botsMoved,
+        driverStopped: !App.bgActive && !App.bgTimer,
+        audioRestored: !!Audio.enabled,
+        ok: gained > 1.2 && gained < 2.4
+      };
+    } catch (err) { return {err: err.message}; }
+  })()`);
+  console.log('  切出画面游戏继续（断开 rAF，真实等待 1.7s）: ' + JSON.stringify(bgProgress));
+
+  // 反复切出/切回 3 轮：驱动不能重复创建、不能残留（防定时器泄漏）
+  const bgFlap = await evaluate(`(function(){
+    try {
+      var out = [];
+      for (var i = 0; i < 3; i++) {
+        App.onVisibilityChange(true);
+        var on = {on: App.bgActive, timer: !!App.bgTimer, worker: !!App.bgWorker};
+        App.onVisibilityChange(false);
+        var off = {on: App.bgActive, timer: !!App.bgTimer, worker: !!App.bgWorker};
+        out.push('#' + (i+1) + ' 进=' + (on.on && on.timer) + '/出=' + (!off.on && !off.timer));
+      }
+      App.suppressAutoPause = false;
+      return out.join(' ') + ' | 无残留=' + (!App.bgActive && !App.bgTimer && !App.bgWorker);
+    } catch (err) { return 'ERR: ' + err.message; }
+  })()`);
+  console.log('  反复切出/切回: ' + bgFlap);
+
+  // 恢复原 match
+  await evaluate(`(function(){
+    App.match = window.__bgSaved.match;
+    App.state = window.__bgSaved.state;
+  })()`);
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });
