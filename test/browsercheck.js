@@ -1297,6 +1297,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     App.state = window.__bgSaved.state;
   })()`);
 
+  // 11) C4 规则：安放后 T 全灭不判 CT 胜，必须拆包
+  const c4Test = await evaluate(`(function(){
+    try {
+      var map = MAPS.get('dust_rush');
+      var mm = new Match(map, {mode:'bomb', maxRounds:16});
+      mm.setMap(map); mm.addLocal('T','玩家'); mm.addBot('CT','b');
+      mm.startMatch();
+      mm.phase = 'live'; mm.phaseTimer = 115;
+      mm.bomb.planted = true; mm.bomb.timer = 40;
+      mm.bomb.pos = mm.local.pos.slice();
+      // T 全灭
+      mm.entities.filter(function(x){return x.team==='T';}).forEach(function(e){ e.alive=false; });
+      mm.checkWinConditions();
+      var a = 'T全灭→phase=' + mm.phase + ' CT=' + mm.score.CT + ' timer=' + mm.bomb.timer.toFixed(0);
+      // T 全灭后观战列表应回退到敌方（能看着 CT 来拆包），而不是空列表
+      var mates = App.spectateMates(mm, mm.local);
+      var isEnemy = App.isSpectatingEnemy(mm, mm.local);
+      a += ' | 观战列表=' + mates.length + '（' + mates.map(function(x){return x.team+':'+x.name;}).join(',') + '）' +
+           ' 敌方=' + isEnemy;
+      // CT 再全灭 → 无人能拆，T 立即胜
+      mm.entities.forEach(function(e){ if (e.team==='CT') e.alive=false; });
+      mm.checkWinConditions();
+      var b = 'CT全灭→phase=' + mm.phase + ' T=' + mm.score.T;
+      return a + ' | ' + b;
+    } catch (err) { return 'ERR: ' + err.message; }
+  })()`);
+  console.log('  C4 安放后 T 全灭: ' + c4Test);
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });

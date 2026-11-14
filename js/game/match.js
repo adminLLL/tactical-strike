@@ -372,11 +372,14 @@
     let win = 3250, lose = lossBase;
 
     if (winner === 'T') {
-      if (bombPlanted && /引爆|C4|爆炸/.test(reason || '')) win = 3500;   // 炸弹爆炸胜
+      // CS2：炸弹一旦安放，T 方以**任何方式**赢下回合都是 $3500
+      // （爆炸 / 安放后消灭全部 CT），因为目标已经完成
+      if (bombPlanted) win = 3500;
       if (/拆弹|被拆/.test(reason || '')) lose = 1900;                    // CT 拆弹赢时 T 的补偿
     } else {
       if (/拆弹|拆除/.test(reason || '')) win = 3500;                      // CT 拆弹胜
-      if (bombPlanted && /引爆|C4|爆炸/.test(reason || '')) lose = 1900;    // 炸弹爆炸时 CT 的补偿
+      // 炸弹安放后 CT 输掉回合（爆炸 / 被全歼）→ 补偿 $1900
+      if (bombPlanted) lose = 1900;
     }
 
     // T 到时间没下包 → 存活的 T 收入为 0
@@ -989,12 +992,21 @@
     const aliveCT = this.teams.CT.filter(e => e.alive);
     if (this.bomb.exploded) return;
     if (this.bomb.defused) return;
-    if (!aliveT.length && !aliveCT.length) return;
+    // ⚠️ 这里不能因为「双方都全灭」就提前 return ——
+    //    未安放时同归于尽必须判 CT 胜，否则对局会永久僵住。
     if (this.bomb.planted) {
-      // ⚠️ 安放之后不能只判 T 全灭就 return：
-      //    如果 CT 全灭，T 方应该在**当下**直接获胜，而不是干等 C4 爆炸。
-      if (!aliveT.length) this.endRound('CT', 'T 方全部阵亡');
-      else if (!aliveCT.length) this.endRound('T', 'CT 方全部阵亡');
+      // ⚠️ CS 核心规则：**C4 一旦安放，T 方全灭不等于 CT 获胜。**
+      //    炸弹还在倒计时，CT 必须真正把它拆掉才算赢；若炸了则 T 胜
+      //    （哪怕 T 一个人都不剩）。
+      //    早期版本写了 `if (!aliveT.length) endRound('CT')` ——
+      //    于是 T 刚下完包就被团灭时 CT 立刻获胜，玩家根本没机会去拆包。
+      if (!aliveCT.length) this.endRound('T', 'CT 方全部阵亡 · 无人拆弹');
+      // T 全灭但炸弹已安放：什么都不做，交给 C4 倒计时（爆炸=T 胜，拆掉=CT 胜）
+      return;
+    }
+    // 未安放：双方全灭 → T 没完成目标，判 CT 胜（不能 return，否则对局永久僵住）
+    if (!aliveT.length && !aliveCT.length) {
+      this.endRound('CT', '双方全部阵亡 · T 未能完成目标');
       return;
     }
     if (!aliveCT.length) this.endRound('T', 'CT 方全部阵亡');

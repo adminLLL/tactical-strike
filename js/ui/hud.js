@@ -63,7 +63,8 @@
       const app = global.App;
       const mates = app && app.spectateMates ? app.spectateMates(match, local) : [];
       const specName = mates.length && app.specIndex < mates.length ? mates[app.specIndex].name : null;
-      this.updateSpectate(match, local, specName);
+      const specEnemy = !!(app && app.isSpectatingEnemy && app.isSpectatingEnemy(match, local));
+      this.updateSpectate(match, local, specName, specEnemy);
       // 击杀信息卡自动隐藏
       if (this.killCardTimer > 0) {
         this.killCardTimer -= dt;
@@ -156,16 +157,19 @@
       if (cs) cs.classList.toggle('scoped', on);
     },
 
-    /** 爆破模式阵亡：显示当前第一人称观战的队友与切换提示 */
-    updateSpectate(match, local, name) {
+    /** 爆破模式阵亡：显示当前第一人称观战对象与切换提示 */
+    updateSpectate(match, local, name, isEnemy) {
       const el = this.el['spectate-info'];
       if (!el) return;
       const show = !!local && !local.alive && match.mode !== 'tdm';
       el.classList.toggle('hidden', !show);
       if (show) {
-        el.innerHTML = name
-          ? '观战 <b>' + name + '</b> · 左键 / 右键切换队友视角'
-          : '己方已全部阵亡';
+        if (name) {
+          el.innerHTML = (isEnemy ? '观战 <b>' + name + '</b>（敌方）' : '观战 <b>' + name + '</b>') +
+            ' · 左键 / 右键切换视角';
+        } else {
+          el.innerHTML = '已全部阵亡 · 等待回合结束';
+        }
       }
     },
 

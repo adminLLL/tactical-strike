@@ -1066,6 +1066,45 @@ console.log('\n=== 10. 局域网接口 ===');
     check('C4 安放后 CT 全灭立即判 T 胜', cm.phase === 'end' && cm.score.T === 1,
       cm.phase + ' T=' + cm.score.T);
 
+    // C4 核心规则：安放后 **T 全灭 ≠ CT 获胜**，必须拆包才赢
+    {
+      const pm = new Match(wmap, { mode: 'bomb', maxRounds: 16 });
+      pm.setMap(wmap); pm.addLocal('T', 'p'); pm.addBot('CT', 'b'); pm.startMatch();
+      pm.phase = 'live'; pm.phaseTimer = 115;
+      pm.bomb.planted = true; pm.bomb.timer = 40;
+      pm.bomb.pos = pm.local.pos.slice();
+      pm.entities.filter(x => x.team === 'T').forEach(e => { e.alive = false; });
+      pm.checkWinConditions();
+      check('C4 安放后 T 全灭不判 CT 胜（回合继续）',
+        pm.phase === 'live' && pm.score.CT === 0,
+        'phase=' + pm.phase + ' CT=' + pm.score.CT);
+      check('C4 安放后 T 全灭仍保留炸弹倒计时', pm.bomb.planted && pm.bomb.timer > 0,
+        pm.bomb.timer.toFixed(1) + 's');
+
+      // 拆包成功才是 CT 胜
+      const ctE = pm.entities.find(x => x.team === 'CT');
+      ctE.alive = true; ctE.onGround = true;
+      ctE.pos[0] = pm.bomb.pos[0] + 0.4; ctE.pos[1] = pm.bomb.pos[1]; ctE.pos[2] = pm.bomb.pos[2];
+      const pin = { f: 0, r: 0, jump: false, crouch: false, walk: false,
+        fire: false, firePressed: false, use: true, yaw: 0, pitch: 0 };
+      let f2 = 0;
+      while (f2 < 60 * 15 && pm.phase === 'live') {
+        ctE.pos[0] = pm.bomb.pos[0] + 0.4; ctE.pos[2] = pm.bomb.pos[2]; ctE.onGround = true;
+        pm.update(1 / 60, pin); f2++;
+      }
+      check('拆掉炸弹后 CT 获胜', pm.phase === 'end' && pm.score.CT === 1,
+        'phase=' + pm.phase + ' CT=' + pm.score.CT);
+
+      // 未安放时双方全灭 → CT 胜（不能僵住）
+      const dm = new Match(wmap, { mode: 'bomb', maxRounds: 16 });
+      dm.setMap(wmap); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
+      dm.phase = 'live'; dm.bomb.planted = false;
+      dm.entities.forEach(e => { e.alive = false; });
+      dm.checkWinConditions();
+      check('未安放且双方全灭 → 判 CT 胜（不会僵住）',
+        dm.phase === 'end' && dm.score.CT === 1, 'phase=' + dm.phase + ' CT=' + dm.score.CT);
+    }
+
     // 购买菜单：分类编号对齐 + 手雷上限
     {
       const gp = new Match(wmap, { mode: 'bomb', maxRounds: 16 });

@@ -1066,7 +1066,19 @@
     /** 阵亡观战：己方存活队友列表（左右键循环切换） */
     spectateMates(m, local) {
       if (!local || !m) return [];
-      return m.teams[local.team].filter(e => e.alive && e !== local);
+      const mine = (m.teams[local.team] || []).filter(e => e.alive && e !== local);
+      if (mine.length) return mine;
+      // 己方全灭（典型场景：C4 已安放、T 队被打光，回合仍在等炸弹倒计时）：
+      // 退而观战敌方存活玩家。否则会掉进「自由视角」，
+      // 而自由视角的起点是 spec.pos（可能还在地图原点），玩家会以为游戏卡住。
+      return m.entities.filter(e => e.alive && e !== local);
+    },
+
+    /** 当前观战对象是否为敌方（用于 HUD 文案） */
+    isSpectatingEnemy(m, local) {
+      if (!m || !local) return false;
+      const mates = m.teams[local.team].filter(e => e.alive && e !== local);
+      return mates.length === 0;
     },
 
     cycleSpectate(dir) {
