@@ -1196,6 +1196,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       ' cats=' + WEAPONS.CATEGORIES.map(function(c){return c.id;}).join('>');
   })()`);
   console.log('  Tab 长按/分类顺序: ' + tabTest);
+  const catOk = /cats=pistol>smg>rifle>sniper>heavy>gear>grenade/.test(String(tabTest));
+  console.log('  分类顺序（手枪/冲锋枪/步枪/狙击/重型/装备/投掷物）: ' + (catOk ? '✅' : '❌'));
 
   // 9) 购买阶段数字键只切枪、不乱买；Ctrl 组合键被吞掉
   const buyKeyTest = await evaluate(`(function(){

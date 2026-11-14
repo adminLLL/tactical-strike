@@ -378,31 +378,30 @@ console.log('\n=== 9. 两级数字快捷购买 (B-1-1) ===');
   check('菜单已打开', bm.open === true);
   check('初始为待选分类状态', bm.keyState === 'idle');
 
-  // 分类顺序：1 步枪 / 2 手枪 / 3 装备 / 4 投掷物 / 5 冲锋枪 / 6 狙击 / 7 重型
-  // （与购买期数字键 1 主武器 / 2 手枪 / 3 装备 / 4 手雷 对齐）
-  // B → 2 → 1 ＝ 格洛克 17
-  bm.handleHotkey(2);
-  check('按 2 选中「手枪」分类', bm.category === 'pistol' && bm.keyState === 'cat', bm.category + '/' + bm.keyState);
+  // 分类顺序：1 手枪 / 2 冲锋枪 / 3 步枪 / 4 狙击 / 5 重型 / 6 装备 / 7 投掷物
+  // B → 1 → 1 ＝ 格洛克 17
+  bm.handleHotkey(1);
+  check('按 1 选中「手枪」分类', bm.category === 'pistol' && bm.keyState === 'cat', bm.category + '/' + bm.keyState);
   const money0 = e.money;
   bm.handleHotkey(1);
   check('再按 1 买到格洛克 17', e.weapons[2] && e.weapons[2].id === 'glock', e.weapons[2] && e.weapons[2].id);
   check('购买后扣钱', e.money < money0, money0 + '→' + e.money);
   check('购买后回到待选分类状态', bm.keyState === 'idle');
 
-  // B → 1 → 2/3 ＝ AK-47 / M4A4（步枪分类：1 Galil / 2 AK-47 / 3 M4A4）
+  // B → 3 → 2/3 ＝ AK-47 / M4A4（步枪分类：1 Galil / 2 AK-47 / 3 M4A4）
   e.money = 9000;
-  bm.handleHotkey(1);
-  check('按 1 选中「步枪」分类', bm.category === 'rifle', bm.category);
+  bm.handleHotkey(3);
+  check('按 3 选中「步枪」分类', bm.category === 'rifle', bm.category);
   bm.handleHotkey(2);
   check('步枪分类按 2 买到 AK-47', e.weapons[1] && e.weapons[1].id === 'ak47', e.weapons[1] && e.weapons[1].id);
-  bm.handleHotkey(1);
+  bm.handleHotkey(3);
   bm.handleHotkey(3);
   check('步枪分类按 3 买到 M4A4', e.weapons[1] && e.weapons[1].id === 'm4', e.weapons[1] && e.weapons[1].id);
 
-  // B → 3 → 1 ＝ 防弹衣（装备分类第 1 项）
+  // B → 6 → 1 ＝ 防弹衣（装备分类第 1 项）
   e.money = 2000;
-  bm.handleHotkey(3);
-  check('按 3 选中「装备」分类', bm.category === 'gear', bm.category);
+  bm.handleHotkey(6);
+  check('按 6 选中「装备」分类', bm.category === 'gear', bm.category);
   bm.handleHotkey(1);
   check('再按 1 买到防弹衣', e.armor === 100, e.armor);
 
@@ -1075,18 +1074,18 @@ console.log('\n=== 10. 局域网接口 ===');
       BUYMENU.setContext(ge, gp);
       BUYMENU.resetKeys();
 
-      check('分类编号与购买键一致（4 = 投掷物）',
-        WEAPONS.CATEGORIES[3] && WEAPONS.CATEGORIES[3].id === 'grenade',
+      check('分类顺序：手枪/冲锋枪/步枪/狙击/重型/装备/投掷物',
+        WEAPONS.CATEGORIES.map(c => c.id).join('>') === 'pistol>smg>rifle>sniper>heavy>gear>grenade',
         WEAPONS.CATEGORIES.map(c => c.id).join('>'));
 
       BUYMENU.buy('ak47');
       const gunBefore = ge.weapons[1] && ge.weapons[1].id;
-      // 模拟真实误操作：菜单里按 4（以为买手雷）再按 1
-      BUYMENU.handleHotkey(4);
+      // 菜单里按 7（投掷物）再按 1 = 买 HE
+      BUYMENU.handleHotkey(7);
       BUYMENU.handleHotkey(1);
       check('菜单买手雷不会顶掉主武器', ge.weapons[1] && ge.weapons[1].id === gunBefore,
         gunBefore + ' → ' + (ge.weapons[1] && ge.weapons[1].id));
-      check('菜单 4→1 买到的确实是 HE', (ge.grenades.he || 0) === 1, ge.grenades.he);
+      check('菜单 7→1 买到的确实是 HE', (ge.grenades.he || 0) === 1, ge.grenades.he);
 
       let extra = 0;
       for (let i = 0; i < 5; i++) if (BUYMENU.buy('he')) extra++;
@@ -1099,6 +1098,38 @@ console.log('\n=== 10. 局域网接口 ===');
       const cash = ge.money;
       BUYMENU.buy('he');
       check('买满后再买不白扣钱', ge.money === cash, cash + ' → ' + ge.money);
+    }
+
+    // 跨回合保留：存活者保留枪 / 护甲 / 手雷 / 拆弹器；阵亡者全丢但保留金钱
+    {
+      const rk = new Match(wmap, { mode: 'bomb', maxRounds: 16 });
+      rk.setMap(wmap); rk.addLocal('T', '留'); rk.addBot('CT', 'b'); rk.startMatch();
+      const ke = rk.local;
+      ke.weapons[1] = { id: 'awp', ammo: 7, reserve: 20, mods: null };
+      ke.grenades = { he: 1, smoke: 1, flash: 1 };
+      ke.weapons[4] = { id: 'he', ammo: 0, reserve: 0 };
+      ke.armor = 63; ke.helmet = true; ke.hasDefuse = true; ke.alive = true; ke.money = 9000;
+      rk.endRound('T', '全歼 CT'); rk.phaseTimer = 0; rk.nextRound();
+      check('存活后仍持有 AWP', ke.weapons[1] && ke.weapons[1].id === 'awp',
+        ke.weapons[1] && ke.weapons[1].id);
+      check('存活后备弹不重置', ke.weapons[1] && ke.weapons[1].reserve === 20,
+        ke.weapons[1] && ke.weapons[1].reserve);
+      check('存活后剩余护甲保留', ke.armor === 63 && ke.helmet === true,
+        ke.armor + ' / ' + ke.helmet);
+      check('存活后手雷保留', ke.grenades.he === 1 && ke.grenades.smoke === 1,
+        JSON.stringify(ke.grenades));
+      check('存活后拆弹器保留', ke.hasDefuse === true);
+
+      ke.alive = false;           // 下一回合阵亡
+      rk.endRound('CT', 'T 方全部阵亡'); rk.phaseTimer = 0;
+      const cashBefore = ke.money;
+      rk.nextRound();
+      check('阵亡后主武器丢失（只剩手枪）', !ke.weapons[1] && ke.weapons[2],
+        ke.weapons[2] && ke.weapons[2].id);
+      check('阵亡后护甲清零', ke.armor === 0 && ke.helmet === false, ke.armor);
+      check('阵亡后手雷清零', ke.grenades.he === 0 && ke.grenades.flash === 0,
+        JSON.stringify(ke.grenades));
+      check('阵亡后金钱仍保留', ke.money >= cashBefore, cashBefore + ' → ' + ke.money);
     }
 
     // 半场换边：阵营 + 比分一起换

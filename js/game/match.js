@@ -288,7 +288,7 @@
         const sp = spawns[i % spawns.length];
         e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[1];
         e.vel[0] = e.vel[1] = e.vel[2] = 0;
-        e.health = 100; e.armor = 0; e.helmet = false;
+        e.health = 100;
         e.alive = true; e.deadTime = 0;
         // T 在南面向北(yaw=0)，CT 在北面向南(yaw=PI)
         e.yaw = team === 'T' ? 0 : Math.PI;
@@ -297,17 +297,23 @@
         e.fireTimer = 0; e.reloading = 0; e.deployTimer = 0;
         e.scoped = false; e.zoom = 1; e.flash = 0;
         e.damagedBy = new Map();
-        e.hasBomb = false; e.hasDefuse = false;
-        // 存活保留装备，死亡丢失
+        e.hasBomb = false;
+        // 存活保留装备，死亡丢失（keepLoadout 由 endRound 按存活状态写入）
         // ⚠️ CS2 规则：**金钱永不重置**（死亡只是丢装备，钱照样带到下回合）。
         //    早期版本在这里写了 e.money = 800 —— 导致「每回合钱都会重置」，
         //    赢了 3250 下回合又被打回 800，连败补偿也永远看不到。
-        if (!e.keepLoadout) {
+        const kept = !!e.keepLoadout;
+        if (!kept) {
           e.resetLoadout();
+          // 阵亡：护甲 / 头盔 / 拆弹器 / 手雷全部丢失
+          e.armor = 0; e.helmet = false;
+          e.hasDefuse = false;
+          e.grenades = { he: 0, smoke: 0, flash: 0 };
           // 默认手枪（CS 规则：出生即持有）
           const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
           if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
         }
+        // 存活：武器 / 剩余护甲 / 头盔 / 拆弹器 / 手雷全部带到下一回合
         e.keepLoadout = false;
         // 补发装备后立刻切到最有利的武器（此处 Bot 至少该拿手枪，不该停在匕首）
         if (e.isBot) e.selectBestWeapon();
@@ -383,6 +389,10 @@
     this.phase = PHASE.end;
     this.phaseTimer = 5.5;
     this.score[winner]++;
+    // ⚠️ 必须在这里记录"谁能保留装备"：nextRound 会统一重置实体，
+    //    早期从没把 keepLoadout 置 true，导致**每回合所有人的枪都被刷掉**
+    //    （买了 AWP 下一回合直接没了）。
+    for (const e of this.entities) e.keepLoadout = !!e.alive;
     this.lossStreak[winner] = 0;
     this.lossStreak[winner === 'T' ? 'CT' : 'T'] = Math.min(5, this.lossStreak[winner === 'T' ? 'CT' : 'T'] + 1);
 

@@ -720,6 +720,13 @@ npm run pack
     Ctrl+S（保存）等。`keydown` 里对 `ctrlKey/metaKey` 组合统一 preventDefault
     （输入框内除外）；Ctrl+W 拦不住，用 `beforeunload` 二次确认兜底，
     全屏时再调 `navigator.keyboard.lock()`（Keyboard Lock API）。
+44. **`keepLoadout` 从来没人置 true**：`nextRound()` 里写的是
+    「`if (!e.keepLoadout) 重置装备`」，但全项目只有把它置 false 的地方，
+    于是**每个回合所有人的枪都被刷掉**（买了 AWP 下一回合直接消失）。
+    正确做法：`endRound()` 里按存活状态写 `e.keepLoadout = !!e.alive`。
+45. **护甲/头盔不能无条件清零**：`nextRound()` 里 `e.armor = 0; e.helmet = false;`
+    写在统一重置段，存活玩家也会掉甲。要把护甲、头盔、手雷、拆弹器的丢失
+    放到「阵亡分支」里，存活者保留剩余护甲数值。
 
 ---
 

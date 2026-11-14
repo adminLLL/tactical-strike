@@ -170,13 +170,9 @@
     }
   ];
 
-  /* 分类顺序：前 4 个必须与购买期数字键一致（1 主武器 / 2 手枪 / 3 装备 / 4 投掷物）。
-   * 早期顺序是 pistol/smg/rifle/sniper/heavy/gear/grenade，
-   * 购买菜单里按 4 其实是「狙击枪」，再按 1 就买了 AWP ——
-   * 玩家以为在买手雷，结果主武器被顶掉。 */
-  const CAT_ORDER = ['rifle', 'pistol', 'gear', 'grenade', 'smg', 'sniper', 'heavy'];
-  CATEGORIES.sort(function (a, b) { return CAT_ORDER.indexOf(a.id) - CAT_ORDER.indexOf(b.id); });
-
+  /* 分类顺序：手枪 / 冲锋枪 / 步枪 / 狙击枪 / 重型 / 装备 / 投掷物
+   * （数字键现在只切武器，不再在购买阶段"快速购买"，
+   *   所以菜单分类编号不会被误当作购买键 —— 不会再出现"想买手雷却买了 AWP"） */
   global.WEAPONS = {
     ALL: W,
     GEAR: GEAR,
