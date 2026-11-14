@@ -268,16 +268,25 @@ console.log('\n=== 5. 炸弹流程 ===');
   const t = m.addBot('T', '安放者');
   const site = map.sites[0];
   t.pos = [site.pos[0], 0, site.pos[2]];
-  t.hasBomb = true;
-  m.bomb.carrier = t;
+  m.setBombCarrier(t, true);        // 给炸弹 = hasBomb + 占住 7 号槽
   m.phase = 'live';
-  t.wish.use = true;
-  for (let i = 0; i < 60 * 4; i++) {
+
+  // ① 没把 C4 拿在手上（切回刀）→ 按住 E 也不该推进度
+  t.slot = 3;
+  for (let i = 0; i < 40; i++) { t.wish.use = true; m.updateBombInteraction(t, dt); }
+  check('C4 没拿在手上时无法安放', m.bomb.planted === false && m.bomb.plantProgress === 0,
+    'planted=' + m.bomb.planted + ' progress=' + m.bomb.plantProgress);
+
+  // ② 按 7 把 C4 拿出来 → 正常安放
+  t.slot = 7;
+  for (let i = 0; i < 60 * 5; i++) {
     t.wish.use = true;
     m.updateBombInteraction(t, dt);
     if (m.bomb.planted) break;
   }
   check('炸弹成功安放', m.bomb.planted === true);
+  check('安放后交出 C4（hasBomb 清空 + 7 号槽移除）',
+    t.hasBomb === false && !t.weapons[7], t.hasBomb + '/' + !!t.weapons[7]);
   check('炸弹倒计时已启动', m.bomb.timer > 30, m.bomb.timer);
 
   const ct = m.addBot('CT', '拆弹者');
@@ -394,9 +403,18 @@ console.log('\n=== 9. 两级数字快捷购买 (B-1-1) ===');
   check('按 3 选中「步枪」分类', bm.category === 'rifle', bm.category);
   bm.handleHotkey(2);
   check('步枪分类按 2 买到 AK-47', e.weapons[1] && e.weapons[1].id === 'ak47', e.weapons[1] && e.weapons[1].id);
+  // M4A4 是 CT 专属：T 方点了必须买不到（武器栏仍停在 AK）
   bm.handleHotkey(3);
   bm.handleHotkey(3);
-  check('步枪分类按 3 买到 M4A4', e.weapons[1] && e.weapons[1].id === 'm4', e.weapons[1] && e.weapons[1].id);
+  check('T 方买不到 M4A4（阵营限制）', e.weapons[1] && e.weapons[1].id === 'ak47', e.weapons[1] && e.weapons[1].id);
+  // CT 方可以买 M4A4
+  const eCT = m.addLocal('CT', '反恐');
+  eCT.money = 9000;
+  bm.setContext(eCT, m);
+  bm.handleHotkey(3);
+  bm.handleHotkey(3);
+  check('CT 方按 3 买到 M4A4', eCT.weapons[1] && eCT.weapons[1].id === 'm4', eCT.weapons[1] && eCT.weapons[1].id);
+  bm.setContext(e, m);
 
   // B → 6 → 1 ＝ 防弹衣（装备分类第 1 项）
   e.money = 2000;
@@ -1190,6 +1208,102 @@ console.log('\n=== 10. 局域网接口 ===');
     check('Bot 视角误差是持久偏移（不是每帧随机）',
       'aimOffYaw' in bot2.bot && 'aimOffTargetYaw' in bot2.bot);
     check('Bot 弹药打光会自动补枪（botBuy 判空匣）', typeof bm2.botBuy === 'function');
+  }
+
+  console.log('\n=== 12. C4 掉落 / 拾取 / 随机出生 / 换边手枪局 ===');
+  {
+    const map = MAPS[0];
+    const m = new Match(map, { maxRounds: 16 });   // 16 回合：前 6 次重置不会触发换边
+    m.setMap(map);
+    const holder = m.addLocal('T', '携带者');
+    const mate = m.addBot('T', '队友');
+    m.addBot('CT', '对手');                        // 两队都有人，换位才有意义
+    m.startMatch();
+
+    // --- 携带者阵亡 → C4 掉在地上 ---
+    // ⚠️ 真实流程是 applyDamage 先把 alive 置 false，再回调 onKill；
+    //    这里手动补上 alive=false，否则"尸体"还会把炸弹捡回去。
+    //    另外先把开局随机发的炸弹清掉，让这个用例只测"阵亡掉落"这一条路径。
+    for (const e2 of m.teams.T) m.setBombCarrier(e2, false);
+    m.setBombCarrier(holder, true);
+    holder.pos = [3, 0, 5];
+    holder.health = 0;
+    holder.alive = false;
+    m.onKill(holder, mate, 'chest', null);
+    check('携带者阵亡后 C4 掉在地上', m.bomb.dropped === true && !!m.bomb.pos,
+      m.bomb.dropped + '/' + JSON.stringify(m.bomb.pos));
+
+    // --- 其他 T 走过去自动拾取 ---
+    mate.pos = [3.4, 0, 5.2];
+    m.updateBombDrop();
+    check('其他 T 走近后拾取 C4', mate.hasBomb === true && !!mate.weapons[7],
+      mate.hasBomb + '/' + !!mate.weapons[7]);
+    check('拾取后掉落状态清除', m.bomb.dropped === false);
+    check('拿到 C4 后按 7 能切出来', mate.switchSlot(7) === true && mate.slot === 7);
+
+    // --- 随机出生：连着重置多次，站位排布不应该每次一样 ---
+    const layouts = new Set();
+    for (let i = 0; i < 6; i++) {
+      m.nextRound();
+      layouts.add(m.teams.T.map(e => e.pos[0].toFixed(2) + ',' + e.pos[2].toFixed(2)).join('|'));
+    }
+    check('每回合出生站位随机（6 次至少 5 种排布）', layouts.size >= 5, layouts.size + ' 种');
+
+    // --- 换边 = 手枪局：武器 / 护甲 / 拆弹器 / 手雷清空，金钱回 $800 ---
+    const m2 = new Match(map, { maxRounds: 4 });
+    m2.setMap(map);
+    const p = m2.addLocal('T', '换边者');
+    const q = m2.addBot('CT', '对位');
+    m2.startMatch();
+    p.money = 9000; p.armor = 100; p.helmet = true; p.hasDefuse = true;
+    p.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90 };
+    p.grenades.he = 1;
+    p.keepLoadout = true;                       // 就算上一回合活得很好也要清
+    m2.round = Math.floor(4 / 2);               // 下一次 nextRound 正好触发换边
+    m2.nextRound();
+    check('换边后金钱重置为 800', p.money === 800, p.money);
+    check('换边后只剩默认手枪', !p.weapons[1] && p.weapons[2] && p.weapons[2].id === 'usp',
+      Object.keys(p.weapons).join('/'));
+    check('换边后护甲 / 拆弹器 / 手雷清空',
+      p.armor === 0 && !p.hasDefuse && !(p.grenades.he > 0),
+      p.armor + '/' + p.hasDefuse + '/' + p.grenades.he);
+    check('换边后阵营已互换', p.team === 'CT' && q.team === 'T', p.team + '/' + q.team);
+
+    // --- 阵营专属购买限制 ---
+    const W = window.WEAPONS;
+    check('AK-47 标记为 T 专属', W.get('ak47').team === 'T');
+    check('M4A4 标记为 CT 专属', W.get('m4').team === 'CT');
+    check('拆弹器标记为 CT 专属', W.gear('defuse').team === 'CT');
+  }
+
+  console.log('\n=== 13. 多人同时拆弹不互相抢进度 ===');
+  {
+    const map = MAPS[0];
+    const m = new Match(map, { maxRounds: 16 });
+    m.setMap(map);
+    const a = m.addLocal('CT', '玩家');
+    const b = m.addBot('CT', '队友甲');
+    const c = m.addBot('CT', '队友乙');
+    m.addBot('T', '包匪');
+    m.startMatch();
+    m.phase = 'live';
+    const bx = 3, bz = -24;
+    [a, b, c].forEach((e, i) => {
+      e.pos = [bx + 0.35 * i, 0, bz];
+      e.vel[0] = e.vel[1] = e.vel[2] = 0;
+      e.alive = true; e.health = 100; e.hasDefuse = true;    // 带拆弹器 → 5 秒
+    });
+    m.bomb.planted = true; m.bomb.timer = 40; m.bomb.pos = [bx, 0.1, bz];
+    let t = -1;
+    for (let i = 0; i < 60 * 8; i++) {
+      for (const e of [a, b, c]) { e.wish.use = true; m.updateBombInteraction(e, dt); }
+      if (m.bomb.defused) { t = i / 60; break; }
+    }
+    // 回归点：以前每个实体都会把 defuser 抢成自己并清零进度，
+    // 导致进度永远只等于 1 帧的量，一屋子 CT 围着包也拆不掉。
+    check('三人同时按 E 也能拆掉（进度不被相互清零）', m.bomb.defused === true,
+      m.bomb.defused ? 'ok' : ('prog=' + m.bomb.defuseProgress.toFixed(2)));
+    check('拆弹耗时接近 5 秒（带拆弹器）', t > 4.6 && t < 5.8, t.toFixed(2) + 's');
   }
 
   const tr = Transport.create('loopback', {});

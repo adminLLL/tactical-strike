@@ -27,7 +27,8 @@
         'respawn-hint', 'respawn-sec', 'dmg-numbers', 'hurt-vignette', 'spectate-info',
         'scope-overlay', 'scoreboard', 'sb-map', 'sb-mode', 'sb-t', 'sb-ct',
         'sb-t-body', 'sb-ct-body', 'sb-t-count', 'sb-ct-count',
-        'tm-t', 'tm-ct', 'myt-t', 'myt-ct'];
+        'tm-t', 'tm-ct', 'myt-t', 'myt-ct',
+        'bomb-progress', 'bp-label', 'bp-fill', 'bp-hint', 'bomb-drop-hint'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -56,6 +57,7 @@
       this.updateHurtFlash(dt);
       this.updateDamage(dt, local);
       this.updateRespawn(match, local);
+      this.updateBombUI(match, local);
       this.updateScope(local);
       this.updateScoreSide(local);
       this.updateScoreboard(dt, match, local);
@@ -82,6 +84,61 @@
       if (show && this.el['respawn-sec']) {
         const left = Math.max(0, Math.ceil(match.respawnDelay - local.deadTime));
         this.el['respawn-sec'].textContent = left;
+      }
+    },
+
+    /**
+     * C4 进度条：安放（T）/ 拆除（CT）+ 掉落提示。
+     * 只显示"与自己有关"的进度 —— 敌方正在拆包不该被 HUD 泄露。
+     */
+    updateBombUI(match, local) {
+      const box = this.el['bomb-progress'];
+      const fill = this.el['bp-fill'];
+      const label = this.el['bp-label'];
+      const hint = this.el['bp-hint'];
+      const dropHint = this.el['bomb-drop-hint'];
+      const PLANT = (global.Match && Match.PLANT_TIME) || 3.2;
+      let show = false, pct = 0, text = '', extra = '';
+
+      if (match && match.mode !== 'tdm' && local) {
+        const b = match.bomb;
+        // ⚠️ 先判拆弹、再判安放：同一帧里两个身份可能同时为真
+        //    （比如换边后 handoff 的短暂时序），
+        //    早期顺序反了会出现「CT 正在拆弹，进度条却写着安放 C4 并且满格」。
+        if (b.defuser === local && local.alive && !b.defused) {
+          const need = b.defuseNeed || 10;
+          show = true;
+          pct = Math.min(1, b.defuseProgress / need);
+          text = '拆除 C4';
+          extra = (local.hasDefuse ? '拆弹器加速 · ' : '无拆弹器 · ') + Math.round(need) + ' 秒';
+        } else if (b.planter === local && local.alive && !b.planted) {
+          show = true;
+          pct = Math.min(1, b.plantProgress / PLANT);
+          text = '安放 C4';
+          extra = '松开 E 会中断';
+        } else if (local.alive && local.hasBomb && match.siteAt && match.siteAt(local.pos)) {
+          // 站在包点但还没进入安放状态 → 直接告诉他差哪一步
+          show = true; pct = 0; text = '安放 C4';
+          extra = local.slot === 7 ? '按住 E 开始安放' : '先按 7 把 C4 拿在手上';
+        }
+      }
+
+      if (box) box.classList.toggle('hidden', !show);
+      if (show) {
+        if (fill) fill.style.width = (pct * 100).toFixed(1) + '%';
+        if (label) label.textContent = text;
+        if (hint) hint.textContent = extra;
+      }
+
+      if (dropHint) {
+        const dropped = !!(match && match.mode !== 'tdm' &&
+          match.bomb.dropped && !match.bomb.planted && match.bomb.pos);
+        dropHint.classList.toggle('hidden', !dropped);
+        if (dropped) {
+          dropHint.textContent = (local && local.team === 'T')
+            ? 'C4 掉在地上 · 走过去自动拾取'
+            : 'C4 掉在地上';
+        }
       }
     },
 

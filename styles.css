@@ -349,12 +349,49 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 .buy-item .bi-name { font-size: 13px; font-weight: 700; }
 .buy-item .bi-price { position: absolute; right: 10px; top: 9px; color: #8fd6a6; font-size: 12px; }
 .buy-item .bi-key { position: absolute; right: 10px; bottom: 8px; font-size: 10px; color: #6f7a8a; }
+/* 阵营专属物品（AK 仅 T / M4 仅 CT / 拆弹器仅 CT） */
+.buy-item .bi-team {
+  font-size: 10px; padding: 1px 5px; border-radius: 3px; letter-spacing: .04em;
+  background: rgba(255,159,107,.18); color: #ff9f6b; margin-left: 4px;
+}
+.buy-item.locked { opacity: .40; cursor: not-allowed; }
+.buy-item.locked:hover { background: rgba(255,255,255,.045); border-color: rgba(255,255,255,.09); }
 .buy-item .bi-desc { font-size: 10.5px; color: #8d99aa; margin-top: 5px; line-height: 1.45; }
 .buy-item .bi-bar { height: 3px; border-radius: 2px; background: rgba(255,255,255,.10); margin-top: 7px; overflow: hidden; }
 .buy-item .bi-bar i { display: block; height: 100%; background: linear-gradient(90deg,#f0a04a,#ffd08a); }
 
 #freeze-hint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 13px; color: #cfd7e2; text-shadow: 0 2px 8px #000; }
 #freeze-hint b { color: #f0a04a; }
+
+/* ===================== C4 安放 / 拆除 进度 ===================== */
+#bomb-progress {
+  position: absolute; left: 50%; bottom: 118px; transform: translateX(-50%);
+  width: 286px; text-align: center; pointer-events: none;
+}
+#bomb-progress .bp-label {
+  font-size: 12px; letter-spacing: .18em; color: #ffb066;
+  text-shadow: 0 2px 8px rgba(0,0,0,.9); margin-bottom: 6px;
+}
+#bomb-progress .bp-track {
+  height: 8px; border-radius: 5px; background: rgba(8,10,14,.75);
+  border: 1px solid rgba(255,255,255,.16); overflow: hidden;
+  box-shadow: 0 2px 12px rgba(0,0,0,.6);
+}
+#bomb-progress .bp-track i {
+  display: block; height: 100%; width: 0%;
+  background: linear-gradient(90deg,#f0a04a,#ffd08a);
+  transition: width .08s linear;
+}
+#bomb-progress .bp-hint {
+  margin-top: 6px; font-size: 11px; color: #9aa6b4; letter-spacing: .06em;
+  text-shadow: 0 2px 6px rgba(0,0,0,.9);
+}
+#bomb-drop-hint {
+  position: absolute; left: 50%; bottom: 176px; transform: translateX(-50%);
+  padding: 4px 14px; border-radius: 5px; font-size: 12px; letter-spacing: .08em;
+  background: rgba(10,14,20,.74); border: 1px solid rgba(240,160,74,.45);
+  color: #ffc078; white-space: nowrap; pointer-events: none;
+}
 
 #respawn-hint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 14px; color: #d8b4b4; text-shadow: 0 2px 8px #000; letter-spacing: .08em; }
 #respawn-hint b { color: #ff7a7a; font-size: 19px; font-weight: 500; }
@@ -651,3 +688,112 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   font-size: 11px; color: #6f8fa8; border-top: 1px solid rgba(120, 170, 210, .12);
 }
 #scoreboard .sb-hint b { color: #9dc4e0; }
+
+/* ===================== 胜利结算画面 ===================== */
+#screen-victory { z-index: 30; }
+#screen-victory .vic-bg {
+  position: absolute; inset: 0; z-index: -1;
+  background:
+    radial-gradient(900px 520px at 50% 12%, rgba(240,160,74,.16), transparent 62%),
+    radial-gradient(760px 460px at 16% 88%, rgba(60,130,220,.14), transparent 60%),
+    linear-gradient(165deg, rgba(9,12,17,.94), rgba(6,8,12,.97));
+  backdrop-filter: blur(3px);
+}
+.vic-inner {
+  width: min(1000px, 94vw); max-height: 94vh; overflow-y: auto;
+  padding: 26px 26px 20px;
+  background: rgba(14,18,24,.90);
+  border: 1px solid rgba(255,255,255,.09);
+  border-radius: 16px;
+  box-shadow: 0 30px 80px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.05);
+  text-align: center;
+  animation: vicIn .26s cubic-bezier(.2,.9,.3,1);
+}
+@keyframes vicIn { from { opacity: 0; transform: translateY(18px) scale(.985) } to { opacity: 1; transform: none } }
+
+.vic-tag {
+  font-size: 11px; letter-spacing: .26em; color: #7f8b9c; text-transform: uppercase;
+}
+.vic-result {
+  margin: 6px 0 2px;
+  font-size: clamp(38px, 6.2vw, 68px); font-weight: 900; line-height: 1.02;
+  letter-spacing: .14em;
+}
+.vic-result.win { color: #f0a04a; text-shadow: 0 0 34px rgba(240,160,74,.55), 0 6px 26px rgba(0,0,0,.75); }
+.vic-result.lose { color: #e0705f; text-shadow: 0 0 28px rgba(224,112,95,.40), 0 6px 26px rgba(0,0,0,.75); }
+.vic-result.draw { color: #9dc4e0; text-shadow: 0 6px 26px rgba(0,0,0,.75); }
+
+.vic-sub { font-size: 14px; color: #aab4c2; letter-spacing: .04em; }
+.vic-sub b { color: #e8ecf2; font-family: Consolas, monospace; font-size: 17px; margin: 0 3px; }
+.vic-sub .vs-team.t { color: #e0a03a; }
+.vic-sub .vs-team.ct { color: #6cb6f0; }
+.vic-sub .vs-reason {
+  display: inline-block; margin-left: 12px; padding: 1px 9px; border-radius: 999px;
+  font-size: 11px; color: #8d99aa; border: 1px solid rgba(255,255,255,.10);
+}
+
+.vic-body { display: grid; grid-template-columns: 264px 1fr; gap: 14px; margin: 18px 0 14px; text-align: left; }
+.vic-card {
+  background: rgba(255,255,255,.028); border: 1px solid rgba(255,255,255,.075);
+  border-radius: 12px; padding: 12px 14px;
+}
+.vic-card.wide { min-width: 0; }
+.vc-title {
+  font-size: 11px; letter-spacing: .2em; color: #f0a04a; text-transform: uppercase;
+  padding-bottom: 8px; margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,.07);
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+}
+.vc-mvp { font-size: 11px; letter-spacing: 0; color: #46c8b8; text-transform: none; }
+
+.vic-stats { list-style: none; }
+.vic-stats li {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-size: 12px; color: #8d99aa; padding: 6px 0;
+  border-bottom: 1px dashed rgba(255,255,255,.06);
+}
+.vic-stats li:last-child { border-bottom: none; }
+.vic-stats li b { color: #e8ecf2; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.vic-stats li.none { justify-content: center; color: #6f7a8a; }
+
+.vic-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.vt-col { min-width: 0; }
+.vt-head {
+  font-size: 11px; letter-spacing: .1em; padding: 4px 9px; border-radius: 5px; margin-bottom: 6px;
+  display: flex; justify-content: space-between; align-items: center;
+}
+.vt-col.t .vt-head { background: rgba(240,160,75,.14); color: #f0b273; }
+.vt-col.ct .vt-head { background: rgba(108,182,240,.14); color: #8cc6f2; }
+.vt-head b { font-family: Consolas, monospace; font-size: 14px; color: #e8ecf2; }
+
+.vic-teams table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.vic-teams th, .vic-teams td {
+  padding: 3px 4px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums;
+}
+.vic-teams th { font-size: 10px; font-weight: 500; color: #6f7a8a; letter-spacing: .06em; }
+.vic-teams th.nm, .vic-teams td.nm { text-align: left; width: 40%; }
+.vic-teams td.nm { color: #cfd7e2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vic-teams td.nm i {
+  font-style: normal; font-size: 9px; margin-left: 5px; padding: 0 4px; border-radius: 3px;
+  background: rgba(255,255,255,.08); color: #7f8b9c;
+}
+.vic-teams tbody tr { border-top: 1px solid rgba(255,255,255,.05); }
+.vic-teams tbody tr.me { background: rgba(110,190,255,.10); }
+.vic-teams tbody tr.mvp td.nm { color: #46c8b8; }
+.vic-teams tbody tr.mvp td.nm::after {
+  content: 'MVP'; font-size: 9px; margin-left: 5px; padding: 0 4px; border-radius: 3px;
+  background: rgba(70,200,184,.20); color: #46c8b8;
+}
+.vic-teams td.kd { color: #9fe0b4; }
+
+.vic-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding-top: 12px; border-top: 1px solid rgba(255,255,255,.07);
+}
+.vic-count { font-size: 12px; color: #8d99aa; letter-spacing: .08em; }
+.vic-btns { display: flex; gap: 10px; }
+.vic-btns .btn { width: auto; margin: 0; padding: 10px 22px; text-align: center; }
+
+@media (max-width: 780px) {
+  .vic-body { grid-template-columns: 1fr; }
+  .vic-teams { grid-template-columns: 1fr; }
+}

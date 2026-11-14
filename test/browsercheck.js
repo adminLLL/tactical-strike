@@ -403,11 +403,23 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const plantInfo = await evaluate(`(function(){
     var m = App.match;
     m.phase = 'live';
+    m.phaseTimer = 90;              // 前面把倒计时压到 2 秒测过回合结算，这里要留足安放时间
+    m.bomb.timer = 0;
+    // 安放/拆弹要站着好几秒，先冻结 Bot AI，免得玩家被乱枪打死导致用例时灵时不灵
+    window.__pausedBots = m.entities.filter(function(x){ return x.isBot; });
+    window.__pausedBots.forEach(function(x){
+      x.isBot = false; x.wish.fire = false; x.wish.f = 0; x.wish.r = 0;
+    });
     var site = m.map.sites[0];
     var e = m.local;
-    e.team = 'T'; e.hasBomb = true; m.bomb.carrier = e;
-    e.pos = [site.pos[0], 0, site.pos[2]];
-    e.onGround = true;
+    e.team = 'T';
+    m.setBombCarrier(e, true);      // 拿到炸弹（同时占住 7 号槽）
+    e.slot = 7;                     // 安放的前提：C4 必须拿在手上
+    // ⚠️ 从上方落下而不是直接放 y=0：包点中央有高台，直接塞进几何体里
+    //    会导致 onGround=false，安放条件永远不成立（用例时灵时不灵的真凶）。
+    e.pos = [site.pos[0], 2.5, site.pos[2]];
+    e.vel[0] = e.vel[1] = e.vel[2] = 0;
+    e.onGround = false;
     App.keys['KeyE'] = true;
     return 'ok';
   })()`);
@@ -418,6 +430,130 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     banner: document.getElementById('banner').textContent
   })`);
   console.log('  炸弹安放: ' + plantState);
+
+  // 本地玩家（CT）拆弹：站到包旁按住 E，确认进度条会走、能拆掉
+  await evaluate(`(function(){
+    var m = App.match, e = m.local;
+    // 兜底：万一前面的安放没成（场地/时序原因），在脚下直接放一个包，
+    // 保证"本地 CT 拆弹"这条用例本身始终可测
+    if (!m.bomb.planted || !m.bomb.pos) {
+      m.bomb.planted = true;
+      m.bomb.timer = 40;
+      m.bomb.pos = [e.pos[0] + 0.5, e.pos[1] + 0.1, e.pos[2]];
+    }
+    e.team = 'CT';
+    e.hasDefuse = true;                  // 带拆弹器 → 5 秒
+    e.pos = [m.bomb.pos[0] + 0.45, m.bomb.pos[1] - 0.1, m.bomb.pos[2]];
+    e.vel[0] = e.vel[1] = e.vel[2] = 0;
+    e.alive = true; e.health = 100;
+    m.phase = 'live'; m.phaseTimer = 90;  // 别让回合在拆弹途中结束
+    App.keys['KeyE'] = true;
+    return 'ok';
+  })()`);
+  await sleep(1200);
+  const defuseMid = await evaluate(`JSON.stringify({
+    defuser: App.match.bomb.defuser && App.match.bomb.defuser.name,
+    prog: +App.match.bomb.defuseProgress.toFixed(2),
+    need: App.match.bomb.defuseNeed,
+    barVisible: !document.getElementById('bomb-progress').classList.contains('hidden'),
+    barWidth: document.getElementById('bp-fill').style.width,
+    label: document.getElementById('bp-label').textContent,
+    hint: document.getElementById('bp-hint').textContent
+  })`);
+  console.log('  本地 CT 拆弹 1.2s: ' + defuseMid);
+  // 每 300ms 复活一次本地玩家：拆弹要站 5 秒，被流弹打死会让用例时灵时不灵
+  for (let i = 0; i < 18; i++) {
+    await sleep(300);
+    await evaluate(`(function(){
+      var e = App.match.local;
+      e.alive = true; e.health = 100; e.deadTime = 0;
+      App.keys['KeyE'] = true;
+      return 'ok';
+    })()`);
+    if (i % 4 === 0) {
+      const s = await evaluate(`JSON.stringify({
+        d: App.match.bomb.defuser && App.match.bomb.defuser.name,
+        p: +App.match.bomb.defuseProgress.toFixed(2),
+        defused: App.match.bomb.defused
+      })`);
+      console.log('    [拆弹采样] ' + s);
+    }
+    const done = await evaluate('App.match.bomb.defused === true');
+    if (done) break;
+  }
+  const defuseDone = await evaluate(`JSON.stringify({
+    defused: App.match.bomb.defused,
+    phase: App.match.phase,
+    prog: +App.match.bomb.defuseProgress.toFixed(2),
+    need: App.match.bomb.defuseNeed,
+    defuser: App.match.bomb.defuser && App.match.bomb.defuser.name,
+    useKey: !!App.keys['KeyE'],
+    useWish: App.match.local.wish.use,
+    onGround: App.match.local.onGround,
+    dist: +Math.hypot(App.match.local.pos[0] - App.match.bomb.pos[0],
+                      App.match.local.pos[1] - App.match.bomb.pos[1],
+                      App.match.local.pos[2] - App.match.bomb.pos[2]).toFixed(2),
+    banner: document.getElementById('banner').textContent
+  })`);
+  console.log('  本地 CT 拆弹结果: ' + defuseDone);
+  await evaluate("App.keys['KeyE']=false; (window.__pausedBots||[]).forEach(function(x){ x.isBot = true; }); window.__pausedBots = null;");
+
+  // C4 手持模型：把炸弹塞回手里 → 第一人称应当能画出 C4（截图人工核对）
+  const c4Hand = await evaluate(`(function(){
+    var m = App.match;
+    m.bomb.planted = false; m.bomb.pos = null; m.bomb.timer = 0;
+    var e = m.local;
+    // 前面几步本地玩家可能已被 Bot 打死：先复活，否则截图是观战视角看不到手持模型
+    e.alive = true; e.health = 100; e.deadTime = 0; e.team = 'T';
+    m.setBombCarrier(e, true);
+    e.slot = 7;
+    e.deployTimer = 0; e.fireTimer = 0; e.scoped = false;
+    HUD.hideKillCard();
+    HUD.show();
+    var w = e.weapon();
+    return JSON.stringify({
+      weapon: w && w.name, cls: w && w.cls,
+      slot: e.slot, hasSlot7: !!e.weapons[7],
+      canFire: e.canFire()
+    });
+  })()`);
+  console.log('  手持 C4: ' + c4Hand);
+  await sleep(400);
+  const shotC4 = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotC4.result && shotC4.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_c4.png'), Buffer.from(shotC4.result.data, 'base64'));
+    console.log('  C4 手持截图: ' + OUT.replace('.png', '_c4.png'));
+  }
+
+  // C4 背在身后：把一个 T 摆到正前方、背对镜头，确认第三人称能看到背包上的 C4
+  const c4Back = await evaluate(`(function(){
+    var m = App.match;
+    var e = m.local;
+    // 本地玩家可能已经被打死了：复活 + 收起击杀卡，否则截到的是观战视角
+    e.alive = true; e.health = 100; e.deadTime = 0;
+    HUD.hideKillCard();
+    m.setBombCarrier(e, false);
+    var bot = m.entities.filter(function(b){ return b.isBot; })[0];
+    if (!bot) return JSON.stringify({ ok: false });
+    bot.team = 'T'; bot.isBot = false;         // 关掉 AI，免得它跑开或开枪
+    bot.alive = true; bot.health = 100; bot.deadTime = 0;
+    bot.wish.fire = false; bot.wish.f = 0; bot.wish.r = 0;
+    m.setBombCarrier(bot, true);
+    var yaw = e.yaw;
+    bot.pos = [e.pos[0] + Math.sin(yaw) * 3.0, e.pos[1], e.pos[2] - Math.cos(yaw) * 3.0];
+    bot.yaw = yaw;                            // 同向 → 背对镜头
+    bot.pitch = 0;
+    e.slot = 3;
+    HUD.show();
+    return JSON.stringify({ ok: true, hasBomb: bot.hasBomb, onBack: !!bot.weapons[7] });
+  })()`);
+  console.log('  背后的 C4: ' + c4Back);
+  await sleep(400);
+  const shotC4Back = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotC4Back.result && shotC4Back.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_c4back.png'), Buffer.from(shotC4Back.result.data, 'base64'));
+    console.log('  C4 背包截图: ' + OUT.replace('.png', '_c4back.png'));
+  }
 
   // 设置面板截图（含友军伤害开关）
   await evaluate('Menu._settingsFrom = "menu"; Menu.showSettings();');
@@ -674,7 +810,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     return r;
   })()`);
   console.log('  达到击杀数: ' + tdmWin);
-  await evaluate('App.match.phase = "live"; App.match.score.T = 0; App.match.score.CT = 0;');
+
+  // 全场结束应当弹出胜利结算画面（并在倒计时后自动退回房间）
+  const vicState = await evaluate(`JSON.stringify({
+    state: App.state,
+    visible: !document.getElementById('screen-victory').classList.contains('hidden'),
+    result: document.getElementById('vic-result').textContent,
+    countdown: Math.ceil(App.victoryLeft || 0)
+  })`);
+  console.log('  胜利结算画面: ' + vicState);
+
+  // 后续用例都需要一局进行中的比赛：取消自动返回，把状态拉回 playing
+  await evaluate(`(function(){
+    var m = App.match;
+    m.phase = 'live'; m.score.T = 0; m.score.CT = 0;
+    App.victoryLeft = null;
+    if (App.state === 'victory') { Menu.hideVictory(); App.state = 'playing'; }
+    HUD.show();
+    return 'ok';
+  })()`);
 
   // ---- 本轮新增修复的端到端验证 ----
   // 1) 换弹：真实走 match.update，确认弹药能补上

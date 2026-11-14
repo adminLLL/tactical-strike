@@ -128,17 +128,23 @@
       const frag = document.createDocumentFragment();
       cat.items.forEach((item, i) => {
         const owned = B.owns(item.id);
+        // 阵营专属（AK 仅 T / M4 仅 CT / 拆弹器仅 CT）：不是自己阵营的直接锁住
+        const locked = !!(item.team && e && item.team !== e.team);
         const poor = e && this.moneyOf(e) < item.price;
         const div = document.createElement('div');
-        div.className = 'buy-item' + (poor ? ' poor' : '');
-        div.title = poor ? '金钱不足（需要 $' + item.price + '）' : '点击购买';
+        div.className = 'buy-item' + ((poor || locked) ? ' poor' : '') + (locked ? ' locked' : '');
+        div.title = locked
+          ? (item.team === 'T' ? '仅 T 方可以购买' : '仅 CT 方可以购买')
+          : poor ? '金钱不足（需要 $' + item.price + '）' : '点击购买';
         div.innerHTML =
-          '<div class="bi-name">' + item.name + (owned ? ' <span style="color:#8fd6a6">· 已装备</span>' : '') + '</div>' +
+          '<div class="bi-name">' + item.name +
+          (locked ? ' <span class="bi-team">仅 ' + item.team + '</span>' : '') +
+          (owned ? ' <span style="color:#8fd6a6">· 已装备</span>' : '') + '</div>' +
           '<div class="bi-price">$' + item.price + '</div>' +
           '<div class="bi-desc">' + item.desc + '</div>' +
           '<div class="bi-bar"><i style="width:' + Math.min(100, item.price / 5200 * 100) + '%"></i></div>' +
           '<div class="bi-key">按 ' + (i + 1) + ' 购买</div>';
-        if (!poor) div.addEventListener('click', () => B.buy(item.id));
+        if (!poor && !locked) div.addEventListener('click', () => B.buy(item.id));
         frag.appendChild(div);
       });
       this.el.items.innerHTML = '';
@@ -186,10 +192,10 @@
       let bought = false;
       switch (n) {
         case 1: {
-          // 主武器：按预算从高到低挑
+          // 主武器：按预算从高到低挑（AK 仅 T / M4 仅 CT，不能互相顶）
           const list = team === 'CT'
-            ? ['m4', 'ak47', 'galil', 'mp9']
-            : ['ak47', 'm4', 'galil', 'mp9'];
+            ? ['m4', 'galil', 'mp9']
+            : ['ak47', 'galil', 'mp9'];
           for (const id of list) {
             const w = WEAPONS.get(id);
             if (w && this.moneyOf(e) >= w.price) { bought = this.buy(id); break; }
@@ -197,7 +203,7 @@
           break;
         }
         case 2: {
-          const list = team === 'CT' ? ['usp', 'deagle', 'glock'] : ['glock', 'deagle', 'usp'];
+          const list = team === 'CT' ? ['usp', 'deagle'] : ['glock', 'deagle'];
           for (const id of list) {
             const w = WEAPONS.get(id);
             if (w && this.moneyOf(e) >= w.price) { bought = this.buy(id); break; }
@@ -279,6 +285,8 @@
       if (!e || !this.canBuy()) return false;
       const w = WEAPONS.get(id);
       if (w) {
+        // 阵营专属装备：AK 只有 T、M4 只有 CT（拆弹器同理，见下方 gear 分支）
+        if (w.team && w.team !== e.team) { this.rejectTeam(w.team); return false; }
         // ⚠️ 手雷上限必须在扣钱**之前**判断，否则会白扣钱还买不到
         if (w.cls === 'grenade' && !this.canCarryMoreGrenade(w.id)) return false;
         // 用 match.spendMoney / moneyOf：团队竞技下是无限金钱，不该真的扣钱
@@ -306,13 +314,25 @@
         }
       } else {
         const g = WEAPONS.gear(id);
-        if (!g || !this.match || !this.match.spendMoney(e, g.price)) return false;
+        if (!g) return false;
+        if (g.team && g.team !== e.team) { this.rejectTeam(g.team); return false; }
+        if (!this.match || !this.match.spendMoney(e, g.price)) return false;
         if (g.armor) { e.armor = g.armor; e.helmet = !!g.helmet; }
         if (g.defuse) e.hasDefuse = true;
       }
       this.render();
       if (global.Audio) Audio.play('buy');
       return true;
+    },
+
+    /** 阵营不符时给一句明确提示，而不是"点了没反应" */
+    rejectTeam(team) {
+      if (global.Audio) Audio.play('ui');
+      if (global.HUD) {
+        HUD.banner('无法购买',
+          team === 'T' ? '这件装备只有 T 方可以购买' : '这件装备只有 CT 方可以购买',
+          '#ff9f6b', 2.0);
+      }
     }
   };
 

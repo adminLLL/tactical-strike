@@ -24,6 +24,12 @@
   const RECOIL_YAW_MAX = 3.2 * DEG;   // 最大横向 3.2°
   const SPREAD_MAX = 2.6;             // 最大散布（度）
 
+  /* ---------------- C4 计时（秒） ---------------- */
+  const PLANT_TIME = 3.2;             // 安放耗时
+  const DEFUSE_TIME = 10;             // 空手拆除耗时
+  const DEFUSE_TIME_KIT = 5;          // 带拆弹器拆除耗时
+  const BOMB_FUSE = 40;               // 安放后引爆倒计时
+
   function Match(map, opts) {
     opts = opts || {};
     this.map = map;
@@ -68,6 +74,7 @@
   Object.defineProperty(Match.prototype, 'bombPos', { get: function () { return this.bomb.pos; } });
 
   Match.PHASE = PHASE;
+  Match.PLANT_TIME = PLANT_TIME;     // 供 HUD 算安放进度百分比
 
   /* ---------------- 事件 ---------------- */
   Match.prototype.on = function (ev, fn) {
@@ -208,10 +215,9 @@
     const team = e.team;
     const spawns = this.map.spawns[team];
     if (!spawns || !spawns.length) return;
-    // 轮流使用出生点，避免多人叠在一起
-    this.spawnCursor[team] = ((this.spawnCursor[team] || 0) + 1) % spawns.length;
-    const sp = spawns[this.spawnCursor[team]];
-    e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[1];
+    // 随机出生，并尽量远离最近的活着的敌人（避免一睁眼就被人贴脸）
+    const sp = this.pickSpawn(team, null, 14);
+    e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[2];
     e.vel[0] = e.vel[1] = e.vel[2] = 0;
     e.health = 100;
     e.alive = true; e.deadTime = 0;
@@ -258,12 +264,15 @@
       dur: 8, color: winner === 'T' ? '#e0a03a' : '#6cb6f0'
     });
     this.emit('roundend', { winner, reason: '达成目标击杀数' });
-    this.emit('sfx', { name: winner === (this.local ? this.local.team : 'T') ? 'win' : 'lose' });
+    this.emitMatchEnd(winner, '率先达到 ' + this.killTarget + ' 次击杀');
   };
 
   Match.prototype.nextRound = function () {
     this.round++;
     // 半局交换阵营
+    // halfReset：换边后当作一场新的「手枪局」——
+    //   武器只留默认手枪、护甲/拆弹器/投掷物全部清空、金钱回到 $800。
+    let halfReset = false;
     if (this.round === Math.floor(this.maxRounds / 2) + 1) {
       const t = this.teams.T; this.teams.T = this.teams.CT; this.teams.CT = t;
       for (const e of this.entities) {
@@ -272,6 +281,9 @@
       // ⚠️ 比分也要跟着阵营一起换：score.T / score.CT 记的是"队伍当下的身份"，
       //    不交换的话，玩家换边后会看到自己的分挂在对面那一栏（得分不跟随）。
       const sc = this.score.T; this.score.T = this.score.CT; this.score.CT = sc;
+      halfReset = true;
+      // 换边 = 经济重开：连败补偿也清零，否则带着 3400 的档位打手枪局
+      this.lossStreak = { T: 0, CT: 0 };
       this.emit('teamswap', this);
     }
     // 重置炸弹
@@ -283,10 +295,10 @@
     // 重置实体
     for (const team of ['T', 'CT']) {
       const list = this.teams[team];
-      const spawns = this.map.spawns[team];
-      list.forEach((e, i) => {
-        const sp = spawns[i % spawns.length];
-        e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[1];
+      const used = [];                 // 本回合已占用的出生位置，用于拉开间距
+      list.forEach((e) => {
+        const sp = this.pickSpawn(team, used);
+        e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[2];
         e.vel[0] = e.vel[1] = e.vel[2] = 0;
         e.health = 100;
         e.alive = true; e.deadTime = 0;
@@ -302,7 +314,11 @@
         // ⚠️ CS2 规则：**金钱永不重置**（死亡只是丢装备，钱照样带到下回合）。
         //    早期版本在这里写了 e.money = 800 —— 导致「每回合钱都会重置」，
         //    赢了 3250 下回合又被打回 800，连败补偿也永远看不到。
-        const kept = !!e.keepLoadout;
+        const kept = !halfReset && !!e.keepLoadout;
+        if (halfReset) {
+          // 换边手枪局：金钱回到起始资金（$800）
+          e.money = 800;
+        }
         if (!kept) {
           e.resetLoadout();
           // 阵亡：护甲 / 头盔 / 拆弹器 / 手雷全部丢失
@@ -321,6 +337,8 @@
     }
     // 分配炸弹给一名 T：随机挑一名，且尽量避开上一回合的携带者
     // （纯 Math.random 会连续好几回合都给同一个人，包括本地玩家也应该有机会拿）
+    // 先清掉所有人手里的 C4 槽位，避免上一回合的残留让两个人同时"拿着"炸弹
+    for (const e of this.entities) { delete e.weapons[7]; e.hasBomb = false; e.plantingT = 0; }
     const ts = this.teams.T.filter(e => e.alive);
     if (ts.length) {
       let pool = ts;
@@ -329,8 +347,7 @@
         if (others.length) pool = others;
       }
       const carrier = pool[Math.floor(Math.random() * pool.length)];
-      carrier.hasBomb = true;
-      this.bomb.carrier = carrier;
+      this.setBombCarrier(carrier, true);
       this.lastBombCarrierId = carrier.id;
     }
     // 购买阶段
@@ -418,9 +435,78 @@
     this.emit('sfx', { name: winner === (this.local ? this.local.team : 'T') ? 'win' : 'lose' });
   };
 
+  /* ---------------- 全场结束 ----------------
+   * 爆破（比分打满）与团队竞技（击杀达标）统一走这里，
+   * 最终 emit 一次 'matchend'，由 main.js 弹出胜利结算画面。
+   */
   Match.prototype.finishMatch = function () {
+    if (this.phase === PHASE.over) return;
     this.phase = PHASE.over;
-    this.emit('banner', { title: '比赛结束', sub: this.score.T + ' : ' + this.score.CT, dur: 8 });
+    const winner = this.score.T > this.score.CT ? 'T'
+      : (this.score.CT > this.score.T ? 'CT' : null);
+    this.emit('banner', {
+      title: winner ? ((winner === 'T' ? 'T 方' : 'CT 方') + ' 赢得比赛') : '比赛结束',
+      sub: this.score.T + ' : ' + this.score.CT,
+      dur: 8,
+      color: winner === 'CT' ? '#6cb6f0' : '#e0a03a'
+    });
+    this.emitMatchEnd(winner, '先拿下 ' + Math.ceil(this.maxRounds / 2) + ' 分');
+  };
+
+  /**
+   * 组装结算数据（纯数据，不碰 DOM）。
+   * 胜利画面需要的东西一次给全：胜负、比分、逐人战绩、全场最佳、命中率。
+   */
+  Match.prototype.buildResult = function (winner, reason) {
+    const rows = this.entities.map(function (e) {
+      const deaths = e.deaths || 0;
+      const kills = e.kills || 0;
+      return {
+        id: e.id, name: e.name, team: e.team,
+        isBot: !!e.isBot, isLocal: !!e.isLocal,
+        kills: kills, deaths: deaths, assists: e.assists || 0,
+        damage: Math.round(e.score || 0),
+        kd: (deaths > 0 ? kills / deaths : kills).toFixed(2),
+        alive: !!e.alive
+      };
+    });
+    // 全场最佳：击杀优先，其次伤害，死亡少者优先
+    let mvp = null;
+    for (const r of rows) {
+      if (!mvp || r.kills > mvp.kills ||
+        (r.kills === mvp.kills && r.damage > mvp.damage) ||
+        (r.kills === mvp.kills && r.damage === mvp.damage && r.deaths < mvp.deaths)) mvp = r;
+    }
+    const mine = rows.find(function (r) { return r.isLocal; }) || null;
+    const local = this.local;
+    return {
+      winner: winner || null,                        // 'T' | 'CT' | null（平局）
+      win: !!(local && winner && winner === local.team),
+      draw: !winner,
+      mode: this.mode,                               // bomb | tdm
+      mapName: (this.map && (this.map.name || this.map.id)) || '',
+      score: { T: this.score.T, CT: this.score.CT },
+      rounds: this.round,
+      killTarget: this.killTarget,
+      reason: reason || '',
+      rows: rows,
+      mvp: mvp,
+      mine: mine,
+      myTeam: local ? local.team : null,
+      shotsFired: this.stats.shotsFired,
+      shotsHit: this.stats.shotsHit,
+      accuracy: this.stats.shotsFired > 0
+        ? Math.round(this.stats.shotsHit / this.stats.shotsFired * 100) : 0
+    };
+  };
+
+  /** 终局广播：胜负音效 + matchend（只应触发一次） */
+  Match.prototype.emitMatchEnd = function (winner, reason) {
+    if (this._matchEndSent) return;
+    this._matchEndSent = true;
+    const mineWin = !!(this.local && winner && winner === this.local.team);
+    this.emit('sfx', { name: mineWin ? 'win' : 'lose' });
+    this.emit('matchend', this.buildResult(winner, reason));
   };
 
   /* ---------------- 主更新 ---------------- */
@@ -429,7 +515,10 @@
 
     // 阶段计时（团队竞技没有回合阶段机，始终处于 live）
     if (this.mode === 'tdm') {
-      this.phase = PHASE.live;
+      // ⚠️ 不能无条件写 phase = live：比赛打到达标之后 phase 已经是 over，
+      //    每帧重置回 live 会让 checkTDMWin 反复判定、反复弹「获胜」横幅，
+      //    胜利结算画面也会跟着每帧重播（看起来像疯狂闪烁）。
+      if (this.phase !== PHASE.over) this.phase = PHASE.live;
     } else if (this.phase === PHASE.freeze) {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
@@ -527,14 +616,20 @@
       }
       // 投掷物
       this.updateThrowables(e, dt);
-      // 炸弹交互
-      if (e.alive && e.wish.use) this.updateBombInteraction(e, dt);
-      else if (this.bomb.planted && this.bomb.defuser === e) {
-        this.bomb.defuser = null; this.bomb.defuseProgress = 0;
+      // 炸弹交互（按住 E 才有进度；松手立刻作废，不能靠"停手"保住进度）
+      if (e.alive && e.wish.use) {
+        this.updateBombInteraction(e, dt);
+      } else {
+        if (this.bomb.defuser === e) { this.bomb.defuser = null; this.bomb.defuseProgress = 0; }
+        if (this.bomb.planter === e) { this.bomb.planter = null; this.bomb.plantProgress = 0; }
+        e.plantingT = 0;
       }
     }
 
     GRENADES.update(dt, ctx);
+
+    // 掉在地上的 C4：T 走过去自动拾取
+    this.updateBombDrop();
 
     // 效果
     for (let i = this.effects.length - 1; i >= 0; i--) {
@@ -853,12 +948,12 @@
     victim.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
     victim.keepLoadout = false;
     if (victim.hasBomb) {
-      victim.hasBomb = false;
-      if (this.bomb.carrier === victim) {
-        this.bomb.carrier = null;
-        this.bomb.dropped = true;
-        this.bomb.pos = [victim.pos[0], 0.2, victim.pos[2]];
-      }
+      // 携带者阵亡 → C4 掉在他倒下的地方，任何 T 走过去就能捡起来
+      this.setBombCarrier(victim, false);
+      this.bomb.dropped = true;
+      this.bomb.pos = [victim.pos[0], 0.2, victim.pos[2]];
+      this.bomb.plantProgress = 0;
+      this.bomb.planter = null;
     }
     this._kfSeq = (this._kfSeq || 0) + 1;
     this.killFeed.push({
@@ -907,39 +1002,179 @@
   /* ---------------- 炸弹 ---------------- */
   Match.prototype.updateBombInteraction = function (e, dt) {
     if (this.mode === 'tdm') return;   // 团队竞技没有炸弹
-    // 安放
+    // 安放：必须把 C4「拿在手上」（武器槽 7）站进包点后按住 E
     if (e.team === 'T' && e.hasBomb) {
       const site = this.siteAt(e.pos);
-      if (site && e.onGround) {
+      const holding = e.slot === 7;
+      if (site && e.onGround && holding) {
         this.bomb.plantProgress += dt;
         this.bomb.planter = e;
-        if (this.bomb.plantProgress >= 3.2) {
+        // 进度 0→1，第一人称模型据此播放下压动作（像蹲下去放包）
+        e.plantingT = Math.min(1, this.bomb.plantProgress / PLANT_TIME);
+        if (this.bomb.plantProgress >= PLANT_TIME) {
+          // 先记住脚下坐标，再交出 C4（setBombCarrier 会清掉 7 号槽并切枪）
+          const px = e.pos[0], py = e.pos[1] + 0.1, pz = e.pos[2];
+          this.setBombCarrier(e, false);
           this.bomb.planted = true;
-          this.bomb.pos = [e.pos[0], e.pos[1] + 0.1, e.pos[2]];
-          this.bomb.timer = 40;
-          this.bomb.carrier = null;
-          e.hasBomb = false;
-          this.emit('banner', { title: 'C4 已安放', sub: '炸弹倒计时 40 秒', dur: 3, color: '#ff7a45' });
+          this.bomb.pos = [px, py, pz];          // C4 模型生成在玩家脚下
+          this.bomb.timer = BOMB_FUSE;
+          this.emit('banner', {
+            title: 'C4 已安放', sub: '倒计时 40 秒 · CT 按住 E 拆除', dur: 3, color: '#ff7a45'
+          });
           this.emit('sfx', { name: 'plant' });
           this.emit('bombplanted', this.bomb);
         }
       }
     }
-    // 拆除
+    // 拆除：CT 靠近 C4 按住 E，带拆弹器进度条走得更快
     if (this.bomb.planted && e.team === 'CT' && !this.bomb.exploded) {
       const d = M.v3dist(e.pos, this.bomb.pos);
       if (d < 1.7 && e.onGround) {
-        if (this.bomb.defuser !== e) { this.bomb.defuser = e; this.bomb.defuseProgress = 0; }
-        this.bomb.defuseProgress += dt;
-        const need = e.hasDefuse ? 5 : 10;
-        if (this.bomb.defuseProgress >= need) {
-          this.bomb.defused = true;
-          this.emit('sfx', { name: 'defuse' });
-          this.endRound('CT', '炸弹已被拆除');
+        // ⚠️ 拆弹所有权必须唯一。
+        //    一屋子 CT（尤其 Bot）同时按住 E 时，每个实体都会走一遍这里；
+        //    早期实现只要「当前拆弹者不是自己」就把 defuser 改成自己并把进度清零，
+        //    于是同一帧内被反复抢占 → defuseProgress 永远只等于 1 帧的量，
+        //    表现就是「CT 怎么按都拆不掉包」（房间里有 CT Bot 时必现）。
+        //    规则：当前拆弹者仍然有效时不许抢；只有本地玩家可以主动接手一次。
+        const cur = this.bomb.defuser;
+        const curValid = !!cur && cur !== e && cur.alive && cur.wish.use &&
+          cur.team === 'CT' && M.v3dist(cur.pos, this.bomb.pos) < 1.7;
+        // 本地玩家可以主动接手，但只在进度还很浅的时候 ——
+        // 否则队友快拆完了你随手按一下 E，进度归零反而把包送掉。
+        const canTake = !curValid || (e.isLocal && this.bomb.defuseProgress < 0.75);
+        if (canTake) {
+          const need = this.defuseTime(e);
+          if (cur !== e) {
+            this.bomb.defuser = e;
+            this.bomb.defuseProgress = 0;   // 换了人重新开始（只发生一次）
+            this.bomb.defuseNeed = need;
+          }
+          this.bomb.defuseProgress += dt;
+          if (this.bomb.defuseProgress >= need) {
+            this.bomb.defused = true;
+            this.emit('sfx', { name: 'defuse' });
+            this.endRound('CT', '炸弹已被拆除');
+          }
         }
       } else if (this.bomb.defuser === e) {
         this.bomb.defuser = null; this.bomb.defuseProgress = 0;
       }
+    }
+  };
+
+  /** 某个 CT 拆完这颗包需要多少秒（拆弹器减半） */
+  Match.prototype.defuseTime = function (e) {
+    return (e && e.hasDefuse) ? DEFUSE_TIME_KIT : DEFUSE_TIME;
+  };
+
+  /* ---------------- 随机出生点 ---------------- */
+
+  /**
+   * 随机出生点：每回合在同一阵营的出生区里随机取位置，不再按序号固定排。
+   * @param {string} team
+   * @param {Array} used  本回合已被占用的点（结果会 push 进去，用来拉开间距）
+   * @param {number} minEnemyDist 与最近活敌人至少隔多远（团队竞技复活时用）
+   */
+  Match.prototype.pickSpawn = function (team, used, minEnemyDist) {
+    const spawns = (this.map.spawns && this.map.spawns[team]) || [];
+    if (!spawns.length) return [0, 0, 0];
+    used = used || [];
+    const MIN_GAP = 1.2;
+    const enemyTeam = team === 'T' ? 'CT' : 'T';
+    const enemies = minEnemyDist ? (this.teams[enemyTeam] || []).filter(x => x.alive) : [];
+    let best = null, bestScore = -Infinity;
+    for (let i = 0; i < 14; i++) {
+      const base = spawns[(Math.random() * spawns.length) | 0];
+      // 在出生点周围做小幅抖动：同一侧出生区，但每回合站位都不一样
+      const x = base[0] + (Math.random() - 0.5) * 2.4;
+      const z = base[1] + (Math.random() - 0.5) * 2.4;
+      if (!this.spotFree(x, z)) continue;
+      let gap = Infinity;
+      for (const u of used) gap = Math.min(gap, Math.hypot(u[0] - x, u[2] - z));
+      let enemyGap = Infinity;
+      for (const en of enemies) enemyGap = Math.min(enemyGap, Math.hypot(en.pos[0] - x, en.pos[2] - z));
+      if (gap >= MIN_GAP && enemyGap >= (minEnemyDist || 0)) {
+        used.push([x, 0, z]);
+        return [x, 0, z];
+      }
+      const score = Math.min(gap, 8) * 2 + Math.min(enemyGap, 30);
+      if (score > bestScore) { bestScore = score; best = [x, 0, z]; }
+    }
+    if (!best) {
+      const base = spawns[(Math.random() * spawns.length) | 0];
+      best = [base[0], 0, base[1]];
+    }
+    used.push(best);
+    return best;
+  };
+
+  /** 这个位置能不能站人（没卡在墙里 / 箱子里） */
+  Match.prototype.spotFree = function (x, z) {
+    const hits = [];
+    COL.overlap([x - 0.42, 0.10, z - 0.42], [x + 0.42, 1.70, z + 0.42], hits);
+    return hits.length === 0;
+  };
+
+  /* ---------------- C4 携带 / 掉落 / 拾取 ---------------- */
+
+  /**
+   * 设置 / 清除某人携带 C4。
+   * hasBomb 是逻辑真相，weapons[7] 是"手上能不能掏出来"的那件道具，
+   * 两者必须一起维护：漏了 weapons[7] 按 7 切不出来，漏了 hasBomb 会判不了胜负。
+   */
+  Match.prototype.setBombCarrier = function (e, on) {
+    if (!e) return;
+    if (on) {
+      // 全局只允许一个人携带（C4 只有一颗）。
+      // 防御性清理：万一某条路径漏了清槽，也不会出现"两个人同时拿着炸弹"。
+      for (const o of this.entities) {
+        if (o === e || !o.hasBomb) continue;
+        o.hasBomb = false;
+        delete o.weapons[7];
+        if (o.slot === 7) o.slot = 3;
+      }
+      e.hasBomb = true;
+      e.weapons[7] = { id: 'c4', ammo: 0, reserve: 0 };
+      this.bomb.carrier = e;
+      this.bomb.dropped = false;
+      return;
+    }
+    e.hasBomb = false;
+    delete e.weapons[7];
+    e.plantingT = 0;
+    if (e.slot === 7) {
+      // 手上正拿着 C4 却被拿走 / 已安放 → 自动切回最有利的武器
+      e.slot = 3;
+      if (e.isBot) e.selectBestWeapon();
+      else if (e.weapons[2]) e.switchSlot(2);
+      else if (e.weapons[1]) e.switchSlot(1);
+    }
+    if (this.bomb.carrier === e) this.bomb.carrier = null;
+  };
+
+  /**
+   * 掉在地上的 C4：T 走过去自动捡起（CS 里 C4 是踩上去就拿走的，不用按键）。
+   */
+  Match.prototype.updateBombDrop = function () {
+    if (this.mode === 'tdm') return;
+    const b = this.bomb;
+    if (!b.dropped || b.planted || !b.pos) return;
+    for (const e of this.teams.T) {
+      if (!e.alive || e.hasBomb) continue;
+      const d = Math.hypot(e.pos[0] - b.pos[0], e.pos[2] - b.pos[2]);
+      if (d > 1.3) continue;
+      this.setBombCarrier(e, true);
+      b.pos = null;
+      b.dropped = false;
+      this.lastBombCarrierId = e.id;
+      this.emit('bombpickup', { entity: e });
+      this.emit('banner', {
+        title: e.isLocal ? '你拾取了 C4' : (e.name + ' 拾取了 C4'),
+        sub: '按 7 拿出炸弹 · 到包点按住 E 安放',
+        dur: 2.4, color: '#f0a04a'
+      });
+      this.emit('sfx', { name: 'ui' });
+      return;
     }
   };
 
@@ -980,7 +1215,7 @@
           killer: null, killerTeam: null, victim: e.name, victimTeam: e.team,
           weapon: 'C4', headshot: false, age: 0
         });
-        if (e.hasBomb) { e.hasBomb = false; }
+        if (e.hasBomb) this.setBombCarrier(e, false);
       }
     }
     this.effects.push({ type: 'explosion', pos: [pos[0], pos[1] + 0.6, pos[2]], t: 0, life: 0.9, big: true });
@@ -1051,10 +1286,17 @@
     // 主武器
     if (drySlot(1)) {
       if (e.weapons[1]) delete e.weapons[1];      // 打空的旧枪直接丢掉
-      if (moneyOf() >= 3100) buy(e.team === 'CT' ? 'm4' : 'ak47');
-      else if (moneyOf() >= 2700) buy('ak47');
-      else if (moneyOf() >= 1800) buy('galil');
-      else if (moneyOf() >= 1250) buy('mp9');
+      // ⚠️ AK 只有 T 能买、M4 只有 CT 能买：
+      //    这里绕过了 BUYMENU 的阵营校验（Bot 直接调本函数），所以必须自己判。
+      if (e.team === 'CT') {
+        if (moneyOf() >= 3100) buy('m4');
+        else if (moneyOf() >= 1800) buy('galil');
+        else if (moneyOf() >= 1250) buy('mp9');
+      } else {
+        if (moneyOf() >= 2700) buy('ak47');
+        else if (moneyOf() >= 1800) buy('galil');
+        else if (moneyOf() >= 1250) buy('mp9');
+      }
     }
     // 手枪
     if (drySlot(2)) {

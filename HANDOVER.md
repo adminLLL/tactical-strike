@@ -278,6 +278,60 @@ warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合
 **复活规则**：保留金钱 / 护甲 / 手雷，武器重置为默认手枪（格洛克或 USP-S）+ 刀，
 出生点轮流取（`spawnCursor`）避免多人叠在一起。
 
+### 3.10 全场结束 → 胜利结算 → 返回房间
+
+**流程**：`Match` 判出胜方 → `emit('matchend', result)` → `App.onMatchEnd()`
+→ `Menu.showVictory()` 弹出结算层 → 倒计时结束（或玩家按 Enter / Esc / 点按钮）
+→ `App.exitToRoom()` 回到房间大厅。
+
+| 环节 | 位置 | 说明 |
+|---|---|---|
+| 终局判定（爆破） | `Match.finishMatch()` | 比分先到 `ceil(maxRounds/2)` 即结束，`phase = over` |
+| 终局判定（TDM） | `Match.finishTeamDeathmatch()` | 击杀数达标，达标当帧结束 |
+| 结算数据 | `Match.buildResult(winner, reason)` | 纯数据：胜负 / 比分 / 逐人 K/D/A / 伤害 / 全场最佳 |
+| 事件出口 | `Match.emitMatchEnd()` | 播放胜负音 + `emit('matchend')`，`_matchEndSent` 保证只发一次 |
+| 结算画面 | `js/ui/menu.js` → `Menu.showVictory()` | 渲染 `#screen-victory` |
+| 状态与倒计时 | `js/main.js` → `onMatchEnd()` / `updateVictoryTimer()` | `App.state = 'victory'` |
+| 返回房间 | `App.exitToRoom()` | `match = null` → `state = 'lobby'` → `Menu.renderRoom/showLobby` |
+
+**可调参数**：`js/main.js` 顶部的 `VICTORY_AUTO_SEC`（默认 6 秒，设 0 或负数则只等玩家手动返回）。
+
+**状态机新增 `victory`**：该状态下主循环**不再推进逻辑**，只用静止的 3D 场景当背景，
+并推进返回倒计时（`app.js` 里 `loop()` 的第二个分支）。`simulate()` 内部的子步循环
+也会检查 `state`，因为终局是在 `Match.update` 里同步抛上来的，不中断的话本帧剩余子步会继续跑。
+
+### 3.11 C4 全流程 / 随机出生 / 换边手枪局
+
+**C4 是「双份状态」**，必须同步维护：
+
+| 字段 | 含义 |
+|---|---|
+| `entity.hasBomb` | 逻辑真相：胜负判定、HUD 装备栏、Bot 战术都看它 |
+| `entity.weapons[7]` | 手上那把道具：按 `7` 能不能掏出来、能不能安放 |
+
+统一入口是 **`Match.setBombCarrier(e, on)`**（会顺手做全局唯一清理、切枪、清 `plantingT`）。
+不要再直接写 `e.hasBomb = true`。
+
+| 环节 | 位置 | 说明 |
+|---|---|---|
+| 发炸弹 | `nextRound()` | 随机一名 T，避开上一回合的携带者 |
+| 掏出 | `App.selectSlot(7)` | 没有 C4 时按 7 只弹提示 |
+| 安放 | `Match.updateBombInteraction()` | **要求 `e.slot === 7`**，站在包点按住 E，3.2 秒 |
+| 安放动画 | `Entity._vmPose()` 里读 `plantingT` | 0→1 的进度驱动第一人称下压 |
+| 模型落点 | 同上 | 完成瞬间把 C4 生成在**脚下**（`bomb.pos`） |
+| 掉落 | `Match.onKill()` | 携带者阵亡 → `bomb.dropped = true` + 记下坐标 |
+| 拾取 | `Match.updateBombDrop()` | T 走进 1.3 米内**自动**捡起（不用按键） |
+| 拆除 | `updateBombInteraction()` | CT 按住 E，`defuseTime()` 决定 10s / 带拆弹器 5s |
+| 进度条 | `HUD.updateBombUI()` | 只显示与自己相关的进度，不漏敌方情报 |
+| 渲染 | `App.render()` | 已安放（原地闪烁）/ 已掉落（脉冲红光）两套模型 |
+
+**随机出生**：`Match.pickSpawn(team, used, minEnemyDist)` —— 在出生点周围 ±1.2 米抖动，
+用 `COL.overlap` 校验不卡墙，再按"离已占位最近距离"挑一个，保证彼此 ≥1.2 米。
+`nextRound` / `resetEntityForTDM` 都走它（`spawnCursor` 已废弃）。
+
+**换边手枪局**：`nextRound()` 里 `halfReset` 标记，命中时强制 `kept = false` +
+`e.money = 800` + `lossStreak` 归零，于是武器只剩默认手枪、护甲/拆弹器/手雷全清。
+
 ---
 
 ## 4. 怎么加东西（继续开发最常做的事）
@@ -760,7 +814,48 @@ npm run pack
          否则掉进"自由视角"且 `spec.pos` 可能还在地图原点，玩家会以为游戏卡死
     排查坑：诊断脚本里**不要手动给 Bot 设坐标**——
     随便挑的坐标很可能悬空，`onGround=false` 会让拆弹判定永远不通过。
+48. **TDM 的 `phase` 不能被每帧重置成 `live`**：`Match.update()` 里原本是
+    `if (this.mode === 'tdm') { this.phase = PHASE.live; }` —— 无条件。
+    比赛打到达标后 `finishTeamDeathmatch()` 把 `phase` 置成 `over`，
+    **下一帧又被改回 `live`**，于是 `checkTDMWin()` 每帧都判定一次「达标」：
+    获胜横幅疯狂重弹、胜负音效连绵不绝。做胜利结算画面时这个 bug 会放大成
+    「结算层每帧重建」的闪烁。正确写法：
+    `if (this.phase !== PHASE.over) this.phase = PHASE.live;`
+    ⚠️ 同一个坑的镜像版本：`App.simulate()` 的子步 `while` 里也要
+    `if (this.state !== 'playing') break;` —— 终局是在 `Match.update` 内部
+    同步 emit 上来的，不中断的话这一帧剩下的子步会继续推进。
 
+49. **`onKill()` 本身不会把人置死**：真实流程是 `applyDamage()` 先把 `alive=false`，
+    再回调 `ctx.onDeath → onKill`。在测试里手工调 `onKill(victim, ...)` 前**必须先
+    `victim.alive = false`**，否则"尸体"还活着 —— 他会自己把掉在地上的 C4 又捡回去。
+    （写这条测试时踩过：表现为「拾取成功但拿到的不是预期那个人」。）
+50. **C4 加进武器槽 7 之后，所有"直接写 hasBomb"的旧测试都会失效**：安放现在要求
+    `slot === 7`。`test/smoke.js` 和 `test/browsercheck.js` 里已经改成走
+    `m.setBombCarrier(e, true)` + `e.slot = 7`；新写用例请照抄。
+51. **`startMatch()` 会随机发一次炸弹**：写"掉落 / 拾取"这类用例前先
+    `for (const e of m.teams.T) m.setBombCarrier(e, false)` 清干净，
+    否则随机命中会导致用例时灵时不灵（`setBombCarrier` 内部虽然有全局唯一清理，
+    但"谁拿着"仍然不可控）。
+52. **包匪不能用 `scatter()` 定目标点**：`scatter` 的散布半径是 4~11 米，
+    而安放要求距包点圆心 `radius*0.75`（约 3.75 米）内 —— 撒到边缘的 Bot
+    会站在圈外干等，**永远不下包**。包匪的 `objective` 必须直接是包点中心。
+53. **`planting` 必须和 `defuse` 一样在 `navigate()` 里提前 return**：
+    安放要原地站 3.2 秒，而「卡住脱困」的判定是"1.2 秒位移 < 0.42m 就算卡住"，
+    于是 Bot 刚下包 1.2 秒就被判定卡住、走开换目标，进度直接清零。
+    表现就是「Bot 到了包点却永远下不了包」—— 而且这个坑极难从日志看出来，
+    因为状态机看起来完全正常。同理，`weaponCheckTimer` 每 0.4 秒的
+    `selectBestWeapon()` 也要在 planting 状态跳过，否则会把 C4 换成步枪。
+54. **拆弹的所有权必须唯一（重要，曾导致"CT 完全拆不掉包"）**：
+    `updateBombInteraction` 是按实体逐个调用的。早期实现是
+    「只要当前拆弹者不是自己，就把 `defuser` 改成自己并把 `defuseProgress` 清零」——
+    一屋子 CT（尤其 4 个 CT Bot 全冲包时）会在**同一帧内互相抢占**，
+    进度被反复清零，永远只等于 1 帧的量（实测 12 秒只涨了 0.017）。
+    现在的规则：
+      - 当前拆弹者仍然有效（活着 / 按着 E / 在 1.7 米内）时，**谁都不许抢**；
+      - 只有本地玩家可以主动接手，且只在进度 < 0.75 秒时（避免误按 E 把队友快拆完的包清零）。
+    回归用例见 `test/smoke.js` 第 13 节「三人同时按 E 也能拆掉」。
+55. **HUD 进度条要先判拆弹、再判安放**：两个身份在同一帧可能同时为真
+    （换边后 handoff 的时序），顺序反了会出现「CT 正在拆弹，进度条却写着安放 C4 并且满格」。
 
 ---
 

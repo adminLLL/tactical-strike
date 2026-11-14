@@ -5,8 +5,12 @@
 (function (global) {
   'use strict';
 
+  // === CONFIG ===
+  // 胜利结算画面停留秒数，到点自动退回房间（0 或负数 = 不自动返回，只等玩家点按钮）
+  const VICTORY_AUTO_SEC = 6;
+
   const App = {
-    state: 'menu',            // menu | lobby | playing | paused
+    state: 'menu',            // menu | lobby | playing | paused | victory
     match: null,
     room: null,
     canvas: null,
@@ -76,7 +80,9 @@
         onChatSend: (t) => this.sendChat(t),
         onSetting: (k, v) => this.onSetting(k, v),
         onResume: () => this.resume(),
-        onQuit: () => this.quitToMenu()
+        onQuit: () => this.quitToMenu(),
+        onVictoryBack: () => this.exitToRoom(),
+        onVictoryMenu: () => this.exitToMenuFromVictory()
       });
       BUYMENU.init();
       if (global.ARSENAL) {
@@ -126,6 +132,14 @@
         }
         if (e.repeat) return;
         this.keys[k] = true;
+        // 结算画面：Enter / Space / Esc 立刻返回房间，不用等倒计时
+        if (this.state === 'victory') {
+          if (k === 'Enter' || k === 'Space' || k === 'Escape') {
+            e.preventDefault();
+            this.exitToRoom();
+          }
+          return;
+        }
         if (k === 'Escape') {
           e.preventDefault();
           // ESC 优先关闭购买菜单，绝不能触发 pause/resume
@@ -162,6 +176,7 @@
           case 'Digit4': this.selectSlot(4); break;
           case 'Digit5': this.selectSlot(5); break;
           case 'Digit6': this.selectSlot(6); break;
+          case 'Digit7': this.selectSlot(7); break;
           case 'KeyR': e2.reload(); break;
           case 'KeyG': e2.wish.throwGrenade = true; break;
           case 'KeyF': e2.flashlight = !e2.flashlight; break;
@@ -528,6 +543,9 @@
         if (global.Audio) Audio.play('ui');
       });
 
+      // 全场结束：弹胜利结算画面，倒计时后自动回到房间
+      m.on('matchend', (r) => this.onMatchEnd(r));
+
       m.setMap(map);
       HUD.setMap(map);
       BUYMENU.setContext(local, m);
@@ -585,12 +603,99 @@
     quitToMenu() {
       this.state = 'menu';
       this.match = null;
+      this.victoryLeft = null;
+      this.acc = 0;
+      this.stopBgDriver();
       this.toggleScoreboard = false;
       HUD.showScoreboard(false);
       HUD.hide();
+      Menu.hideVictory();
       Menu.showPause(false);
       Menu.showMenu();
       if (document.exitPointerLock) document.exitPointerLock();
+    },
+
+    /* ============================================================
+       全场结束 → 胜利结算画面 → 退回房间
+       ============================================================ */
+
+    /**
+     * 收到 Match 的 'matchend' 事件：切到 victory 状态并弹出结算画面。
+     * 顺序很重要：先收掉指针锁定与 HUD，再显示结算层 ——
+     * 否则鼠标还锁在画布里，玩家根本点不到「返回房间」。
+     */
+    onMatchEnd(result) {
+      if (!result || this.state === 'victory') return;
+      this.victoryLeft = VICTORY_AUTO_SEC > 0 ? VICTORY_AUTO_SEC : null;
+      this._victorySec = null;
+      this.state = 'victory';
+      this.acc = 0;
+      this.stopBgDriver();
+      this.clearInputState();
+      this.toggleScoreboard = false;
+      if (global.BUYMENU && BUYMENU.open) BUYMENU.hide();
+      if (global.HUD) {
+        HUD.showScoreboard(false);
+        HUD.hideKillCard();
+        HUD.hide();
+      }
+      Menu.showPause(false);
+      if (document.exitPointerLock) document.exitPointerLock();
+      Menu.showVictory(result, VICTORY_AUTO_SEC);
+      if (global.Audio) Audio.play('ui');
+    },
+
+    /** 结算倒计时（只由 victory 状态下的主循环推进，不用定时器，免得反复进场累积） */
+    updateVictoryTimer(dt) {
+      if (this.victoryLeft == null) return;
+      this.victoryLeft -= dt;
+      const sec = Math.max(0, Math.ceil(this.victoryLeft));
+      if (sec !== this._victorySec) {
+        this._victorySec = sec;
+        Menu.setVictoryCount(sec);
+      }
+      if (this.victoryLeft <= 0) this.exitToRoom();
+    },
+
+    /**
+     * 结束结算、退回房间：保留房间名单 / 设置 / 地图，只把对局状态复位。
+     * 没有房间时（理论上快速开始也会先建房）退回主菜单兜底。
+     */
+    exitToRoom() {
+      if (this.state !== 'victory') return;
+      this.victoryLeft = null;
+      Menu.hideVictory();
+      // ⚠️ 必须清空 match：否则主循环里 `this.state === 'victory' && this.match`
+      //    不成立，但 paused 分支和其它残留引用仍会拿旧场景渲染，回房间后画面是「上一局的定格」
+      this.match = null;
+      this.acc = 0;
+      this.toggleScoreboard = false;
+      if (global.HUD) HUD.showScoreboard(false);
+      if (global.BUYMENU && BUYMENU.open) BUYMENU.hide();
+      Menu.showPause(false);
+      if (document.exitPointerLock) document.exitPointerLock();
+
+      if (this.room) {
+        const me = this.room.players.find(p => p.id === this.room.localId);
+        if (me) me.ready = true;         // 回房间后默认已准备，可以直接再开一局
+        this.room.started = false;
+        this.state = 'lobby';
+        Menu.renderRoom(this.room);
+        Menu.showLobby();
+        this.room.pushChat('本局结束，已返回房间', '系统', true);
+      } else {
+        this.state = 'menu';
+        Menu.showMenu();
+      }
+      if (global.Audio) Audio.play('ui');
+    },
+
+    /** 结算画面点「返回主菜单」 */
+    exitToMenuFromVictory() {
+      if (this.state !== 'victory') return;
+      this.victoryLeft = null;
+      Menu.hideVictory();
+      this.quitToMenu();
     },
 
     /* ============================================================
@@ -600,6 +705,12 @@
       const m = this.match;
       if (!m || !m.local) return;
       const e = m.local;
+      if (slot === 7) {
+        // C4：只有携带炸弹的 T 才有这个槽，没拿炸弹时按 7 只给一句提示
+        if (e.hasBomb && e.weapons[7]) e.switchSlot(7);
+        else if (global.HUD) HUD.banner('没有 C4', '炸弹不在你身上', '#ff9f6b', 1.6);
+        return;
+      }
       if (slot >= 4) {
         const type = { 4: 'he', 5: 'smoke', 6: 'flash' }[slot];
         if ((e.grenades[type] || 0) > 0) {
@@ -629,6 +740,7 @@
       for (let sl = 1; sl <= 3; sl++) if (e.weapons[sl]) avail.push(sl);
       const gname = { 4: 'he', 5: 'smoke', 6: 'flash' };
       for (let sl = 4; sl <= 6; sl++) if ((e.grenades[gname[sl]] || 0) > 0) avail.push(sl);
+      if (e.hasBomb && e.weapons[7]) avail.push(7);
       if (!avail.length) return;
       let idx = avail.indexOf(e.slot);
       if (idx < 0) idx = 0;
@@ -670,6 +782,10 @@
         this.simulate(dt, 5);
         // 隐藏时不渲染（此时 rAF 本来也被浏览器停掉了，这里只是兜底）
         if (!document.hidden) this.render(dt);
+      } else if (this.state === 'victory' && this.match) {
+        // 结算画面：停掉逻辑推进，只保留静止的 3D 场景当背景 + 推进返回倒计时
+        if (!document.hidden) this.render(dt);
+        this.updateVictoryTimer(dt);
       } else if (this.match && this.state === 'paused') {
         this.render(dt);
       }
@@ -692,6 +808,10 @@
       this.acc += dt;
       let steps = 0;
       while (this.acc >= this.fixed && steps < limit) {
+        // ⚠️ 终局是在 Match.update 内部同步抛上来的（击杀达标立刻判定），
+        //    此时 state 已经切成 victory。不在这里中断的话，
+        //    这一帧剩下的子步会继续推进——比赛结束后还在跑、还在开枪。
+        if (this.state !== 'playing') { this.acc = 0; break; }
         this.step(this.fixed);
         this.acc -= this.fixed;
         steps++;
@@ -1016,6 +1136,17 @@
         R.addInstance(mat, 'gun_polymer', [0.9, 0.8, 0.25, 1]);
         const blink = (Math.sin(m.time * (m.bomb.timer < 10 ? 22 : 8)) > 0) ? 1 : 0.15;
         R.addSprite([m.bomb.pos[0], m.bomb.pos[1] + 0.26, m.bomb.pos[2]], 0.10, 'glow', [1, 0.2, 0.1, blink]);
+      }
+
+      // ---- 掉在地上的 C4（携带者阵亡后）----
+      if (!m.bomb.planted && m.bomb.dropped && m.bomb.pos) {
+        const bp = m.bomb.pos;
+        M.mat4compose(mat, [bp[0], 0.14, bp[2]], m.time * 0.25, 0, 0, 0.34, 0.18, 0.24);
+        R.addInstance(mat, 'gun_polymer', [0.92, 0.84, 0.34, 1]);
+        // 脉冲红光：掉在角落也能一眼看到
+        const blink = (Math.sin(m.time * 6) > 0) ? 1 : 0.2;
+        R.addSprite([bp[0], 0.34, bp[2]], 0.26, 'glow', [1, 0.25, 0.12, 0.55 * blink]);
+        R.addSprite([bp[0], 0.34, bp[2]], 0.44, 'glow', [1, 0.2, 0.1, 0.20 * blink]);
       }
 
       // ---- 视角模型 ----

@@ -91,7 +91,10 @@
     this.weaponCheckTimer = (this.weaponCheckTimer || 0) - dt;
     if (this.weaponCheckTimer <= 0) {
       this.weaponCheckTimer = 0.4;
-      e.selectBestWeapon();
+      // ⚠️ 正在安放时不能换枪：安放要求 C4 拿在手上（slot 7），
+      //    这里每 0.4 秒 selectBestWeapon 一次会把 C4 换成步枪，
+      //    安放进度被反复打断 —— 表现为「Bot 到了包点却永远不下包」。
+      if (this.state !== 'planting') e.selectBestWeapon();
     }
     this.perceive(dt, ctx);
     this.decide(dt, ctx);
@@ -223,11 +226,19 @@
     if (e.team === 'T' && e.hasBomb) {
       const site = this.chooseSite(ctx);
       this.state = 'to_site';
-      this.objective = this.scatter(site.pos);
+      // ⚠️ 包匪必须直奔包点**中心**，不能用 scatter 撒点：
+      //    scatter 的散布半径是 4~11 米，而安放要求距圆心 radius*0.75（约 3.75 米）内，
+      //    撒到边缘的 Bot 会站在圈外干等，永远不下包（表现为"回合打光时间"）。
+      this.objective = [site.pos[0], 0, site.pos[2]];
       // 到达包点后开始安放
       if (M.v3dist(e.pos, site.pos) <= site.radius * 0.75) {
+        // 安放要求 C4 拿在手上：先切到 7 号槽，否则按住 E 也不会有进度
+        if (e.slot !== 7 && e.weapons[7]) e.switchSlot(7);
         e.wish.use = true;
         this.state = 'planting';
+      } else if (e.slot === 7) {
+        // 还没到包点就把枪换回来 —— 拿着 C4 跑路等于送
+        e.selectBestWeapon();
       }
       return;
     }
@@ -347,9 +358,15 @@
     w.f = 0; w.r = 0; w.jump = false; w.crouch = false; w.walk = false;
 
     if (this.state === 'idle') { this.path = []; return; }
-    if (this.state === 'defuse') {
-      // 站在炸弹旁拆弹
+    if (this.state === 'defuse' || this.state === 'planting') {
+      // 站定执行目标动作（拆弹 / 下包）。
+      // ⚠️ 必须在这里 return，不能落到下面的「卡住脱困」逻辑：
+      //    安放要 3.2 秒原地不动，而脱困判定是「1.2 秒位移 < 0.42m 就算卡住」，
+      //    于是 Bot 刚下包 1.2 秒就被判定卡住、走开去别处 —— 进度直接清零，
+      //    表现为「Bot 到了包点却永远下不了包」。
       w.f = 0; w.r = 0;
+      this.stuckWindowTime = 0;
+      this.stuckWindowStart = e.pos.slice();
       return;
     }
 

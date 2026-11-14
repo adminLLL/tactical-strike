@@ -77,7 +77,14 @@
       <div class="buy-items" id="buy-items"></div>
     </div>
 
-    <div id="freeze-hint" class="hidden">按 <b>B</b> 打开购买菜单购买 · <b>1-6</b> 切换武器（购买期也是切换，不会误买）</div>
+    <div id="freeze-hint" class="hidden">按 <b>B</b> 打开购买菜单购买 · <b>1-7</b> 切换武器（购买期也是切换，不会误买）</div>
+    <!-- C4 安放 / 拆除进度条 -->
+    <div id="bomb-progress" class="hidden">
+      <div class="bp-label" id="bp-label">安放 C4</div>
+      <div class="bp-track"><i id="bp-fill"></i></div>
+      <div class="bp-hint" id="bp-hint"></div>
+    </div>
+    <div id="bomb-drop-hint" class="hidden"></div>
     <div id="respawn-hint" class="hidden">阵亡 · <b id="respawn-sec">5</b> 秒后复活</div>
     <div id="spectate-info" class="hidden"></div>
     <!-- 狙击镜：圆形遮罩 + 中心十字准星（只用 CSS 画，零资源） -->
@@ -324,6 +331,37 @@
     </div>
   </div>
 
+  <!-- ======================= 胜利结算 ======================= -->
+  <div id="screen-victory" class="screen hidden">
+    <div class="vic-bg"></div>
+    <div class="vic-inner">
+      <div class="vic-head">
+        <div class="vic-tag" id="vic-tag">爆破模式 · 荒漠据点</div>
+        <div class="vic-result" id="vic-result">VICTORY</div>
+        <div class="vic-sub" id="vic-sub">T 方获胜 · 9 : 5</div>
+      </div>
+
+      <div class="vic-body">
+        <div class="vic-card">
+          <div class="vc-title">你的战绩</div>
+          <ul class="vic-stats" id="vic-stats"></ul>
+        </div>
+        <div class="vic-card wide">
+          <div class="vc-title">全场数据<span class="vc-mvp" id="vic-mvp"></span></div>
+          <div class="vic-teams" id="vic-teams"></div>
+        </div>
+      </div>
+
+      <div class="vic-foot">
+        <div class="vic-count" id="vic-count">6 秒后返回房间</div>
+        <div class="vic-btns">
+          <button class="btn primary" data-act="victory-back" id="vic-back">立即返回房间</button>
+          <button class="btn ghost" data-act="victory-menu">返回主菜单</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ======================= 设置 ======================= -->
   <div id="screen-settings" class="screen hidden">
     <div class="menu-bg"></div>
@@ -382,12 +420,12 @@
         <div><b>鼠标左键</b><span>射击</span></div>
         <div><b>鼠标右键</b><span>瞄准（开镜）</span></div>
         <div><b>R</b><span>换弹</span></div>
-        <div><b>1 2 3 4 5 6</b><span>主武器 / 手枪 / 刀 / 手雷 / 烟雾 / 闪光</span></div>
+        <div><b>1 2 3 4 5 6 7</b><span>主武器 / 手枪 / 刀 / 手雷 / 烟雾 / 闪光 / C4</span></div>
         <div><b>B → 1 → 1</b><span>两级购买：先按数字选分类，再按数字买物品</span></div>
         <div><b>购买期数字键</b><span>1 主武器 · 2 手枪 · 3 装备 · 4 手雷 · 5 拆弹器</span></div>
         <div><b>G</b><span>投掷手雷</span></div>
         <div><b>B</b><span>购买菜单（冻结时间）</span></div>
-        <div><b>E</b><span>安放 / 拆除炸弹</span></div>
+        <div><b>E</b><span>按住：安放 C4（需先按 7 拿出）/ 拆除炸弹</span></div>
         <div><b>F</b><span>手电筒</span></div>
         <div><b>Tab</b><span>查看比分</span></div>
         <div><b>Esc</b><span>暂停菜单</span></div>

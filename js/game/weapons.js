@@ -45,6 +45,7 @@
     /* ---------------- 步枪 ---------------- */
     ak47: {
       id: 'ak47', vmLayer: 'gun_wood', name: 'AK-47', short: 'AK', cls: 'rifle', slot: 1,
+      team: 'T',                       // 仅 T 可购买
       price: 2700, damage: 36, armorPen: 0.775, rpm: 600, mag: 30, reserve: 90,
       reload: 2.4, spread: 0.62, moveMul: 0.96, recoilV: 1.75, recoilH: 0.85,
       recover: 6.5, fire: 'auto', kill: 300, shape: 'rifle', sound: 'rifle',
@@ -52,6 +53,7 @@
     },
     m4: {
       id: 'm4', vmLayer: 'gun_polymer', name: 'M4A4', short: 'M4', cls: 'rifle', slot: 1,
+      team: 'CT',                      // 仅 CT 可购买
       price: 3100, damage: 33, armorPen: 0.70, rpm: 666, mag: 30, reserve: 90,
       reload: 3.1, spread: 0.52, moveMul: 0.97, recoilV: 1.25, recoilH: 0.62,
       recover: 7.5, fire: 'auto', kill: 300, shape: 'rifle', sound: 'rifle',
@@ -96,6 +98,17 @@
       recover: 10, fire: 'semi', kill: 1500, shape: 'knife', sound: 'knife',
       desc: '无声的近战武器，背刺造成致命伤害。'
     },
+    /* ---------------- 特殊装备（C4） ----------------
+     * C4 不是"买"来的，而是每回合发给一名 T。
+     * 它占一个武器槽（7），必须拿在手上才能安放；
+     * 拿在手上时不能开火（canFire 直接拦掉）。 */
+    c4: {
+      id: 'c4', name: 'C4 炸弹', short: 'C4', cls: 'bomb', slot: 7,
+      price: 0, damage: 0, armorPen: 0, rpm: 60, mag: 0, reserve: 0,
+      reload: 0, spread: 0, moveMul: 1.0, recoilV: 0, recoilH: 0,
+      recover: 8, fire: 'semi', kill: 0, shape: 'c4', sound: 'he',
+      desc: '按 7 拿出 C4，站在包点按住 E 安放。安放后 40 秒引爆。'
+    },
     /* ---------------- 投掷物 ---------------- */
     he: {
       id: 'he', name: '高爆手雷', short: 'HE', cls: 'grenade', slot: 4,
@@ -118,7 +131,7 @@
   const GEAR = {
     kevlar: { id: 'kevlar', name: '防弹衣', price: 650, armor: 100, helmet: false, desc: '提供 100 点护甲，减伤但无法保护头部。' },
     kevlar_helmet: { id: 'kevlar_helmet', name: '防弹衣+头盔', price: 1000, armor: 100, helmet: true, desc: '100 点护甲并保护头部，全方位减伤。' },
-    defuse: { id: 'defuse', name: '拆弹器', price: 400, defuse: true, desc: '拆弹时间从 10 秒缩短至 5 秒。' },
+    defuse: { id: 'defuse', name: '拆弹器', price: 400, defuse: true, team: 'CT', desc: '拆弹时间从 10 秒缩短至 5 秒（仅 CT 可购买）。' },
     ammo: { id: 'ammo', name: '弹药补给', price: 100, desc: '为所有武器补充弹药。' }
   };
 
@@ -139,8 +152,8 @@
     {
       id: 'rifle', name: '步枪', items: [
         { id: 'galil', price: 1800, name: 'Galil AR', desc: '廉价步枪，弹匣更大，预算有限时的主武器。' },
-        { id: 'ak47', price: 2700, name: 'AK-47', desc: 'T 方主步枪，一枪头必杀，后坐力大。' },
-        { id: 'm4', price: 3100, name: 'M4A4', desc: 'CT 方主步枪，后坐力小、精度高、容错大。' }
+        { id: 'ak47', price: 2700, name: 'AK-47', team: 'T', desc: 'T 方主步枪，一枪头必杀，后坐力大。' },
+        { id: 'm4', price: 3100, name: 'M4A4', team: 'CT', desc: 'CT 方主步枪，后坐力小、精度高、容错大。' }
       ]
     },
     {
@@ -158,7 +171,7 @@
       id: 'gear', name: '装备', items: [
         { id: 'kevlar', price: 650, name: '防弹衣', desc: '100 点护甲。' },
         { id: 'kevlar_helmet', price: 1000, name: '防弹衣+头盔', desc: '100 点护甲并保护头部。' },
-        { id: 'defuse', price: 400, name: '拆弹器', desc: '拆弹时间 10 秒 → 5 秒。' }
+        { id: 'defuse', price: 400, name: '拆弹器', team: 'CT', desc: '拆弹时间 10 秒 → 5 秒（仅 CT）。' }
       ]
     },
     {

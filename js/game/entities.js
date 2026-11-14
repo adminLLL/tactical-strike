@@ -347,7 +347,8 @@
     const st = this.weaponState();
     if (!st) return false;
     const w = WEAPONS.get(st.id);
-    if (!w || w.cls === 'grenade') return false;
+    // 手雷和 C4 都不是"开火"的武器：C4 拿在手上只能安放
+    if (!w || w.cls === 'grenade' || w.cls === 'bomb') return false;
     if (w.cls === 'melee') return true;          // 近战不需要弹药
     if (st.ammo <= 0) { this.reload(); return false; }
     return true;
@@ -520,10 +521,33 @@
     put(p[0] - Math.cos(yaw) * 0.30, armY - deadFlat * 0.3, p[2] - Math.sin(yaw) * 0.30,
       0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch + 0.25, deadFlat * 1.2);
 
+    // ---- 背后的 C4：携带炸弹的玩家第三人称能直接看出来 ----
+    if (this.alive && this.hasBomb) {
+      const ox = Math.sin(yaw), oz = -Math.cos(yaw);      // 前方
+      const bx = p[0] - ox * 0.21, bz = p[2] - oz * 0.21; // 背后
+      const by = p[1] + bodyY + bodyH * 0.55;
+      // 包体（橄榄绿，比衣服亮一档才看得出来）
+      put(bx, by, bz, 0.30, 0.17, 0.20, 'gun_polymer', [1.35, 1.24, 0.55, 1], 0, 0);
+      // 束带
+      put(bx, by + 0.11, bz, 0.33, 0.035, 0.23, 'pants', [0.22, 0.22, 0.25, 1], 0, 0);
+      // 红色指示灯（闪烁）
+      const on = (Math.floor(Date.now() / 500) % 2) === 0;
+      put(bx - ox * 0.11, by + 0.02, bz - oz * 0.11, 0.06, 0.06, 0.06,
+        'gun_metal', on ? [1.6, 0.16, 0.10, 1] : [0.55, 0.12, 0.09, 1], 0, 0);
+    }
+
     // 手中的武器
     if (this.alive) {
       const w = this.weapon();
-      if (w && w.cls !== 'grenade') {
+      if (w && w.cls === 'bomb') {
+        // 手持 C4（安放时被其他玩家看到）
+        const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+        const rx = Math.cos(yaw), rz = Math.sin(yaw);
+        const gx = p[0] + fx * 0.34 + rx * 0.10;
+        const gy = p[1] + (crouch ? 0.72 : 1.06);
+        const gz = p[2] + fz * 0.34 + rz * 0.10;
+        put(gx, gy, gz, 0.26, 0.14, 0.20, 'gun_polymer', [0.86, 0.78, 0.30, 1], 0, 0);
+      } else if (w && w.cls !== 'grenade') {
         const fx = Math.sin(yaw), fz = -Math.cos(yaw);
         const rx = Math.cos(yaw), rz = Math.sin(yaw);
         const gx = p[0] + fx * 0.42 + rx * 0.16;
@@ -579,7 +603,8 @@
     shotgun: { w: 0.11, h: 0.20, l: 0.76, layer: 'gun_wood' },
     lmg: { w: 0.14, h: 0.22, l: 0.90, layer: 'gun_metal' },
     knife: { w: 0.03, h: 0.05, l: 0.34, layer: 'gun_metal' },
-    grenade: { w: 0.10, h: 0.14, l: 0.10, layer: 'gun_polymer' }
+    grenade: { w: 0.10, h: 0.14, l: 0.10, layer: 'gun_polymer' },
+    c4: { w: 0.14, h: 0.075, l: 0.11, layer: 'gun_polymer' }
   };
 
   /**
@@ -638,6 +663,17 @@
       p.dy += 0.014 * k;
       p.roll += (this.vmKickYaw || 0) * 0.055 * k;
       p.yaw += (this.vmKickYaw || 0) * 0.022 * k;
+    }
+
+    // ---- 安放 / 拆除 C4：整体下压（像蹲下去放包）----
+    // plantingT 由 match 在安放进度里写入 0→1
+    if (this.plantingT > 0) {
+      const t = Math.min(1, this.plantingT);
+      const s = Math.sin(Math.PI * Math.min(1, 0.15 + t * 0.9));
+      p.dy -= 0.30 * s;
+      p.dz += 0.09 * s;
+      p.pitch += 0.55 * s;
+      p.roll += 0.16 * s;
     }
 
     // ---- 匕首挥击：蓄力 → 斜劈 ----
@@ -735,6 +771,29 @@
       put(m, 'gun_polymer', [0.5, 0.6, 0.45, 1], { view: true });
       M.mat4compose(m, [px + 0.02, py + 0.045, pz], 0.4, 0.3, 0, 0.03, 0.03, 0.03);
       put(m, 'gun_metal', [0.7, 0.7, 0.72, 1], { view: true });
+      return;
+    }
+
+    if (w.cls === 'bomb') {
+      // ---- C4：军绿方盒 + 绿色电路板 + 闪烁红色指示灯 + 红/蓝引线 ----
+      // 尺寸控制在"手心能托住"的量级，别贴脸糊掉半个屏幕
+      const blink = (Math.floor(Date.now() / 420) % 2) === 0 ? 1 : 0.2;
+      const bx = px - 0.005, by = py + 0.035, bz = pz + 0.03;
+      const bYaw = 0.34, bPitch = -0.16;
+      // 包体（橄榄绿）
+      M.mat4compose(m, [bx, by, bz], bYaw, bPitch, 0.05, 0.135, 0.072, 0.108);
+      put(m, 'gun_polymer', [1.30, 1.16, 0.52, 1], { view: true });
+      // 顶面电路板（墨绿）
+      M.mat4compose(m, [bx, by + 0.040, bz], bYaw, bPitch, 0.05, 0.096, 0.012, 0.065);
+      put(m, 'gun_metal', [0.22, 0.62, 0.34, 1], { view: true });
+      // 指示灯（红 / 暗交替）
+      M.mat4compose(m, [bx - 0.032, by + 0.048, bz + 0.008], bYaw, bPitch, 0, 0.020, 0.009, 0.020);
+      put(m, 'gun_metal', [1, 0.10 + blink * 0.15, 0.08, 1], { view: true });
+      // 引线（红 / 蓝两根，从顶部往前垂）
+      M.mat4compose(m, [bx + 0.030, by + 0.032, bz - 0.061], 0.45, 0.50, 0, 0.005, 0.005, 0.083);
+      put(m, 'gun_polymer', [0.85, 0.14, 0.10, 1], { view: true });
+      M.mat4compose(m, [bx + 0.043, by + 0.030, bz - 0.056], 0.18, 0.50, 0, 0.005, 0.005, 0.076);
+      put(m, 'gun_polymer', [0.15, 0.38, 0.85, 1], { view: true });
       return;
     }
 

@@ -22,6 +22,7 @@
         settings: document.getElementById('screen-settings'),
         help: document.getElementById('screen-help'),
         pause: document.getElementById('screen-pause'),
+        victory: document.getElementById('screen-victory'),
         loading: document.getElementById('screen-loading'),
         modalJoin: document.getElementById('modal-join'),
         mapGrid: document.getElementById('menu-map-grid'),
@@ -65,7 +66,7 @@
 
     /* ---------------- 屏幕切换 ---------------- */
     hideAll() {
-      for (const k of ['menu', 'lobby', 'settings', 'help', 'pause', 'loading']) {
+      for (const k of ['menu', 'lobby', 'settings', 'help', 'pause', 'loading', 'victory']) {
         if (this.el[k]) this.el[k].classList.add('hidden');
       }
     },
@@ -85,6 +86,91 @@
       if (global.ARSENAL) ARSENAL.open(from || 'menu');
     },
     showPause(v) { if (this.el.pause) this.el.pause.classList.toggle('hidden', !v); },
+
+    /* ---------------- 胜利结算画面 ---------------- */
+    /**
+     * 渲染并显示全场结算（结果对象来自 Match.buildResult()）。
+     * @param {object} r 结算数据
+     * @param {number} autoSec 自动返回房间的秒数（<=0 表示不自动返回）
+     */
+    showVictory(r, autoSec) {
+      if (!r || !this.el.victory) return;
+      const esc = (t) => String(t == null ? '' : t)
+        .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      const isTDM = r.mode === 'tdm';
+      const winLabel = r.winner ? (r.winner === 'T' ? 'T 方' : 'CT 方') : null;
+
+      // 标题：VICTORY / DEFEAT / DRAW
+      const res = document.getElementById('vic-result');
+      if (res) {
+        res.textContent = r.draw ? 'DRAW' : (r.win ? 'VICTORY' : 'DEFEAT');
+        res.className = 'vic-result ' + (r.draw ? 'draw' : (r.win ? 'win' : 'lose'));
+      }
+      const tag = document.getElementById('vic-tag');
+      if (tag) tag.textContent = (isTDM ? '团队竞技' : '爆破模式') + ' · ' + (r.mapName || '—');
+
+      const sub = document.getElementById('vic-sub');
+      if (sub) {
+        sub.innerHTML =
+          '<b class="vs-team ' + (r.winner === 'CT' ? 'ct' : (r.winner === 'T' ? 't' : '')) + '">' +
+          (winLabel ? winLabel + ' 获胜' : '平局') + '</b>' +
+          ' · 比分 <b>' + r.score.T + ' : ' + r.score.CT + '</b>' +
+          (isTDM ? ' 击杀' : ' 回合') +
+          (r.reason ? '<span class="vs-reason">' + esc(r.reason) + '</span>' : '');
+      }
+
+      // 自己这一局的战绩
+      const mine = r.mine;
+      const stats = document.getElementById('vic-stats');
+      if (stats) {
+        const items = mine ? [
+          ['击杀', mine.kills], ['死亡', mine.deaths], ['助攻', mine.assists],
+          ['K/D', mine.kd], ['总伤害', mine.damage],
+          ['阵营', mine.team === 'T' ? 'T 方' : 'CT 方']
+        ] : [];
+        stats.innerHTML = items.length
+          ? items.map(it => '<li><span>' + it[0] + '</span><b>' + it[1] + '</b></li>').join('')
+          : '<li class="none">未参战</li>';
+      }
+
+      // 全场名单（两队各一栏）
+      const mvpEl = document.getElementById('vic-mvp');
+      if (mvpEl) {
+        mvpEl.textContent = r.mvp ? ('全场最佳 · ' + r.mvp.name + '（' + r.mvp.kills + ' 杀）') : '';
+      }
+      const teamsEl = document.getElementById('vic-teams');
+      if (teamsEl) {
+        const sortFn = (a, b) => b.kills - a.kills || b.damage - a.damage || a.deaths - b.deaths;
+        const col = (team, label, cls) => {
+          const list = r.rows.filter(p => p.team === team).sort(sortFn);
+          const rows = list.map(p =>
+            '<tr class="' + (p.isLocal ? 'me ' : '') + (r.mvp && p.id === r.mvp.id ? 'mvp ' : '') + '">' +
+            '<td class="nm">' + esc(p.name) + (p.isBot ? '<i>BOT</i>' : '') + '</td>' +
+            '<td>' + p.kills + '</td><td>' + p.deaths + '</td><td>' + p.assists + '</td>' +
+            '<td class="kd">' + p.kd + '</td><td>' + p.damage + '</td></tr>'
+          ).join('') || '<tr><td class="nm" colspan="6">—</td></tr>';
+          return '<div class="vt-col ' + cls + '">' +
+            '<div class="vt-head">' + label + '<b>' + (team === 'T' ? r.score.T : r.score.CT) + '</b></div>' +
+            '<table><thead><tr><th class="nm">玩家</th><th>K</th><th>D</th><th>A</th><th>K/D</th><th>伤害</th></tr></thead>' +
+            '<tbody>' + rows + '</tbody></table></div>';
+        };
+        teamsEl.innerHTML = col('T', 'T · 恐怖分子', 't') + col('CT', 'CT · 反恐精英', 'ct');
+      }
+
+      this.setVictoryCount(autoSec);
+      this.showScreen('victory');
+    },
+
+    /** 更新「N 秒后返回房间」倒计时（n<=0 时改为提示可手动返回） */
+    setVictoryCount(n) {
+      const el = document.getElementById('vic-count');
+      if (!el) return;
+      if (n == null || n <= 0) el.textContent = '按 Enter / Esc 或点击按钮返回房间';
+      else el.textContent = Math.ceil(n) + ' 秒后自动返回房间';
+    },
+
+    hideVictory() { if (this.el.victory) this.el.victory.classList.add('hidden'); },
+
     showModalJoin(v) { this.el.modalJoin.classList.toggle('hidden', !v); },
 
     setLoading(pct, text) {
@@ -348,6 +434,8 @@
           case 'resume': if (h.onResume) h.onResume(); break;
           case 'pause-settings': this._settingsFrom = 'pause'; this.showSettings(); break;
           case 'quit-to-menu': if (h.onQuit) h.onQuit(); break;
+          case 'victory-back': if (h.onVictoryBack) h.onVictoryBack(); break;
+          case 'victory-menu': if (h.onVictoryMenu) h.onVictoryMenu(); break;
           case 'arsenal': this.showArsenal(btn.dataset.from || 'menu'); break;
         }
       });

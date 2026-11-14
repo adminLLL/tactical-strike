@@ -197,7 +197,7 @@ line('【问题5】TDM 金钱限制');
   m.applyDamage(victim, 200, 'chest', e, WEAPONS.get('ak47'));
   console.log('  击杀后金钱: ' + before + ' → ' + e.money);
   console.log('  → 16000 上限是否导致买不了贵装备:');
-  console.log('    最贵武器价格: ' + Math.max(...Object.keys(WEAPONS.all ? WEAPONS.all() : {}).map(k => (WEAPONS.all ? WEAPONS.all() : {})[k].price || 0)));
+  console.log('    最贵武器价格: ' + Math.max(...Object.keys((WEAPONS.ALL || {})).map(k => ((WEAPONS.ALL || {}))[k].price || 0)));
 }
 
 /* ================= 汇总 ================= */
