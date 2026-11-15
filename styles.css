@@ -804,7 +804,18 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 /* 按键只负责往 App.keys / mouseDX / mouseDown 里写值，
    游戏逻辑本身完全不感知触摸（见 js/main.js 的 initTouch） */
 #touch-ui {
-  position: absolute; inset: 0; z-index: 15;
+  /* 所有尺寸按「屏高」换算：横屏手机高度只有 320~430px，
+     固定 px 会直接把按钮顶出屏幕。要整体放大/缩小只改这几行。 */
+  --tb-pad: clamp(7px, 1.8vh, 14px);        /* 距屏幕边缘 */
+  --tb-gap: clamp(4px, 1.2vh, 9px);         /* 按键间距 */
+  --tb-btn: clamp(36px, 10.5vh, 52px);      /* 常规按钮直径（≈拇指最小可点尺寸） */
+  --tb-fire: clamp(58px, 18vh, 90px);       /* 开火键 */
+  --tb-stick: clamp(76px, 23vh, 116px);     /* 摇杆底盘 */
+  --tb-top: clamp(32px, 8.4vh, 44px);       /* 顶部小按钮 */
+
+  /* fixed 而不是 absolute：#touch-ui 的父级是 body，
+     absolute 会以整个文档为基准，页面稍长就会 anchor 到屏幕外 */
+  position: fixed; inset: 0; z-index: 15;
   display: none; touch-action: none;
   user-select: none; -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
@@ -817,8 +828,8 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #touch-look { position: absolute; inset: 0; }
 
 #stick {
-  position: absolute; left: 16px; bottom: 16px;
-  width: 128px; height: 128px; border-radius: 50%;
+  position: absolute; left: var(--tb-pad); bottom: var(--tb-pad);
+  width: var(--tb-stick); height: var(--tb-stick); border-radius: 50%;
   background: rgba(10,14,20,.30);
   border: 1px solid rgba(255,255,255,.22);
   box-shadow: inset 0 0 26px rgba(0,0,0,.40);
@@ -829,8 +840,10 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   background: rgba(255,255,255,.32);
 }
 #stick-knob {
-  position: absolute; left: 50%; top: 50%; width: 56px; height: 56px;
-  margin: -28px 0 0 -28px; border-radius: 50%;
+  position: absolute; left: 50%; top: 50%;
+  width: calc(var(--tb-stick) * .44); height: calc(var(--tb-stick) * .44);
+  margin: calc(var(--tb-stick) * -.22) 0 0 calc(var(--tb-stick) * -.22);
+  border-radius: 50%;
   background: rgba(240,160,74,.50);
   border: 1px solid rgba(255,222,180,.80);
   box-shadow: 0 2px 10px rgba(0,0,0,.40);
@@ -840,7 +853,7 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #touch-ui .tbtn {
   display: flex; align-items: center; justify-content: center;
   padding: 0; margin: 0; border-radius: 50%;
-  font-size: 13px; line-height: 1; color: #eef4fa;
+  font-size: calc(var(--tb-btn) * .34); line-height: 1; color: #eef4fa;
   background: rgba(12,18,26,.42);
   border: 1px solid rgba(255,255,255,.26);
   text-shadow: 0 1px 3px rgba(0,0,0,.90);
@@ -854,26 +867,47 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   color: #17110a;
 }
 
-#touch-ui .tb-col { position: absolute; display: flex; gap: 10px; }
-#touch-ui .tb-col .tbtn { width: 58px; height: 58px; }
+#touch-ui .tb-col { position: absolute; display: flex; gap: var(--tb-gap); }
+#touch-ui .tb-col .tbtn { width: var(--tb-btn); height: var(--tb-btn); }
 
-#tb-col-move { left: 156px; bottom: 20px; }
-#tb-col-a { right: 124px; bottom: 18px; flex-direction: column-reverse; }
-#tb-col-b { right: 18px; bottom: 128px; flex-direction: column-reverse; }
+/* 摇杆上方横排：蹲 / 丢枪 */
+#tb-col-move {
+  left: var(--tb-pad);
+  bottom: calc(var(--tb-pad) + var(--tb-stick) + var(--tb-gap));
+}
+#tb-col-move .tbtn {
+  width: calc(var(--tb-btn) * .92); height: calc(var(--tb-btn) * .92);
+  font-size: calc(var(--tb-btn) * .30);
+}
+
+/* 开火键左侧竖排：换弹 / 跳 / 镜（换弹最常用，排最下面贴着拇指） */
+#tb-col-a {
+  right: calc(var(--tb-pad) + var(--tb-fire) + var(--tb-gap));
+  bottom: var(--tb-pad); flex-direction: column-reverse;
+}
+/* 开火键上方竖排：使用 / 购买 / 切枪（使用要按住拆弹，放在离拇指最近的底部） */
+#tb-col-b {
+  right: var(--tb-pad);
+  bottom: calc(var(--tb-pad) + var(--tb-fire) + var(--tb-gap));
+  flex-direction: column-reverse;
+}
 
 #tb-fire {
-  position: absolute; right: 18px; bottom: 18px;
-  width: 100px; height: 100px;
-  font-size: 15px; font-weight: 700;
+  position: absolute; right: var(--tb-pad); bottom: var(--tb-pad);
+  width: var(--tb-fire); height: var(--tb-fire);
+  font-size: calc(var(--tb-fire) * .19); font-weight: 700;
   background: rgba(196,58,46,.42);
   border-color: rgba(255,158,148,.75);
 }
 
 #touch-ui .tb-top {
-  position: absolute; right: 16px; top: 12px;
-  display: flex; gap: 10px;
+  position: absolute; right: var(--tb-pad); top: var(--tb-pad);
+  display: flex; gap: var(--tb-gap);
 }
-#touch-ui .tb-top .tbtn { width: 46px; height: 46px; font-size: 11px; border-radius: 12px; }
+#touch-ui .tb-top .tbtn {
+  width: var(--tb-top); height: var(--tb-top);
+  font-size: calc(var(--tb-top) * .30); border-radius: 10px;
+}
 
 /* 竖屏提示：横屏是 FPS 唯一合理的姿势 */
 #touch-rotate {
@@ -882,7 +916,93 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   background: rgba(8,10,14,.95); color: #f0a04a;
   font-size: 15px; letter-spacing: .22em;
 }
-@media (orientation: portrait) { #touch-rotate { display: flex; } }
+@media (orientation: portrait) {
+  #touch-rotate { display: flex; }
+  /* 竖屏下摇杆/按键会压到 HUD，且横屏提示已经盖满屏幕 —— 干脆藏掉 */
+  #touch-ui .tbtn, #touch-ui .tb-col, #stick, #touch-look { visibility: hidden; }
+}
+
+/* ===================== 触屏下的 HUD 重排 ===================== */
+/* 桌面 HUD 把血量放左下、弹药放右下 —— 这两块正好被摇杆和开火键压住。
+   触屏模式把它们挪到屏幕正下方居中，雷达缩小，其余元素压扁。 */
+body.touch-mode #radar-wrap {
+  top: 8px; left: 8px;
+  transform: scale(.52); transform-origin: left top;
+}
+/* 屏越矮雷达越要小：320px 高的机器上 240px 的雷达会占掉近四成画面 */
+@media (max-height: 420px) {
+  body.touch-mode #radar-wrap { transform: scale(.46); }
+}
+@media (max-height: 360px) {
+  body.touch-mode #radar-wrap { transform: scale(.40); }
+}
+body.touch-mode #bottom-left {
+  left: 50%; right: auto; bottom: 3px;
+  transform: translateX(-100%);
+  font-size: 13px; gap: 9px; padding-right: 7px;
+}
+body.touch-mode #bottom-left .ico { font-size: 11px; }
+body.touch-mode #bottom-left .equip { font-size: 9px; }
+body.touch-mode #bottom-right {
+  left: 50%; right: auto; bottom: 3px; text-align: left; padding-left: 7px;
+}
+body.touch-mode #weapon-name { font-size: 10px; letter-spacing: .1em; }
+body.touch-mode #ammo { font-size: 19px; }
+body.touch-mode #ammo .sep { margin: 0 2px; }
+body.touch-mode #grenade-row { margin-top: 2px; justify-content: flex-start; }
+body.touch-mode #grenade-row .gnd { padding: 1px 5px; font-size: 9px; }
+
+body.touch-mode #score-strip { transform: translateX(-50%) scale(.82); transform-origin: top center; }
+body.touch-mode #alive-counts { font-size: 9px; top: 42px; gap: 8px; }
+
+/* 横幅在手机上按屏高压一档，否则「第 N 回合」会吃掉三分之一屏幕 */
+body.touch-mode #banner { font-size: clamp(17px, 5.2vh, 26px); top: 18%; }
+body.touch-mode #banner .sub { font-size: 11px; margin-top: 3px; letter-spacing: .1em; }
+
+/* 击杀信息原本贴右上角，会盖在「比分 / 暂停」上，挪到它们下面 */
+body.touch-mode #killfeed { right: 8px; top: 46px; gap: 3px; }
+body.touch-mode #killfeed .kf { font-size: 10px; padding: 2px 6px; }
+
+/* 键盘提示在触屏上没意义，换成触摸说法，并做成小胶囊免得和场景混在一起 */
+body.touch-mode #freeze-hint {
+  top: auto; bottom: 26%; width: auto; max-width: 78vw;
+  font-size: 11px; white-space: normal; line-height: 1.45;
+  padding: 4px 12px; border-radius: 999px;
+  background: rgba(10,14,20,.62); border: 1px solid rgba(240,160,74,.28);
+}
+body.touch-mode #bomb-progress { bottom: 92px; width: 56vw; }
+body.touch-mode #bomb-drop-hint { bottom: 136px; font-size: 11px; }
+body.touch-mode #respawn-hint { top: 38%; font-size: 12px; }
+body.touch-mode #fps-meter { display: none; }
+
+/* 键盘提示在触屏上没意义，换成触摸说法 */
+.fh-touch { display: none; }
+body.touch-mode .fh-key { display: none; }
+body.touch-mode .fh-touch { display: inline; }
+
+/* 触屏购买菜单：分类前的数字键没意义，把竖屏空间全留给商品列表 */
+body.touch-mode .buy-cats .cat b { display: none; }
+body.touch-mode #buy-menu { max-height: 94vh; overflow: hidden; }
+body.touch-mode .buy-header { padding: 8px 12px; gap: 10px; }
+body.touch-mode .buy-cats { padding: 8px 12px 0; gap: 5px; }
+body.touch-mode .buy-cats .cat { padding: 5px 10px; font-size: 11px; }
+/* 留出顶部标题栏与分类栏的高度，剩下的都给可滚动的商品列表 */
+body.touch-mode .buy-items {
+  padding: 8px 12px 12px; gap: 7px;
+  max-height: calc(94vh - 150px);
+  /* 手机横屏很矮：三列 + 紧凑卡片，一屏就能看完一个分类 */
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+}
+body.touch-mode .buy-item { padding: 8px 10px; }
+body.touch-mode .buy-item .bi-desc { font-size: 10px; line-height: 1.35; }
+/* 触屏没有数字键，这行角标只会压在价格/进度条上 —— 顶部提示已经说明"点装备直接买" */
+body.touch-mode .buy-item .bi-key { display: none; }
+body.touch-mode .buy-close { padding: 6px 12px; }
+/* 更矮的机器（<=380px 高）直接把描述省掉，只留名称/价格/购买提示 */
+@media (max-height: 380px) {
+  body.touch-mode .buy-item .bi-desc { display: none; }
+  body.touch-mode .buy-item .bi-bar { margin-top: 5px; }
+}
 
 /* ===================== 手机 / 窄屏基础适配 ===================== */
 /* 菜单原本按 1180px 桌面宽度设计，手机上会溢出到点不到，这里压成单列 */

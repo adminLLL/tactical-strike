@@ -5,6 +5,14 @@
 (function (global) {
   'use strict';
 
+  /** 提示文案：触屏玩家没有 E / 数字键，换成按钮名（运行时判断，切模式能立刻生效） */
+  function keyHint(desktop, touch) {
+    try {
+      if (global.App && global.App.mobile) return touch;
+    } catch (err) { /* 无头测试环境没有 App */ }
+    return desktop;
+  }
+
   const H = {
     el: {},
     map: null,
@@ -115,11 +123,13 @@
           show = true;
           pct = Math.min(1, b.plantProgress / PLANT);
           text = '安放 C4';
-          extra = '松开 E 会中断';
+          extra = keyHint('松开 E 会中断', '松手会中断');
         } else if (local.alive && local.hasBomb && match.siteAt && match.siteAt(local.pos)) {
           // 站在包点但还没进入安放状态 → 直接告诉他差哪一步
           show = true; pct = 0; text = '安放 C4';
-          extra = local.slot === 7 ? '按住 E 开始安放' : '先按 7 把 C4 拿在手上';
+          extra = local.slot === 7
+            ? keyHint('按住 E 开始安放', '按住「使用」开始安放')
+            : keyHint('先按 7 把 C4 拿在手上', '先用「切枪」把 C4 切到手上');
         }
       }
 

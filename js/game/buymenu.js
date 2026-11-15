@@ -15,6 +15,11 @@
     keyState: 'idle',
     keyCat: 0,
 
+    /** 触屏模式：菜单里的「按 N 购买」这类键盘提示要换成点击说法 */
+    mobile() {
+      try { return !!(global.App && App.mobile); } catch (err) { return false; }
+    },
+
     init() {
       this.el.root = document.getElementById('buy-menu');
       this.el.cats = document.getElementById('buy-cats');
@@ -119,7 +124,9 @@
           this.el.hint.innerHTML = '已选 <b>' + cat.name + '</b> → 再按数字键选物品（1-' + cat.items.length + '）';
           this.el.hint.className = 'buy-hint active';
         } else {
-          this.el.hint.innerHTML = '按 <b>1-' + WEAPONS.CATEGORIES.length + '</b> 选分类，再按数字键买';
+          this.el.hint.innerHTML = B.mobile()
+            ? '点下面的分类切页，点装备直接买'
+            : ('按 <b>1-' + WEAPONS.CATEGORIES.length + '</b> 选分类，再按数字键买');
           this.el.hint.className = 'buy-hint';
         }
       }
@@ -152,7 +159,7 @@
           '<div class="bi-price">$' + item.price + '</div>' +
           '<div class="bi-desc">' + item.desc + '</div>' +
           '<div class="bi-bar"><i style="width:' + Math.min(100, item.price / 5200 * 100) + '%"></i></div>' +
-          '<div class="bi-key">按 ' + (i + 1) + ' 购买</div>';
+          '<div class="bi-key">' + (B.mobile() ? '点击购买' : ('按 ' + (i + 1) + ' 购买')) + '</div>';
         if (!poor && !locked) div.addEventListener('click', () => B.buy(item.id));
         frag.appendChild(div);
       });

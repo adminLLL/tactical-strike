@@ -334,6 +334,9 @@
         : mode === 'mouse' ? false
           : this.detectTouchDevice();
       this.mobile = want;
+      // body 上打一个标记：HUD 的触屏重排（血量/弹药挪到屏幕下方居中、
+      // 雷达缩小、横幅压扁）全部由 CSS 的 body.touch-mode 接管
+      if (document.body) document.body.classList.toggle('touch-mode', want);
       // 手机默认降一档渲染分辨率保帧率（只影响本次运行，不改用户设置；
       // 玩家自己再去设置里调分辨率时会覆盖回来）
       if (global.Renderer && Renderer.setRenderScale) {

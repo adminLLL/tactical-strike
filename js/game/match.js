@@ -13,6 +13,18 @@
     over: 'over'        // 全场结束
   };
 
+  /* ---------------- 提示文案：按当前输入方式选词 ----------------
+   * 触屏玩家没有键盘，横幅里写「按 B / 按 7」会直接看不懂。
+   * 调用时机在运行时（不是模块加载时），所以玩家中途在设置里切换操作方式也能立刻生效。
+   */
+  function hint(desktop, touch) {
+    try {
+      if (global.App && global.App.mobile) return touch;
+    } catch (err) { /* 无头测试环境没有 App */ }
+    return desktop;
+  }
+
+
   /* ---------------- 后坐力上限（弧度 / 度数）----------------
    * 后坐力必须有硬上限，否则连续扫射时抬枪量会累积到不可压。
    * RECOIL_PITCH_MAX ≈ 11°：足以惩罚长按扫射，但一扣扳机就能压回来。
@@ -374,7 +386,7 @@
     this.emit('phase', { phase: this.phase, round: this.round });
     this.emit('banner', {
       title: '第 ' + this.round + ' 回合',
-      sub: '购买阶段 · 按 B 打开购买菜单', dur: 3
+      sub: hint('购买阶段 · 按 B 打开购买菜单', '购买阶段 · 点「购买」买装备'), dur: 3
     });
   };
 
@@ -1187,7 +1199,8 @@
       this.emit('bombpickup', { entity: e });
       this.emit('banner', {
         title: e.isLocal ? '你拾取了 C4' : (e.name + ' 拾取了 C4'),
-        sub: '按 7 拿出炸弹 · 到包点按住 E 安放',
+        sub: hint('按 7 拿出炸弹 · 到包点按住 E 安放',
+          '点「切枪」拿出炸弹 · 到包点按住「使用」安放'),
         dur: 2.4, color: '#f0a04a'
       });
       this.emit('sfx', { name: 'ui' });

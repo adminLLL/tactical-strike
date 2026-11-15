@@ -882,6 +882,24 @@ npm run pack
 58. **第三人称枪械材质要用 `w.vmLayer`**：以前写死 `shape.layer`，
     结果 AK（木质）在别人眼里也是金属灰，所有步枪长得一模一样，
     玩家完全看不出对方拿的是什么枪。
+59. **手机 UI 千万不要用固定 px**：横屏手机高度只有 320~430px，
+    `58px` 的按钮 + `bottom:128px` 的竖排在 320 高的机器上直接顶出屏幕。
+    现在全部走 `#touch-ui` 上的 `--tb-*` 变量（`clamp(最小, vh 比例, 最大)`），
+    改一处就能整体缩放。
+60. **`#touch-ui` 必须 `position: fixed`，不能 `absolute`**：它的父级是 `<body>`，
+    absolute + `inset:0` 会以整个文档为基准，页面稍长（或移动端地址栏收放）
+    按钮就 anchor 到屏幕外了。
+61. **触屏下 HUD 必须重排**：桌面 HUD 把血量放左下、弹药放右下 —— 这两块
+    正好被摇杆和开火键压住。`applyInputMode()` 会给 `<body>` 加 `touch-mode`，
+    CSS 里把血条/弹药挪到屏幕正下方居中、雷达按屏高缩到 40%~52%。
+62. **提示文案不能写死键名**：`按 B` / `按 7` / `松开 E` 对触屏玩家完全无效。
+    `match.js` 和 `hud.js` 各有一个 `hint(桌面文案, 触屏文案)` 小函数，
+    运行时读 `App.mobile`（中途切操作方式也能立刻生效）。
+    ⚠️ `hud.js` 里这个函数**不能叫 `hint`** —— `updateBombProgress` 里有
+    `const hint = this.el['bp-hint']` 会把它遮蔽掉，报 `hint is not a function`
+    （一次就刷 192 条控制台错误）。所以那边叫 `keyHint`。
+63. **测试里触发虚拟按键要用 `touchstart`**：按键监听的是 `touchstart`
+    （不是 `click`），合成 `MouseEvent('click')` 完全没反应。见 `test/mobilecheck.js`。
 
 ---
 
