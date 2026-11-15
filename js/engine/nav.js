@@ -46,8 +46,13 @@
     return best;
   };
 
-  /** A*：返回节点索引数组（含起点与终点） */
-  NAV.findNodePath = function (start, goal) {
+  /**
+   * A*：返回节点索引数组（含起点与终点）
+   * costFn(fromPoint, toPoint) 可选：返回该条边的里程权重（≥1）。
+   * 不传时退化为纯距离最短路；传了就能让 Bot 绕开低安全度 / 高危险区域。
+   * ⚠️ 权重只加在 g 上、不动启发式，A* 仍然可采纳（w ≥ 1）。
+   */
+  NAV.findNodePath = function (start, goal, costFn) {
     if (start < 0 || goal < 0) return [];
     if (start === goal) return [start];
     const n = nodes.length;
@@ -77,7 +82,9 @@
       closed[cur] = 1;
       for (const nb of nodes[cur].links) {
         if (closed[nb]) continue;
-        const tg = g[cur] + dist(nodes[cur].p, nodes[nb].p);
+        let w = 1;
+        if (costFn) w = Math.max(1, costFn(nodes[cur].p, nodes[nb].p));
+        const tg = g[cur] + dist(nodes[cur].p, nodes[nb].p) * w;
         if (tg < g[nb]) {
           prev[nb] = cur;
           g[nb] = tg;
@@ -95,11 +102,11 @@
   }
   function dist(a, b) { return Math.hypot(a[0] - b[0], a[2] - b[2]); }
 
-  /** 由世界坐标求路径点数组（不含起点） */
-  NAV.path = function (fromPos, toPos) {
+  /** 由世界坐标求路径点数组（不含起点）；第三参数可传安全度权重函数 */
+  NAV.path = function (fromPos, toPos, costFn) {
     const s = NAV.nearest(fromPos);
     const t = NAV.nearest(toPos);
-    const idxPath = NAV.findNodePath(s, t);
+    const idxPath = NAV.findNodePath(s, t, costFn);
     if (!idxPath.length) return [toPos.slice()];
     const pts = [];
     for (let i = 1; i < idxPath.length; i++) {

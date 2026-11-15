@@ -61,6 +61,21 @@
     this.stuckWindowStart = null;
     this.forcedObjective = null; // 脱困期间强制走向的新目标
     this.stuckEscapes = 0;
+    // ---- 区域安全度 / 队内共享情报 / 换区巡逻 ----
+    this.areaIdx = -1;           // 当前所在的矩阵格子
+    this.areaDwell = 0;          // 在同一格子里待了多久
+    this.patrolGoal = null;      // 换区目标
+    this.patrolTimer = 0;
+    this.intelReportTimer = 0;   // 目击敌人上报节流
+    this.investigatePos = null;  // 枪声查探点
+    this.evacGoal = null;        // C4 撤离点
+    // A* 边权：低安全度 / 高环境危险的格子更「贵」，Bot 自然绕开
+    this.pathCost = (a, b) => {
+      const mm = this.match;
+      if (!mm || !mm.teamIntel) return 1;
+      const it = mm.teamIntel(entity.team);
+      return 1 + 0.55 * (1 - it.safetyAt(b)) + 1.7 * it.hazardAt(b);
+    };
     // 瞄准误差：必须是**持久偏移**而不是每帧随机数。
     // 每帧 Math.random() 会让视角在 60Hz 下随机抖动 ——
     // 玩家死后观战 Bot 时看到的就是「视角疯狂抽搐」。
@@ -109,6 +124,17 @@
   BotController.prototype.perceive = function (dt, ctx) {
     const e = this.e;
     const eye = e.eyePos();
+    const m = this.match;
+
+    // 亲眼看见敌人 → 把这条情报上报给全队共享（只报确证可见的，绝不读敌人实时坐标）
+    this.intelReportTimer -= dt;
+    if (this.target && this.targetVisible && this.intelReportTimer <= 0 && m && m.reportIntel) {
+      this.intelReportTimer = 0.45;
+      m.reportIntel(e.team, {
+        kind: 'enemy', pos: [this.target.pos[0], this.target.pos[1] || 0, this.target.pos[2]],
+        t: m.time, src: this.target.team
+      });
+    }
 
     // 目标可见性每帧刷新（只对当前目标做一次射线）
     if (this.target) {
@@ -142,7 +168,6 @@
     this.perceptTimer = 0.08;
 
     // 第一遍：找最近的「刚开过枪」的敌人（枪声穿墙，所以不看视线）
-    const m = this.match;
     let sound = null, soundD = Infinity;
     for (const other of ctx.entities) {
       if (other === e || !other.alive || other.team === e.team) continue;
@@ -153,6 +178,16 @@
     if (sound) {
       this.lastSoundPos = [sound.pos[0], sound.pos[1], sound.pos[2]];
       this.lastSoundTime = m.time;
+    }
+    // 队内共享：队友听到 / 打出的枪声也会传到我这里。
+    // 这是「事件快照」而不是敌人坐标，所以不算透视；连发越密的交火越吸引人。
+    if (m && m.teamIntel) {
+      const gf = m.teamIntel(e.team).bestGunfire(e.pos, m.time);
+      if (gf && gf.t >= this.lastSoundTime) {
+        this.lastSoundPos = gf.pos.slice();
+        this.lastSoundTime = gf.t;
+        this.lastSoundScore = gf.score;
+      }
     }
 
     // 第二遍：只在「视野内 + 有视线」时锁定目标
@@ -201,9 +236,24 @@
       return;
     }
 
+    // ---- 优先级（从高到低）：保命撤离 > 交火枪声 > 换区巡逻 > 常规任务 ----
+    this.trackDwell(dt, m);
+    if (m.shouldEvacuateBomb && m.shouldEvacuateBomb(e)) {
+      if (!this.evacGoal) this.evacGoal = m.evacPoint ? m.evacPoint(e) : null;
+      this.state = 'evacuate';
+      this.objective = this.evacGoal;
+      this.patrolGoal = null;
+      return;
+    }
+    this.evacGoal = null;
+    if (this.tryInvestigate(m)) { this.patrolGoal = null; return; }
+    if (this.tryRotateArea(dt, m)) return;
+    this.patrolGoal = null;
+
     // 团队竞技：没有包点概念，改为在地图上巡游找敌
     // （否则所有 Bot 会在唯一的中央包点挤成一团）
     if (m.mode === 'tdm') {
+      if (this.state === 'patrol' && this.patrolTimer > 0 && this.objective) return;
       this.tdmRoamTimer = (this.tdmRoamTimer || 0) - dt;
       if (this.tdmRoamTimer <= 0 || !this.tdmRoamGoal) {
         this.tdmRoamTimer = 6 + Math.random() * 8;
@@ -306,6 +356,109 @@
       if (d > 10) { this.state = 'to_site'; this.objective = this.scatter(site.pos); }
       else { this.state = 'hold'; this.objective = this.scatter(site.pos); }
     }
+  };
+
+  /** 记录「在同一块区域待了多久」
+   *  ⚠️ 不能简单地「换格子就清零」：沿着 6m 网格边界来回蹭两下就会反复归零，
+   *     实测 Bot 永远攒不满逗留时间。这里按 8.4m 半径的「区域」做迟滞，
+   *     没有真正走远就算还待在同一块地方。 */
+  BotController.prototype.trackDwell = function (dt, m) {
+    if (!m || !m.teamIntel) return;
+    const it = m.teamIntel(this.e.team);
+    const idx = it.idxAt(this.e.pos);
+    if (idx < 0) return;
+    if (this.areaIdx < 0) { this.areaIdx = idx; this.areaDwell = 0; return; }
+    if (idx !== this.areaIdx) {
+      const c = it.cellCenter(this.areaIdx);
+      const moved = Math.hypot(this.e.pos[0] - c[0], this.e.pos[2] - c[2]);
+      if (moved > 8.4) { this.areaIdx = idx; this.areaDwell = 0; return; }
+    }
+    this.areaDwell += dt;
+  };
+
+  /** 硬任务期间不许被枪声拉走：下包 / 拆包 / 守包 / 带包 / 捡包 */
+  BotController.prototype.criticalTask = function (m) {
+    const e = this.e;
+    if (!m) return false;
+    if (this.state === 'planting' || e.plantingT > 0) return true;
+    if (this.state === 'defuse' || this.state === 'defuse_move' || this.state === 'evacuate') return true;
+    if (e.hasBomb) return true;
+    if (m.mode !== 'tdm' && m.bomb) {
+      if (m.bomb.planted) return true;
+      if (m.bomb.dropped && m.bomb.pos &&
+          Math.hypot(e.pos[0] - m.bomb.pos[0], e.pos[2] - m.bomb.pos[2]) < 12) return true;
+    }
+    return false;
+  };
+
+  /**
+   * 交火枪声吸引：优先度高于守点 / 转点 / 巡逻。
+   * 用队内共享的事件快照，所以「没亲耳听到」的队友也会一起赶过去；
+   * 敌方开火权重是友军的 2 倍多，连发越密、越近、越新 → 分数越高。
+   */
+  BotController.prototype.tryInvestigate = function (m) {
+    const e = this.e;
+    if (!m || !m.teamIntel) return false;
+    if (this.target && this.targetVisible) return false;    // 正在对枪，已经有更高优先级
+    if (this.criticalTask(m)) return false;
+    const gf = m.teamIntel(e.team).bestGunfire(e.pos, m.time);
+    if (!gf || gf.score < 0.16) return false;
+    if (gf.dist < 3) return false;    // 人已经在交火点上了，不必再「跑过去」
+    this.investigatePos = [gf.pos[0], 0, gf.pos[2]];
+    this.state = 'investigate';
+    this.objective = this.investigatePos;
+    return true;
+  };
+
+  /** 无交火、无安放/拆弹任务时，是否允许因长期逗留而换区 */
+  BotController.prototype.canRoam = function (m) {
+    const e = this.e;
+    if (!e.alive || !m) return false;
+    if (m.phase && m.phase !== 'live') return false;
+    if (this.target) return false;
+    if (this.state === 'defuse' || this.state === 'defuse_move' ||
+        this.state === 'planting' || this.state === 'evacuate' ||
+        this.state === 'investigate') return false;
+    if (this.lastSoundPos && m.time - this.lastSoundTime < 7.5) return false;
+    // 直接查共享情报，别只依赖 perceive 写进来的私有字段：
+    // 有交火（哪怕自己刚好没扫描到）就不该算「无交火」而去闲逛
+    if (m.teamIntel) {
+      const gf = m.teamIntel(e.team).bestGunfire(e.pos, m.time);
+      if (gf && gf.score >= 0.16) return false;
+    }
+    if (m.mode !== 'tdm' && m.bomb) {
+      if (m.bomb.planted || e.hasBomb) return false;
+      if (m.bomb.dropped && m.bomb.pos &&
+          Math.hypot(e.pos[0] - m.bomb.pos[0], e.pos[2] - m.bomb.pos[2]) < 18) return false;
+    }
+    return true;
+  };
+
+  /**
+   * 长时间蹲同一块区域 → 换到别的格子巡逻（安全度高的优先）。
+   * 目标会保持 5~9 秒或直到走到，避免每帧换点导致原地抽搐。
+   */
+  BotController.prototype.tryRotateArea = function (dt, m) {
+    if (!m || !m.pickPatrolArea) return false;
+    const limit = (global.Match && Match.DWELL_LIMIT) || 8;
+    const keep = this.state === 'patrol' && this.patrolGoal && this.patrolTimer > 0;
+    if (this.areaDwell < limit) {
+      if (!keep) return false;
+    } else if (!this.canRoam(m)) {
+      return false;
+    } else {
+      this.patrolTimer -= dt;
+      const reached = this.patrolGoal &&
+        Math.hypot(this.patrolGoal[0] - this.e.pos[0], this.patrolGoal[2] - this.e.pos[2]) < 2.5;
+      if (!this.patrolGoal || this.patrolTimer <= 0 || reached) {
+        this.patrolGoal = m.pickPatrolArea(this.e, this.areaIdx);
+        this.patrolTimer = 5 + Math.random() * 4;
+        if (!this.patrolGoal) return false;
+      }
+    }
+    this.state = 'patrol';
+    this.objective = this.patrolGoal;
+    return true;
   };
 
   BotController.prototype.chooseSite = function (ctx) {
@@ -551,8 +704,8 @@
     }
 
     if (!hasDir) {
-      // 站桩：守点时小幅游走（不再纯原地），并朝向枪声/来路预瞄
-      if (this.state === 'hold' && this.objective) {
+      // 站桩：守点 / 查探 / 换区到位时小幅游走（不再纯原地），并朝向来路预瞄
+      if ((this.state === 'hold' || this.state === 'investigate' || this.state === 'patrol') && this.objective) {
         const d = M.v3dist(e.pos, this.objective);
         if (d > 4) {
           const dx = this.objective[0] - e.pos[0], dz = this.objective[2] - e.pos[2];
@@ -659,7 +812,8 @@
     this.repathTimer -= dt;
     if (this.repathTimer > 0 && this.path.length) return;
     this.repathTimer = 0.7 + Math.random() * 0.5;
-    this.path = NAV.path(this.e.pos, target);
+    // 第三参数是「区域安全度」边权：危险格子更贵，A* 会绕开
+    this.path = NAV.path(this.e.pos, target, this.pathCost);
     this.pathIndex = 0;
   };
 
@@ -777,7 +931,9 @@
       this.aimOffPitch += (this.aimOffTargetPitch - this.aimOffPitch) * offK;
       desiredYaw += this.aimOffYaw;
       desiredPitch += this.aimOffPitch;
-    } else if (this.state === 'to_site' || this.state === 'defuse_move') {
+    } else if (this.state === 'to_site' || this.state === 'defuse_move' ||
+               this.state === 'patrol' || this.state === 'investigate' ||
+               this.state === 'evacuate') {
       // ⚠️ 移动时必须把视角转向行进方向。
       //    早期无目标时 desiredYaw 保持原值，Bot 会一直「侧着身子横移」
       //    (wish.f=0, wish.r=1)；侧面一贴墙就完全动不了，实测可卡 40+ 秒。

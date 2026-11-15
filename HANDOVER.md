@@ -484,6 +484,7 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | `node test/spectate-hud-diag.js` | 观战 HUD：两角数值 / 归属标签是否跟随视角拥有者 | 「全部通过 ✅」 |
 | `node test/plant-input-diag.js` | 安放左键 / 拆弹 E：意图分离、松手中断、Bot 兼容 | 「全部通过 ✅」 |
 | `node test/tracer-body-diag.js` | 白色曳光随机性 / 观战归属 + 活人碰撞、尸体不挡路（39 项，含反向验证） | 「全部通过 ✅」 |
+| `node test/ai-intel-diag.js` | 区域安全度矩阵 / 队内情报共享 / 枪声吸引 / 换区巡逻 / C4 撤离（65 项，含反向验证 + 主循环实跑） | 「全部通过 ✅」 |
 | `node test/radar-diag.js` / `node test/pickup-diag.js` | 雷达旋转一致性 / 地上枪状态保真 | 「全部通过 ✅」 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
@@ -1052,6 +1053,28 @@ npm run pack
     ⚠️ 有散布（`coneDir`）时方向带随机偏移通常不复现，所以这个 bug 藏了很久；
     无头用例里 `Math.random = () => 0` 会让散布恰好为 0，正好把它逼出来。
     改完跑全量 `test:all`（含 `matchaudit` 视线审计）确认 Bot 感知没回归。
+
+84. **区域安全度矩阵别做成新文件**：十几个诊断脚本各自用 `vm.runInContext`
+    按固定清单加载 `js/game/*.js`，新增 `safety.js` 会让所有脚本都报
+    `TeamIntel is not defined`。所以 `TeamIntel` 类直接写在 `match.js` 里，
+    Bot 只通过 `m.teamIntel(team)` / `m.reportIntel()` 访问。
+    ⚠️ `Match.setMap()` 与 `nextRound()` 都要重建矩阵，否则换图后网格边界
+    还是上一张图的，情报也串到下一回合。
+    ⚠️ 枪声聚合连发时 `applyDanger` 必须先判 `rep.src !== this.team`：
+    第一发走的是「敌方才扣安全度」的分支，聚合分支若漏判，友军连发会把
+    自家矩阵压低（真机断言抓到 `T.safetyAt ≠ 0.5`）。
+85. **逗留计时不能「换格子就清零」**：6m 网格下 Bot 沿边界小幅游走会
+    反复跨格，`areaDwell` 永远攒不到 8 秒（实测静默 40 秒也不换区）。
+    `trackDwell()` 用 8.4m 半径做迟滞：没真正走出这块区域就继续累加。
+    另外 `canRoam()` 必须直接查 `teamIntel.bestGunfire()`，不能只依赖
+    `perceive()` 写进来的私有 `lastSoundPos`（无头用例直接调 `decide()` 时
+    `perceive` 根本没跑，会误判成「无交火」）。
+86. **C4 撤离不能把「平静局」判成必撤**：如果倒计时 5~10 秒一律撤离，
+    CT 会在没人威胁时永远放弃拆包、白送 T 一分。`shouldEvacuateBomb()` 里
+    必须留一条「正在 1.7m 内拆弹且 `defuseTime - progress + 0.35 < timer`
+    → 继续拆」的例外；同时用 `bombAreaSafety('CT', 9) >= 0.56` 保证
+    「周边安全度较高」才撤，T 正在交火时矩阵会被压低、CT 不会跑。
+    爆炸半径统一用 `Match.BOMB_BLAST_RADIUS`（撤离判定与 `explodeBomb()` 共用）。
 
 ---
 

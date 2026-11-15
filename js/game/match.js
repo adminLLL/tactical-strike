@@ -81,6 +81,8 @@
     this.listeners = {};
     this.spectateTarget = null;
     this.stats = { shotsFired: 0, shotsHit: 0 };
+    // 两个阵营各一份区域安全度矩阵 + 共享情报（见下方 TeamIntel）
+    this.initIntel();
   }
 
   // 便捷访问
@@ -118,6 +120,342 @@
   const BODY_MIN_DIST = BODY_R * 2;  // 0.84m：两个活人圆心最小间距
   Match.BODY_MIN_DIST = BODY_MIN_DIST;
 
+  /* ---------------- 区域安全度矩阵 / 队伍共享情报 ----------------
+   * 每张地图按 6m 网格切成区域，每个阵营各持一份矩阵：
+   *   safe[i]   : 0~1 战斗安全度，未知区域 = 0.5，队友存活 / 无敌情 → 升高
+   *   hazard[i] : 0~1 环境危险（临近引爆的 C4 爆炸半径）
+   * 矩阵每 0.25s 动态刷新：危险随时间衰减回中性、队友所在区域升高、
+   * 枪声 / 目击敌人 / 队友阵亡把对应格子压低。
+   * 队内共享的是「事件快照」（听得见的枪声、亲眼看见的敌人、队友倒下的位置），
+   * 绝不读取敌人实时坐标 —— 否则又变成决策级透视。
+   */
+  const SAFETY_CELL = 6;          // 区域网格边长（米）
+  const SAFETY_NEUTRAL = 0.50;    // 未知区域的安全度
+  const SAFETY_CAP = 0.95;
+  const SAFETY_FLOOR = 0.05;
+  const SAFETY_DECAY_TAU = 9;     // 危险信息衰减时间常数（秒）
+  const SAFETY_TICK = 0.25;       // 矩阵刷新间隔（秒）
+  const INTEL_TTL = 8;            // 情报有效期
+  const INTEL_GUNFIRE_TTL = 7.5;  // 枪声吸引有效期
+  const SAFE_AREA_MIN = 0.56;     // 「安全度较高」的判定阈值
+  const EVAC_WINDOW_MAX = 10;     // C4 倒计时进入 10 秒开始考虑撤离
+  const EVAC_WINDOW_MIN = 5;      // 每个 CT 在 5~10 秒之间错峰开始撤
+  const BOMB_BLAST_RADIUS = 13;   // C4 杀伤半径（与 explodeBomb 一致）
+  const BOMB_EVAC_RADIUS = BOMB_BLAST_RADIUS + 3;
+  const DWELL_LIMIT = 8;          // 同一区域最长逗留（秒）
+
+  Match.SAFETY_CELL = SAFETY_CELL;
+  Match.SAFETY_NEUTRAL = SAFETY_NEUTRAL;
+  Match.SAFETY_CAP = SAFETY_CAP;
+  Match.SAFETY_FLOOR = SAFETY_FLOOR;
+  Match.SAFE_AREA_MIN = SAFE_AREA_MIN;
+  Match.EVAC_WINDOW_MAX = EVAC_WINDOW_MAX;
+  Match.EVAC_WINDOW_MIN = EVAC_WINDOW_MIN;
+  Match.BOMB_BLAST_RADIUS = BOMB_BLAST_RADIUS;
+  Match.BOMB_EVAC_RADIUS = BOMB_EVAC_RADIUS;
+  Match.DWELL_LIMIT = DWELL_LIMIT;
+  Match.INTEL_GUNFIRE_TTL = INTEL_GUNFIRE_TTL;
+
+  function clampSafe(v) { return Math.max(SAFETY_FLOOR, Math.min(SAFETY_CAP, v)); }
+
+  function TeamIntel(match, team) {
+    this.match = match;
+    this.team = team;
+    this.cell = SAFETY_CELL;
+    this.minX = 0; this.minZ = 0;
+    this.cols = 0; this.rows = 0;
+    this.safe = new Float32Array(0);
+    this.hazard = new Float32Array(0);
+    this.reports = [];
+    this.build(match && match.map);
+  }
+
+  /** 从地图的碰撞盒 / 路点 / 出生点 / 包点推导网格边界 */
+  TeamIntel.prototype.build = function (map) {
+    let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+    const add = (x, z) => {
+      if (!isFinite(x) || !isFinite(z)) return;
+      x = Math.max(-120, Math.min(120, x)); z = Math.max(-120, Math.min(120, z));
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    };
+    if (map) {
+      for (const b of (map.boxes || [])) {
+        if (!b || !b.p || !b.s) continue;
+        add(b.p[0] - b.s[0] / 2, b.p[2] - b.s[2] / 2);
+        add(b.p[0] + b.s[0] / 2, b.p[2] + b.s[2] / 2);
+      }
+      for (const w of (map.waypoints || [])) add(w[0], w.length >= 3 ? w[2] : w[1]);
+      const sp = map.spawns || {};
+      for (const t of ['T', 'CT']) for (const s of (sp[t] || [])) add(s[0], s[1]);
+      for (const s of (map.sites || [])) if (s && s.pos) add(s.pos[0], s.pos[2]);
+    }
+    if (!isFinite(minX) || !isFinite(maxX)) { minX = -40; maxX = 40; minZ = -40; maxZ = 40; }
+    const pad = this.cell * 2;
+    this.minX = minX - pad; this.minZ = minZ - pad;
+    this.cols = Math.max(1, Math.ceil((maxX - minX + pad * 2) / this.cell));
+    this.rows = Math.max(1, Math.ceil((maxZ - minZ + pad * 2) / this.cell));
+    const n = this.cols * this.rows;
+    this.safe = new Float32Array(n); this.safe.fill(SAFETY_NEUTRAL);
+    this.hazard = new Float32Array(n);
+    this.reports = [];
+  };
+
+  TeamIntel.prototype.idxAt = function (pos) {
+    if (!pos) return -1;
+    const cx = Math.floor((pos[0] - this.minX) / this.cell);
+    const cz = Math.floor((pos[2] - this.minZ) / this.cell);
+    if (cx < 0 || cz < 0 || cx >= this.cols || cz >= this.rows) return -1;
+    return cz * this.cols + cx;
+  };
+  TeamIntel.prototype.cellCenter = function (i) {
+    return [this.minX + (i % this.cols + 0.5) * this.cell,
+            0,
+            this.minZ + (Math.floor(i / this.cols) + 0.5) * this.cell];
+  };
+  TeamIntel.prototype.safetyAt = function (pos) {
+    const i = this.idxAt(pos);
+    return i < 0 ? SAFETY_NEUTRAL : this.safe[i];
+  };
+  TeamIntel.prototype.hazardAt = function (pos) {
+    const i = this.idxAt(pos);
+    return i < 0 ? 0 : this.hazard[i];
+  };
+  /** 遍历圆形范围内的格子，fn(idx, weight) */
+  TeamIntel.prototype.eachIn = function (pos, radius, fn) {
+    if (!pos || radius <= 0 || !this.cols) return;
+    const c0 = Math.max(0, Math.floor((pos[0] - radius - this.minX) / this.cell));
+    const c1 = Math.min(this.cols - 1, Math.floor((pos[0] + radius - this.minX) / this.cell));
+    const r0 = Math.max(0, Math.floor((pos[2] - radius - this.minZ) / this.cell));
+    const r1 = Math.min(this.rows - 1, Math.floor((pos[2] + radius - this.minZ) / this.cell));
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const i = r * this.cols + c;
+        const p = this.cellCenter(i);
+        const d = Math.hypot(p[0] - pos[0], p[2] - pos[2]);
+        if (d > radius) continue;
+        fn(i, 1 - d / radius);
+      }
+    }
+  };
+  TeamIntel.prototype.applyDanger = function (pos, amount, radius) {
+    this.eachIn(pos, radius, (i, w) => { this.safe[i] = clampSafe(this.safe[i] - amount * w); });
+  };
+  TeamIntel.prototype.applyPresence = function (pos, radius, k) {
+    this.eachIn(pos, radius, (i, w) => {
+      this.safe[i] = clampSafe(this.safe[i] + (0.90 - this.safe[i]) * k * w);
+    });
+  };
+  TeamIntel.prototype.applyHazard = function (pos, radius, strength) {
+    this.eachIn(pos, radius, (i, w) => {
+      const v = strength * (0.35 + 0.65 * w);
+      if (v > this.hazard[i]) this.hazard[i] = Math.min(1, v);
+    });
+  };
+  /** 一片区域的整体安全度：平均值与最差格子各占一半，避免单点拉高整体 */
+  TeamIntel.prototype.areaSafety = function (pos, radius) {
+    let sum = 0, min = 1, n = 0;
+    this.eachIn(pos, radius || 9, (i) => {
+      sum += this.safe[i]; if (this.safe[i] < min) min = this.safe[i]; n++;
+    });
+    return n ? (sum / n) * 0.6 + min * 0.4 : SAFETY_NEUTRAL;
+  };
+  /** 附近是否有「敌情报告」：有就不该把这片区域算成安全 */
+  TeamIntel.prototype.enemyNear = function (pos, radius, now) {
+    for (const r of this.reports) {
+      if (now - r.t > INTEL_TTL) continue;
+      if (r.kind === 'gunfire' && r.src === this.team) continue;
+      if (Math.hypot(r.pos[0] - pos[0], r.pos[2] - pos[2]) <= radius) return true;
+    }
+    return false;
+  };
+  /** 队内共享一条情报；同类近距离枪声聚合成一处「交火」（连发越多越吸引人） */
+  TeamIntel.prototype.report = function (rep) {
+    const now = this.match ? this.match.time : (rep.t || 0);
+    rep.t = rep.t != null ? rep.t : now;
+    rep.pos = [rep.pos[0] || 0, rep.pos[1] || 0, rep.pos[2] || 0];
+    if (rep.kind === 'gunfire' && rep.shots == null) rep.shots = 1;
+    if (rep.kind === 'gunfire') {
+      for (const old of this.reports) {
+        if (old.kind !== 'gunfire' || old.src !== rep.src) continue;
+        if (rep.t - old.t > 1.5) continue;
+        if (Math.hypot(old.pos[0] - rep.pos[0], old.pos[2] - rep.pos[2]) > 6) continue;
+        old.t = rep.t;
+        old.shots = Math.min(9, (old.shots || 1) + (rep.shots || 1));
+        // ⚠️ 只有敌方枪声才算危险：友军聚合连发时不能把自家矩阵也压低，
+        //    否则「自己人开火 = 自己人所在区域变危险」，撤离判定会被误关掉。
+        if (rep.src !== this.team) this.applyDanger(old.pos, 0.05, 8);
+        return old;
+      }
+    }
+    this.reports.push(rep);
+    if (this.reports.length > 48) this.reports.splice(0, this.reports.length - 48);
+    if (rep.kind === 'gunfire' && rep.src !== this.team) this.applyDanger(rep.pos, 0.24, 8);
+    else if (rep.kind === 'enemy') this.applyDanger(rep.pos, 0.30, 7.5);
+    else if (rep.kind === 'death') this.applyDanger(rep.pos, 0.42, 9);
+    return rep;
+  };
+  /** 最值得去查探的枪声：敌方开火权重高于友军，越近越新越强 */
+  TeamIntel.prototype.bestGunfire = function (pos, now) {
+    let best = null, bestScore = -Infinity;
+    for (const r of this.reports) {
+      if (r.kind !== 'gunfire') continue;
+      const age = now - r.t;
+      if (age < 0 || age > INTEL_GUNFIRE_TTL) continue;
+      const d = Math.hypot(r.pos[0] - pos[0], r.pos[2] - pos[2]);
+      if (d > 48) continue;
+      const hostile = r.src !== this.team;
+      const burst = 0.72 + 0.14 * Math.min(6, r.shots || 1);
+      const score = (hostile ? 1 : 0.45) * burst * (1 - age / INTEL_GUNFIRE_TTL) * (1 - d / 110);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { pos: r.pos.slice(), t: r.t, shots: r.shots || 1, age, dist: d, score, hostile };
+      }
+    }
+    return best;
+  };
+  TeamIntel.prototype.tick = function (dt, now) {
+    const k = 1 - Math.exp(-dt / SAFETY_DECAY_TAU);
+    const hk = Math.exp(-dt / 2.2);
+    for (let i = 0; i < this.safe.length; i++) {
+      this.safe[i] += (SAFETY_NEUTRAL - this.safe[i]) * k;
+      this.hazard[i] *= hk;
+      if (this.hazard[i] < 0.002) this.hazard[i] = 0;
+    }
+    for (let i = this.reports.length - 1; i >= 0; i--) {
+      if (now - this.reports[i].t > INTEL_TTL + 1) this.reports.splice(i, 1);
+    }
+    // 队友活着且当地没有敌情 → 这片区域被「侦察过」，安全度升高
+    const list = (this.match.teams && this.match.teams[this.team]) || [];
+    for (const e of list) {
+      if (!e.alive || this.enemyNear(e.pos, 8, now)) continue;
+      this.applyPresence(e.pos, 7, Math.min(1, dt * 1.1));
+    }
+    // C4 临近引爆：爆炸圈标成环境危险（不影响「战斗安全度」判定）
+    const b = this.match.bomb;
+    if (b && b.planted && b.pos && !b.defused && !b.exploded && b.timer <= EVAC_WINDOW_MAX + 2) {
+      const urgency = Math.min(1, (EVAC_WINDOW_MAX + 2 - b.timer) / (EVAC_WINDOW_MAX + 2));
+      this.applyHazard(b.pos, BOMB_BLAST_RADIUS + 2, 0.35 + 0.65 * urgency);
+    }
+  };
+  TeamIntel.prototype.summary = function () {
+    let s = 0, h = 0, mn = 1, mx = 0;
+    for (let i = 0; i < this.safe.length; i++) {
+      s += this.safe[i]; h += this.hazard[i];
+      if (this.safe[i] < mn) mn = this.safe[i];
+      if (this.safe[i] > mx) mx = this.safe[i];
+    }
+    const n = this.safe.length || 1;
+    return { team: this.team, cols: this.cols, rows: this.rows, cell: this.cell,
+      avgSafe: s / n, minSafe: mn, maxSafe: mx, avgHazard: h / n, reports: this.reports.length };
+  };
+  Match.TeamIntel = TeamIntel;
+
+  Match.prototype.initIntel = function () {
+    this.intel = { T: new TeamIntel(this, 'T'), CT: new TeamIntel(this, 'CT') };
+    this._intelAccum = 0;
+  };
+  Match.prototype.teamIntel = function (team) {
+    if (!this.intel) this.initIntel();
+    return this.intel[team] || (this.intel[team] = new TeamIntel(this, team));
+  };
+  Match.prototype.reportIntel = function (team, rep) { return this.teamIntel(team).report(rep); };
+  /** 枪声是双方都听得见的声音：给两个阵营各投一份（位置是开火瞬间的快照） */
+  Match.prototype.shareGunfire = function (e) {
+    const base = { kind: 'gunfire', pos: [e.pos[0], e.pos[1] || 0, e.pos[2]],
+      t: this.time, src: e.team, shots: 1 };
+    this.reportIntel('T', Object.assign({}, base));
+    this.reportIntel('CT', Object.assign({}, base));
+  };
+  Match.prototype.tickIntel = function (dt) {
+    this._intelAccum = (this._intelAccum || 0) + dt;
+    if (this._intelAccum < SAFETY_TICK) return;
+    const step = this._intelAccum; this._intelAccum = 0;
+    for (const t of ['T', 'CT']) this.teamIntel(t).tick(step, this.time);
+  };
+  Match.prototype.areaIndexOf = function (team, pos) { return this.teamIntel(team).idxAt(pos); };
+
+  /** C4 周边区域的「战斗安全度」（不含爆炸环境危险） */
+  Match.prototype.bombAreaSafety = function (team, radius) {
+    if (!this.bomb || !this.bomb.planted || !this.bomb.pos) return SAFETY_NEUTRAL;
+    return this.teamIntel(team).areaSafety(this.bomb.pos, radius || 9);
+  };
+
+  /** 安全区里挑一个远离 C4 爆炸圈的落脚点（优先安全、避开 hazard、别跑太远） */
+  Match.prototype.evacPoint = function (e) {
+    const b = this.bomb;
+    if (!b || !b.pos) return null;
+    const bp = b.pos, intel = this.teamIntel(e.team);
+    const nodes = global.NAV && NAV.nodes;
+    let best = null, bestScore = -Infinity;
+    if (nodes) {
+      for (const node of nodes) {
+        const p = node.p;
+        const d = Math.hypot(p[0] - bp[0], p[2] - bp[2]);
+        if (d < BOMB_EVAC_RADIUS + 2 || d > 42) continue;
+        const from = Math.hypot(p[0] - e.pos[0], p[2] - e.pos[2]);
+        const score = intel.safetyAt(p) * 3 - intel.hazardAt(p) * 4
+          - from * 0.05 - Math.max(0, d - 28) * 0.05;
+        if (score > bestScore) { bestScore = score; best = p; }
+      }
+    }
+    if (best) return [best[0], best[1], best[2]];
+    const dx = e.pos[0] - bp[0], dz = e.pos[2] - bp[2], l = Math.hypot(dx, dz) || 1;
+    return [e.pos[0] + dx / l * 22, e.pos[1] || 0, e.pos[2] + dz / l * 22];
+  };
+
+  /**
+   * CT 是否该在 C4 引爆前撤离：
+   *   倒计时 5~10 秒（每人错峰） + 周边战斗安全度高 + 自己还在爆炸圈内 +
+   *   没在交火 + 拆弹明显来不及 → 撤。
+   * 「来得及拆完」时继续拆，否则 CT 会在平静局里永远放弃拆包、白送 T 一分。
+   */
+  Match.prototype.shouldEvacuateBomb = function (e) {
+    if (!e || !e.alive || e.team !== 'CT') return false;
+    const b = this.bomb;
+    if (this.mode === 'tdm' || !b || !b.planted || b.defused || b.exploded || !b.pos) return false;
+    if (b.timer <= 0 || b.timer > EVAC_WINDOW_MAX) return false;
+    if (this.bombAreaSafety('CT', 9) < SAFE_AREA_MIN) return false;
+    const bot = e.bot;
+    if (bot && bot.target && bot.targetVisible) return false;
+    const d = Math.hypot(e.pos[0] - b.pos[0], e.pos[2] - b.pos[2]);
+    if (d > BOMB_EVAC_RADIUS) return false;
+    if (d < 1.7) {
+      const need = this.defuseTime(e);
+      const done = b.defuser === e ? (b.defuseProgress || 0) : 0;
+      if (need - done + 0.35 < b.timer) return false;
+    }
+    if (e._evacAt == null) {
+      e._evacAt = EVAC_WINDOW_MIN + Math.random() * (EVAC_WINDOW_MAX - EVAC_WINDOW_MIN);
+    }
+    return b.timer <= e._evacAt;
+  };
+
+  /** 换区巡逻：挑一个不同格子、安全、不挤队友的路点 */
+  Match.prototype.pickPatrolArea = function (e, avoidIdx) {
+    const nodes = global.NAV && NAV.nodes;
+    if (!nodes || !nodes.length) return null;
+    const intel = this.teamIntel(e.team);
+    let best = null, bestScore = -Infinity;
+    for (const node of nodes) {
+      const p = node.p;
+      if (intel.idxAt(p) === avoidIdx) continue;
+      const d = Math.hypot(p[0] - e.pos[0], p[2] - e.pos[2]);
+      if (d < 7 || d > 30) continue;
+      let crowd = 0;
+      for (const mate of (this.teams[e.team] || [])) {
+        if (mate !== e && mate.alive &&
+            Math.hypot(mate.pos[0] - p[0], mate.pos[2] - p[2]) < 6) crowd++;
+      }
+      const score = intel.safetyAt(p) * 2.2 - intel.hazardAt(p) * 3
+        - Math.abs(d - 15) * 0.06 - crowd * 0.55 + Math.random() * 0.5;
+      if (score > bestScore) { bestScore = score; best = p; }
+    }
+    return best ? [best[0], best[1], best[2]] : null;
+  };
+
   /* ---------------- 事件 ---------------- */
   Match.prototype.on = function (ev, fn) {
     (this.listeners[ev] || (this.listeners[ev] = [])).push(fn);
@@ -134,6 +472,7 @@
     this.map = map;
     COL.init(map);
     NAV.build(map);
+    this.initIntel();          // 换地图 = 网格边界重算，情报不带到新图
     GRENADES.reset();
     COL.smokeBlocker = GRENADES.blocksLine;
     if (global.Renderer && Renderer.gl) {
@@ -238,6 +577,7 @@
   Match.prototype.startTeamDeathmatch = function () {
     this.phase = PHASE.live;
     this.phaseTimer = 0;
+    this.initIntel();
     for (const e of this.entities) {
       this.resetEntityForTDM(e);
       e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 16000;   // 团队竞技是无限金钱
@@ -362,6 +702,8 @@
       this.lossStreak = { T: 0, CT: 0 };
       this.emit('teamswap', this);
     }
+    // 新回合 = 情报清空、矩阵回到中性，Bot 的逗留 / 撤离 / 巡逻记忆也一起重置
+    this.initIntel();
     // 重置炸弹
     this.bomb = {
       planted: false, pos: null, timer: 0, carrier: null,
@@ -410,6 +752,13 @@
         this.fillAmmo(e);
         // 存活：武器 / 剩余护甲 / 头盔 / 拆弹器 / 手雷全部带到下一回合
         e.keepLoadout = false;
+        e._evacAt = null;
+        if (e.bot) {
+          const b = e.bot;
+          b.areaIdx = -1; b.areaDwell = 0; b.patrolGoal = null; b.patrolTimer = 0;
+          b.evacGoal = null; b.investigatePos = null;
+          b.lastSoundPos = null; b.lastSoundTime = -99;
+        }
         // 补发装备后立刻切到最有利的武器（此处 Bot 至少该拿手枪，不该停在匕首）
         if (e.isBot) e.selectBestWeapon();
       });
@@ -592,6 +941,8 @@
   /* ---------------- 主更新 ---------------- */
   Match.prototype.update = function (dt, input) {
     this.time += dt;
+    // 区域安全度矩阵 / 队内情报随时间衰减刷新（Bot 决策前先更新）
+    this.tickIntel(dt);
 
     // 阶段计时（团队竞技没有回合阶段机，始终处于 live）
     if (this.mode === 'tdm') {
@@ -876,6 +1227,8 @@
     e.shotsFired++;
     this.stats.shotsFired++;
     e.lastFireVisual = this.time;
+    // 枪声进队伍情报：双方都能听见，近距连发会聚合成一处「交火」并压低敌方区域安全度
+    if (w.cls !== 'melee') this.shareGunfire(e);
     // 视觉后坐：占位 0~1，由 Entity.update 按时间衰减
     e.vmKick = 1;
     e.vmKickYaw = (Math.random() - 0.5) * 2;
@@ -1102,6 +1455,11 @@
 
   Match.prototype.onKill = function (victim, attacker, part, weapon) {
     const w = weapon || (attacker && attacker.weapon());
+    // 队友倒下的位置 = 那里有敌人：共享给全队并把该区域安全度压低
+    this.reportIntel(victim.team, {
+      kind: 'death', pos: [victim.pos[0], victim.pos[1] || 0, victim.pos[2]],
+      t: this.time, src: attacker ? attacker.team : null
+    });
     // 击杀奖励
     if (attacker && attacker !== victim) {
       const reward = w ? WEAPONS.killReward(w) : 300;
@@ -1526,7 +1884,7 @@
    */
   Match.prototype.explodeBomb = function () {
     const pos = this.bomb.pos || [0, 0, 0];
-    const RADIUS = 13.0;      // 杀伤半径（米）
+    const RADIUS = BOMB_BLAST_RADIUS;   // 杀伤半径（米），与撤离判定共用同一个常量
     const planter = this.bomb.planter || null;
     this.emit('sfx', { name: 'explosion', pos: pos });
     for (const e of this.entities) {

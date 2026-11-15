@@ -2123,6 +2123,87 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     chk('[真机] 主循环 update() 已接入人物分离', b.inUpdate === true);
   }
 
+  // ---- 区域安全度矩阵 / 情报共享 / 枪声吸引 / C4 撤离（真机断言）----
+  // 单独建一场干净比赛，不扰动正在跑的那一局（后面还要截图 / 计分板）
+  const intelLive = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, { mode: 'bomb', maxRounds: 16 });
+    m.setMap(map);
+    m.phase = 'live'; m.phaseTimer = 999;
+    var T = m.teamIntel('T'), CT = m.teamIntel('CT');
+    var neutral = true;
+    for (var i = 0; i < T.safe.length; i++) if (Math.abs(T.safe[i] - 0.5) > 0.0001) neutral = false;
+    var dimsOK = T.cols > 0 && T.rows > 0 && T.safe.length === T.cols * T.rows && T.safe !== CT.safe;
+
+    // 一次「交火」枪声：两队都收到，敌方区域安全度下降
+    m.time = 10;
+    m.shareGunfire({ pos: [10, 0, 10], team: 'T' });
+    m.shareGunfire({ pos: [10, 0, 10], team: 'T' });
+    var shared = T.reports.length === 1 && CT.reports.length === 1 && CT.reports[0].shots === 2;
+    var dangerOK = CT.safetyAt([10, 0, 10]) < 0.5 && Math.abs(T.safetyAt([10, 0, 10]) - 0.5) < 0.0001;
+    var gf = CT.bestGunfire([0, 0, -20], m.time);
+
+    // 共享情报驱动 Bot：把枪声位置交给一个没亲耳听到的 CT Bot
+    var ct = m.addBot('CT', '情报B');
+    ct.pos = [0, 0, -20];
+    ct.bot.target = null; ct.bot.targetVisible = false;
+    ct.bot.areaIdx = -1; ct.bot.areaDwell = 0;
+    ct.bot.decide(1/60, { entities: m.entities, match: m });
+    var investigate = ct.bot.state === 'investigate' && !!ct.bot.objective;
+    var goal = ct.bot.objective;
+
+    // C4 撤离：安全度高 + 倒计时 8s + 在爆炸圈内
+    m.bomb.planted = true; m.bomb.pos = [0, 0.2, 0]; m.bomb.timer = 8;
+    ct.pos = [3, 0, 3]; ct._evacAt = 8; ct.hasDefuse = false;
+    CT.safe.fill(0.9);
+    ct.bot.state = 'idle';
+    var evac = m.shouldEvacuateBomb(ct);
+    var evacGoal = m.evacPoint(ct);
+    var evacDist = Math.hypot(evacGoal[0], evacGoal[2]);
+    CT.safe.fill(0.2);
+    var noEvacUnsafe = !m.shouldEvacuateBomb(ct);
+    CT.safe.fill(0.9);
+
+    // 逗留换区：静默 + 待满 12 秒
+    var patrolBot = m.addBot('CT', '巡逻B');
+    patrolBot.pos = [0, 0, -20];
+    patrolBot.bot.target = null; patrolBot.bot.targetVisible = false;
+    patrolBot.bot.areaIdx = m.areaIndexOf('CT', patrolBot.pos);
+    for (var k = 0; k < 720; k++) patrolBot.bot.trackDwell(1/60, m);
+    m.bomb.planted = false;
+    m.teamIntel('CT').reports.length = 0;
+    patrolBot.bot.decide(1/60, { entities: m.entities, match: m });
+
+    return JSON.stringify({
+      dimsOK: dimsOK, neutral: neutral, cols: T.cols, rows: T.rows,
+      shared: shared, dangerOK: dangerOK, gfHostile: !!(gf && gf.hostile),
+      investigate: investigate, goalX: goal ? goal[0] : null, goalZ: goal ? goal[2] : null,
+      evac: evac, evacDist: +evacDist.toFixed(1), noEvacUnsafe: noEvacUnsafe,
+      patrol: patrolBot.bot.state === 'patrol', dwell: +patrolBot.bot.areaDwell.toFixed(1),
+      tickInUpdate: Match.prototype.update.toString().indexOf('tickIntel') >= 0,
+      decideHasIntel: BotController.prototype.decide.toString().indexOf('tryInvestigate') >= 0 &&
+                      BotController.prototype.decide.toString().indexOf('tryRotateArea') >= 0,
+      navCost: NAV.findNodePath.toString().indexOf('costFn') >= 0
+    });
+  })()`);
+  console.log('  AI 情报真机状态: ' + intelLive);
+  {
+    const q = typeof intelLive === 'string' ? JSON.parse(intelLive) : intelLive;
+    chk('[真机] 两队各有独立的区域安全度矩阵（初始中性）',
+      q.dimsOK === true && q.neutral === true);
+    chk('[真机] 枪声在队内共享、连发聚合成交火且只压低敌方安全度',
+      q.shared === true && q.dangerOK === true && q.gfHostile === true);
+    chk('[真机] 共享枪声让远处 Bot 进入查探状态并朝交火点走',
+      q.investigate === true && q.goalX === 10 && q.goalZ === 10);
+    chk('[真机] 静默且长期逗留的 Bot 会换区巡逻',
+      q.patrol === true && q.dwell >= 8);
+    chk('[真机] C4 倒计时 8s + 周边安全 → CT 撤离到爆炸圈外',
+      q.evac === true && q.evacDist >= 15);
+    chk('[真机] C4 周边不安全时不撤离（继续作战/拆弹）', q.noEvacUnsafe === true);
+    chk('[真机] 主循环刷新安全度矩阵，寻路与决策确实接入情报',
+      q.tickInUpdate === true && q.decideHasIntel === true && q.navCost === true);
+  }
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });
