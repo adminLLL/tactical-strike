@@ -54,6 +54,9 @@
     this.escapeTimer = 0;        // 脱困方向保持计时
     this.coverAge = 0;
     this.lastKnownPos = null;    // 目标失去视线时的最后位置（防透视）
+    this.memAge = 0;             // 失去视线后过了多久（用于给"记忆"加不确定性）
+    this.visStreak = 0;          // 连续看得见目标的时长（防"1 帧瞥见就开枪"）
+    this.muzzleBlocked = 0;      // 枪口被挡计时（挡久了放下枪，别对着墙）
     this.stuckWindowTime = 0;    // 卡住滑动窗口计时
     this.stuckWindowStart = null;
     this.forcedObjective = null; // 脱困期间强制走向的新目标
@@ -113,6 +116,8 @@
         if (!this.targetVisible) { this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6); this.aimTime = 0; }
         this.targetVisible = true;
         this.lostTime = 0;
+        this.memAge = 0;
+        this.visStreak += dt;
         this.aimTime += dt;
       } else {
         // 刚失去视线 → 记下最后已知位置；之后 Bot 只会看向这里，
@@ -121,9 +126,13 @@
           this.lastKnownPos = [this.target.pos[0], this.target.pos[1], this.target.pos[2]];
         }
         this.lostTime += dt;
+        this.memAge += dt;
+        this.visStreak = 0;
         this.targetVisible = false;
         this.aimOffTargetYaw = 0; this.aimOffTargetPitch = 0;
-        if (this.lostTime > 2.5) { this.target = null; this.aimTime = 0; this.lastKnownPos = null; }
+        // 记忆窗口 1.8 秒：再久就该当成"人已经不在那儿了"，
+        // 不能一直盯着墙角看（玩家视角里最像透视的就是"盯着墙一动不动"）
+        if (this.lostTime > 1.8) { this.target = null; this.aimTime = 0; this.lastKnownPos = null; this.memAge = 0; }
       }
     }
 
@@ -132,40 +141,50 @@
     if (this.perceptTimer > 0) return;
     this.perceptTimer = 0.08;
 
-    let best = null, bestD = Infinity;
+    // 第一遍：找最近的「刚开过枪」的敌人（枪声穿墙，所以不看视线）
+    const m = this.match;
     let sound = null, soundD = Infinity;
     for (const other of ctx.entities) {
-      if (other === e || !other.alive) continue;
-      if (other.team === e.team) continue;
+      if (other === e || !other.alive || other.team === e.team) continue;
       const d = M.v3dist(eye, other.eyePos());
-      if (d > this.cfg.hearing) continue;
-
-      // 听声定位：最近 0.7 秒内开过火的敌人，即使不在视锥里也能判断方位
-      const m = this.match;
-      if (m.time - (other.lastFireVisual || -99) < 0.7 && d < this.cfg.hearing * 1.6 && d < soundD) {
-        sound = other; soundD = d;
-      }
-
-      // 先用视锥粗筛，再做视线射线（省射线）
-      const dir = [other.eyePos()[0] - eye[0], other.eyePos()[1] - eye[1], other.eyePos()[2] - eye[2]];
-      const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
-      const fwd = e.forward();
-      const dot = (dir[0] * fwd[0] + dir[1] * fwd[1] + dir[2] * fwd[2]) / len;
-      const ang = Math.acos(M.clamp(dot, -1, 1));
-      // 刚开过枪的敌人放宽视锥（转身查看枪声方向）
-      const coneLimit = (other === sound) ? 2.4 : 1.4;
-      if (ang > coneLimit && d > 8) continue;
-      if (!COL.visible(eye, other.eyePos())) continue;
-      if (d < bestD) { bestD = d; best = other; }
+      if (d > this.cfg.hearing * 1.6) continue;
+      if (m.time - (other.lastFireVisual || -99) < 0.7 && d < soundD) { sound = other; soundD = d; }
     }
     if (sound) {
       this.lastSoundPos = [sound.pos[0], sound.pos[1], sound.pos[2]];
-      this.lastSoundTime = this.match.time;
+      this.lastSoundTime = m.time;
+    }
+
+    // 第二遍：只在「视野内 + 有视线」时锁定目标
+    let best = null, bestD = Infinity;
+    const fwd = e.forward();
+    for (const other of ctx.entities) {
+      if (other === e || !other.alive || other.team === e.team) continue;
+      const oEye = other.eyePos();
+      const d = M.v3dist(eye, oEye);
+      if (d > this.cfg.hearing) continue;
+
+      const dir = [oEye[0] - eye[0], oEye[1] - eye[1], oEye[2] - eye[2]];
+      const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+      const dot = (dir[0] * fwd[0] + dir[1] * fwd[1] + dir[2] * fwd[2]) / len;
+      const ang = Math.acos(M.clamp(dot, -1, 1));
+      // 视锥：正常约 ±70°；刚开过枪的（有枪声）放宽到 ±137°
+      const coneLimit = (other === sound) ? 2.4 : 1.2;
+      // ⚠️ 旧版「8 米内无视视锥」等于背后长眼：玩家绕后还没出声就被锁定。
+      //    现在背后（>115°）只有在**极近（3.5m）或有枪声**时才会被察觉。
+      if (ang > coneLimit) {
+        const behind = ang > 2.0;
+        if (!(other === sound || (behind && d < 3.5) || (!behind && d < 8))) continue;
+      }
+      if (!COL.visible(eye, oEye)) continue;
+      if (d < bestD) { bestD = d; best = other; }
     }
     if (best && best !== this.target) {
       this.target = best;
       this.targetVisible = true;
       this.lostTime = 0;
+      this.memAge = 0;
+      this.visStreak = 0;      // 刚锁定还没"看清"，需要连续可见才能开枪
       this.aimTime = 0;
       this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6);
     }
@@ -306,10 +325,13 @@
         if (M.v3dist(other.pos, s.pos) < 8) taken++;
       }
       score -= taken * 1.5;
-      for (const other of ctx.entities) {
-        if (other.team === e.team || !other.alive) continue;
-        if (M.v3dist(other.pos, s.pos) < 9) score -= 1.2;
-      }
+      // ⚠️ 这里绝对不能读敌人的真实坐标 —— 那等于全图透视：
+      //    玩家躲 A 点，全队 Bot 就"恰好"都去 B 点，玩家会觉得 Bot 在看他屏幕。
+      //    只用 Bot 自己掌握过的线索（最近枪声 / 最后看到的位置）。
+      const know = (this.lastSoundPos && this.match.time - this.lastSoundTime < 8)
+        ? this.lastSoundPos
+        : this.lastKnownPos;
+      if (know && M.v3dist(know, s.pos) < 9) score += 0.6;
       if (e.team === 'T' && e.hasBomb) score += 2.0;
       score += Math.random() * 0.8;
       if (score > bestScore) { bestScore = score; best = s; }
@@ -573,6 +595,10 @@
         this.settleTimer += dt;
         forwardAmt *= (this.settleTimer < 0.22) ? 0.15 : 0.55;
       } else this.settleTimer = 0;
+
+      // 枪口顶着墙（准心对了但子弹会打在墙上）→ 先退开半步拉开角度，
+      // 而不是原地对着墙持续扫射
+      if (this.muzzleBlocked > 0.4) { forwardAmt = -0.85; strafe *= 1.5; }
     }
 
     // 撤退覆盖：直接朝掩体点走，覆盖掉交火时的前后/横向
@@ -730,7 +756,11 @@
       // 误差随跟踪时间衰减；距离越远误差越大（远距离不再激光枪）
       const skill = Math.min(1, this.aimTime / this.cfg.skillTime);
       const distErr = 1 + Math.min(1.2, M.v3dist(e.pos, this.target.pos) / 28);
-      const err = this.cfg.err * distErr * (1 - skill * 0.85) * (this.targetVisible ? 1 : 2.2);
+      // 看不见目标时：偏差放大，并且**随时间继续变大** ——
+      // 这样它是在"记忆中那个大致方向慢慢扫"，而不是死死盯着墙上的一个点
+      // （玩家视角里"隔着墙精确对视"是最像透视的表现）
+      const memPenalty = this.targetVisible ? 1 : (2.2 + Math.min(3, this.memAge * 3));
+      const err = this.cfg.err * distErr * (1 - skill * 0.85) * memPenalty;
 
       // 人类手抖：**持久偏移**，每 0.35~0.7 秒重采样一次，再平滑过渡过去。
       // ⚠️ 绝不能每帧 Math.random()：那样 60Hz 下视角会疯狂抽搐
@@ -785,6 +815,9 @@
     // 射击判定
     e.wish.fire = false;
     if (!hasTarget || !this.targetVisible) return;
+    // 必须「连续看见」一小会儿才开枪：防止玩家在墙缝里露出一帧、
+    // Bot 就瞬间甩枪命中（玩家会认为这是透视/自瞄）
+    if (this.visStreak < 0.12) return;
     if (this.reactTimer > 0) { this.reactTimer -= dt; return; }
     if (this.burstPause > 0) { this.burstPause -= dt; return; }
     if (!e.canFire()) return;
@@ -795,6 +828,12 @@
 
     const eye = e.eyePos();
     const teye = this.target.eyePos();
+    // ⚠️ 开枪前再复核一次视线（这一发就要打出去了，不能信任上一帧的缓存）
+    if (!COL.visible(eye, teye)) {
+      this.targetVisible = false;
+      this.visStreak = 0;
+      return;
+    }
     const dir = [teye[0] - eye[0], teye[1] - eye[1], teye[2] - eye[2]];
     const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
     const fwd = e.forward();
@@ -803,7 +842,12 @@
     // 开火前复核枪口正前方：若近距离就是墙，绝不开枪
     // （COL.visible 只查 eye→eye 一条线，贴着墙角时仍可能朝墙倾泻子弹）
     const muzzle = [eye[0] + fwd[0] * 0.5, eye[1] + fwd[1] * 0.5, eye[2] + fwd[2] * 0.5];
-    if (COL.raycast(muzzle, fwd, 1.2).hit) return;
+    if (COL.raycast(muzzle, fwd, 1.2).hit) {
+      // 枪口顶着墙：别在原地对着墙扫射，标记一下让 decide 换个角度
+      this.muzzleBlocked += dt;
+      return;
+    }
+    this.muzzleBlocked = 0;
 
     const auto = w.fire === 'auto';
     if (auto) {

@@ -1,0 +1,152 @@
+/* ============================================================
+   matchaudit.js — 真实对局审计：Bot 有没有「透视」
+   跑一场全 Bot 的团队竞技，逐次开火/受伤核对视线：
+     1) 开火瞬间，射手能不能看见自己的目标（看不见 = 穿墙开火）
+     2) 造成伤害瞬间，射手能不能看见受害者（看不见 = 透视打人）
+   用法: node test/matchaudit.js [秒数] [模式]
+   ============================================================ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..', 'js');
+const SECS = parseInt(process.argv[2] || '120', 10);
+const MODE = process.argv[3] || 'tdm';
+
+const ctx = {
+  console, Math, Date, JSON, Set, Map, Object, Array, String, Number, Boolean,
+  performance: { now: () => 0 }
+};
+ctx.window = ctx; ctx.globalThis = ctx;
+ctx.document = {
+  getElementById: () => null,
+  createElement: () => ({
+    style: {}, classList: { add() { }, remove() { }, toggle() { } },
+    addEventListener() { }, appendChild() { }
+  }),
+  addEventListener() { }, body: {}
+};
+ctx.devicePixelRatio = 1;
+vm.createContext(ctx);
+['util/math.js', 'util/rng.js', 'engine/nav.js', 'game/collision.js', 'game/maps.js',
+  'game/weapons.js', 'game/mods.js', 'game/entities.js', 'game/bots.js',
+  'game/grenades.js', 'game/match.js'].forEach(f => {
+    vm.runInContext(fs.readFileSync(path.join(ROOT, f), 'utf8'), ctx, { filename: f });
+  });
+
+const COL = ctx.COL;
+const dt = 1 / 60;
+
+const map = ctx.MAPS[0];
+const m = new ctx.Match(map, { mode: MODE, killTarget: 100000 });
+m.setMap(map);
+// 4v4 全 Bot
+for (let i = 0; i < 4; i++) m.addBot('T', 'T' + i);
+for (let i = 0; i < 4; i++) m.addBot('CT', 'CT' + i);
+m.startMatch();
+m.phase = 'live';
+
+const violations = { fireBlind: [], dmgBlind: [] };
+let fireCount = 0, dmgCount = 0;
+
+/* ---- 1) 开火审计 ---- */
+const origFire = m.fire.bind(m);
+m.fire = function (e) {
+  const ok = origFire(e);
+  if (!ok) return ok;
+  fireCount++;
+  const t = e.bot && e.bot.target;
+  if (t && t.alive && t.team !== e.team) {
+    if (!COL.visible(e.eyePos(), t.eyePos())) {
+      if (violations.fireBlind.length < 12) {
+        violations.fireBlind.push({
+          t: +this.time.toFixed(2),
+          who: e.name,
+          at: t.name,
+          dist: +ctx.M.v3dist(e.pos, t.pos).toFixed(2),
+          botSaysVisible: !!e.bot.targetVisible
+        });
+      } else violations.fireBlind.push(null);
+    }
+  }
+  return ok;
+};
+
+/* ---- 2) 伤害审计 ---- */
+const origDmg = m.applyDamage.bind(m);
+m.applyDamage = function (target, dmg, part, attacker, weapon) {
+  let blind = false;
+  if (attacker && attacker !== target && attacker.alive && target.alive) {
+    if (attacker.team !== target.team && !COL.visible(attacker.eyePos(), target.eyePos())) {
+      blind = true;
+    }
+  }
+  const before = target.health;
+  const r = origDmg(target, dmg, part, attacker, weapon);
+  if (blind && target.health < before) {
+    dmgCount++;
+    if (violations.dmgBlind.length < 12) {
+      violations.dmgBlind.push({
+        t: +this.time.toFixed(2),
+        who: attacker.name,
+        at: target.name,
+        dmg: +(before - target.health).toFixed(1),
+        dist: +ctx.M.v3dist(attacker.pos, target.pos).toFixed(2)
+      });
+    } else violations.dmgBlind.push(null);
+  } else if (target.health < before) dmgCount++;
+  return r;
+};
+
+/* ---- 跑 ---- */
+console.log('========================================');
+console.log(' 真实对局透视审计  (' + MODE + ' · ' + map.name + ' · ' + SECS + 's)');
+console.log('========================================');
+const input = {
+  f: 0, r: 0, jump: false, crouch: false, walk: false,
+  fire: false, firePressed: false, use: false, yaw: 0, pitch: 0
+};
+const t0 = Date.now();
+let frames = 0;
+for (let i = 0; i < SECS * 60; i++) {
+  m.update(dt, input);
+  frames++;
+  // 打满回合就重置，保持一直有交火
+  if (m.phase === 'end' || m.phase === 'over') {
+    m.phase = 'live';
+    m.phaseTimer = 115;
+    for (const e of m.entities) { if (!e.alive) { e.alive = true; e.health = 100; } }
+  }
+}
+const realSec = ((Date.now() - t0) / 1000).toFixed(1);
+
+const fireBlind = violations.fireBlind.filter(Boolean).length +
+  Math.max(0, violations.fireBlind.length - 12);
+const dmgBlind = violations.dmgBlind.filter(Boolean).length +
+  Math.max(0, violations.dmgBlind.length - 12);
+
+console.log('\n模拟 ' + SECS + 's（实际耗时 ' + realSec + 's，' + frames + ' 帧）');
+console.log('  开火次数            : ' + fireCount);
+console.log('  造成伤害次数        : ' + dmgCount);
+console.log('  开火时看不见目标    : ' + fireBlind +
+  (fireBlind ? '  (' + (fireBlind / Math.max(1, fireCount) * 100).toFixed(2) + '% 的开火)' : ''));
+console.log('  伤害时看不见对方    : ' + dmgBlind +
+  (dmgBlind ? '  (' + (dmgBlind / Math.max(1, dmgCount) * 100).toFixed(2) + '% 的伤害)' : ''));
+
+if (fireBlind) {
+  console.log('\n  穿墙开火样例:');
+  violations.fireBlind.filter(Boolean).slice(0, 6).forEach(v =>
+    console.log('    t=' + v.t + 's  ' + v.who + ' → ' + v.at + '  ' + v.dist + 'm' +
+      '  (bot 自认为可见=' + v.botSaysVisible + ')'));
+}
+if (dmgBlind) {
+  console.log('\n  透视伤害样例:');
+  violations.dmgBlind.filter(Boolean).slice(0, 6).forEach(v =>
+    console.log('    t=' + v.t + 's  ' + v.who + ' → ' + v.at + '  ' + v.dmg + ' 伤害  ' + v.dist + 'm'));
+}
+
+console.log('\n' + (fireBlind === 0 && dmgBlind === 0
+  ? '全部通过 ✅ 没有发现穿透视线的开火/伤害'
+  : '发现问题 ❌'));
+process.exit(fireBlind === 0 && dmgBlind === 0 ? 0 : 1);

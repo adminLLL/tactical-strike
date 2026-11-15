@@ -333,6 +333,22 @@ node server/relay.js 9000     # 指定端口
 在出生点周围做随机抖动，自动避开墙体与彼此（彼此至少隔 1.2 米）。
 团队竞技复活时还会额外避开活着的敌人附近，不会一睁眼就被贴脸。
 
+### Bot 的感知边界（不会透视）
+
+Bot 只知道"自己看见 / 听到"的东西，规则如下：
+
+| 能力 | 规则 |
+|---|---|
+| 看见 | 必须**眼睛到眼睛**有真实视线（一条射线，被墙挡住就看不见），且大致在视锥内 |
+| 背后 | 身后 >115° 只有在 3.5 米内、或对方刚开过枪时才会察觉 —— 绕后接近不会被瞬间转身锁定 |
+| 听到 | 最近 0.7 秒内开过枪的敌人会被定位（枪声穿墙），并去那个位置查看 |
+| 记忆 | 目标躲进掩体后，只记得**最后看见的位置**，1.8 秒后彻底忘掉；期间瞄准偏差会越来越大，是在"大致方向"上扫，不会隔着墙精确对视 |
+| 开枪 | 三条硬门槛：连续看见 ≥0.12 秒（墙缝露一帧不会甩枪）、开火瞬间再复核一次视线、枪口前 1.2 米不能是墙；枪口顶墙超过 0.4 秒会主动后退拉角度 |
+| 决策 | 选包点、找掩体等决策只用自己掌握的线索（枪声 / 最后目击），**不读敌人真实坐标** |
+
+这些都有自动化审计脚本兜底（见「测试」章节的 `test:vision` / `test:aware` / `test:audit`）：
+跑全 Bot 对局逐次开火核对视线，当前实测 1000+ 次开火里穿墙开火 0 次。
+
 ### C4 完整流程
 
 | 阶段 | 操作 | 说明 |
@@ -473,6 +489,10 @@ offline-fps/
    ├─ smoke.js           逻辑冒烟测试（Node，无头）
    ├─ navdiag.js         导航连通性诊断
    ├─ botdiag.js         Bot 行为与性能诊断
+   ├─ botvision-diag.js  Bot 隔墙行为审计（穿墙开火 / 透视追踪）
+   ├─ botaware-diag.js   静默潜伏审计（Bot 会不会凭空知道你在哪）
+   ├─ matchaudit.js      真实对局审计（每次开火/伤害核对视线）
+   ├─ mobilecheck.js     手机视口检查（越界 / 遮挡 / 截图）
    ├─ wstest.js          WebSocket 中继测试
    └─ browsercheck.js    真实浏览器（CDP）端到端验证 + 截图
 ```
@@ -486,6 +506,10 @@ node test/smoke.js        # 地图/碰撞/战斗/回合/炸弹/联机接口（40
 node test/navdiag.js      # 四张地图导航图连通性（应为 100%）
 node test/waypoint-diag.js # 全量路点高度审计 + Bot 行走仿真
 node test/botdiag.js      # Bot 行为质量与模拟性能
+node test/botvision-diag.js # Bot 隔墙审计：会不会穿墙开火 / 隔墙追踪
+node test/botaware-diag.js  # 静默潜伏：Bot 会不会凭空知道你在哪
+node test/matchaudit.js 120 # 真实对局审计：每次开火/伤害核对视线
+node test/mobilecheck.js    # 手机视口：虚拟按键越界/遮挡 + 截图
 node server/relay.js &    # 起中继
 node test/wstest.js 8787 # WebSocket 中继转发
 node test/browsercheck.js # 真实浏览器端到端验证（需 Edge/Chrome）

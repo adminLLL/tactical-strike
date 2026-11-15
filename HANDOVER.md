@@ -900,6 +900,25 @@ npm run pack
     （一次就刷 192 条控制台错误）。所以那边叫 `keyHint`。
 63. **测试里触发虚拟按键要用 `touchstart`**：按键监听的是 `touchstart`
     （不是 `click`），合成 `MouseEvent('click')` 完全没反应。见 `test/mobilecheck.js`。
+64. **Bot 的「视觉」只有一条 eye→eye 射线**，`COL.visible()` 就是这个。想验证
+    "会不会穿墙"必须拿真实对局去审计，不能靠读代码：
+    - `test/matchaudit.js`：跑全 Bot 对局，逐次开火/伤害核对视线
+    - `test/botvision-diag.js`：手工摆隔墙场景（靶子要在墙后**横向移动**，
+      静止靶测不出来 —— 静止时"最后已知位置"本来就等于真实位置）
+    - `test/botaware-diag.js`：玩家静默潜伏，看 Bot 会不会凭空找过来
+    ⚠️ 这些脚本**必须先建一场 Match 调 setMap()**：`COL.init(map)` 是在
+    `Match.setMap` 里调用的，漏了它碰撞网格是空的 → `COL.visible` 永远返回 true，
+    看起来"全场透视"（我自己先踩了一次）。
+65. **Bot 的"像透视"主要来自三个地方，都不在射击判定里**：
+    - 决策层读敌人真实坐标：`chooseSite()` 原来按"敌人离包点多近"给包点扣分，
+      等于玩家躲 A 点全队就都去 B 点。现在只允许用 `lastSoundPos` / `lastKnownPos`。
+    - 失去视线后仍死盯那个点：现在记忆窗口 1.8 秒，且瞄准偏差随 `memAge` 增长
+      （在"大致方向"上扫，而不是隔着墙和玩家对视）。
+    - 视锥之外的感知：旧版「8 米内无视视锥」等于背后长眼，玩家绕后还没开枪就被锁定。
+      现在背后（>115°）只有 ≤3.5 米或有枪声时才会察觉。
+66. **开枪前要复核三件事**（都在 `aimAndShoot` 里）：
+    `visStreak >= 0.12s`（防墙缝露一帧就被甩枪）、`COL.visible(eye, teye)`（防缓存过期）、
+    枪口前 1.2 米无墙（防贴墙扫射）。枪口被挡超过 0.4 秒会让 `navigate` 主动后退拉角度。
 
 ---
 
