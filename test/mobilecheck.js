@@ -381,6 +381,37 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await evaluate('HUD.hideKillCard();');
   }
 
+  // ---- 手机横屏观战：两角「观战 · 名字」标签要完整落在屏幕内 ----
+  const specTags = await evaluate(`(function(){
+    var m = App.match, e = m && m.local;
+    if (!m || !e) return JSON.stringify({skip: true});
+    var mates = App.spectateMates(m, e);
+    if (!mates.length) return JSON.stringify({skip: true});
+    var wasAlive = e.alive, wasHp = e.health;
+    e.alive = false; e.health = 0;
+    HUD.update(0.016, m, e, 60, mates[0]);
+    var tags = ['stat-owner', 'ammo-owner'].map(function(id){
+      var el = document.getElementById(id), r = el.getBoundingClientRect();
+      return {id: id, l: Math.round(r.left), r: Math.round(r.right),
+              t: Math.round(r.top), b: Math.round(r.bottom),
+              text: el.textContent, hidden: el.classList.contains('hidden')};
+    });
+    e.alive = wasAlive; e.health = wasHp;
+    HUD.update(0.016, m, e, 60, e);
+    return JSON.stringify({vw: innerWidth, vh: innerHeight, tags: tags, name: mates[0].name});
+  })()`);
+  {
+    const s = typeof specTags === 'string' ? JSON.parse(specTags) : specTags;
+    if (!s.skip) {
+      const fit = s.tags.every(t => !t.hidden && t.l >= 0 && t.r <= s.vw &&
+        t.t >= 0 && t.b <= s.vh && t.text === '观战 · ' + s.name);
+      console.log('\n--- 观战标签（手机横屏）---');
+      s.tags.forEach(t => console.log('  ' + (fit ? '✓' : '✗') + ' ' + t.id +
+        ' x:' + t.l + '~' + t.r + ' y:' + t.t + '~' + t.b + '  ' + t.text));
+      if (!fit) bad.push('spectate-owner-tags');
+    }
+  }
+
   if (rotate && rotate.shown) console.log('\n竖屏提示层: 显示中（' + rotate.w + 'x' + rotate.h + '）');
   console.log('\n截图: ' + OUT);
   console.log('购买菜单截图: ' + outBuy);

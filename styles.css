@@ -347,6 +347,20 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #bottom-left .helm { color: #8fd6a6; font-size: 12px; }
 #bottom-left .equip { font-size: 11px; font-weight: 500; color: #b6c0cd; letter-spacing: .05em; }
 
+/* 观战时左下 / 右下两块 HUD 的归属标签：悬在数值上方，不占布局也不挡视野 */
+.hud-owner {
+  position: absolute; bottom: 100%; margin-bottom: 6px;
+  padding: 2px 8px; border-radius: 4px;
+  background: rgba(8, 14, 22, .78); border: 1px solid rgba(108, 182, 240, .38);
+  color: #cfe4f5; font-size: 11px; font-weight: 600; letter-spacing: .06em;
+  white-space: nowrap; pointer-events: none; text-shadow: none;
+}
+#bottom-left .hud-owner { left: 0; }
+#bottom-right .hud-owner { right: 0; }
+#bottom-left.spectating .stat, #bottom-right.spectating #ammo {
+  text-shadow: 0 2px 8px rgba(0, 0, 0, .8), 0 0 12px rgba(108, 182, 240, .35);
+}
+
 #bottom-right { position: absolute; right: 18px; bottom: 14px; text-align: right; }
 #weapon-name { font-size: 13px; letter-spacing: .16em; color: #aab4c2; }
 #ammo { font-size: 30px; font-weight: 800; line-height: 1.05; text-shadow: 0 2px 8px rgba(0,0,0,.8); }
@@ -1030,6 +1044,9 @@ body.touch-mode #ammo { font-size: 19px; }
 body.touch-mode #ammo .sep { margin: 0 2px; }
 body.touch-mode #grenade-row { margin-top: 2px; justify-content: flex-start; }
 body.touch-mode #grenade-row .gnd { padding: 1px 5px; font-size: 9px; }
+body.touch-mode .hud-owner { font-size: 9px; padding: 1px 6px; margin-bottom: 3px; }
+/* 触屏下右下角整块被挪到中线右侧，标签跟着靠左排，免得溢出压到左下角 */
+body.touch-mode #bottom-right .hud-owner { left: 0; right: auto; }
 
 body.touch-mode #score-strip { transform: translateX(-50%) scale(.82); transform-origin: top center; }
 body.touch-mode #alive-counts { font-size: 9px; top: 42px; gap: 8px; }

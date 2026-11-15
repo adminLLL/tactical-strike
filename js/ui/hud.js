@@ -36,7 +36,8 @@
         'scope-overlay', 'scoreboard', 'sb-map', 'sb-mode', 'sb-t', 'sb-ct',
         'sb-t-body', 'sb-ct-body', 'sb-t-count', 'sb-ct-count',
         'tm-t', 'tm-ct', 'myt-t', 'myt-ct',
-        'bomb-progress', 'bp-label', 'bp-fill', 'bp-hint'];
+        'bomb-progress', 'bp-label', 'bp-fill', 'bp-hint',
+        'ammo', 'helm-ico', 'stat-owner', 'ammo-owner', 'bottom-left', 'bottom-right'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -56,7 +57,9 @@
     /* ---------------- 主更新 ---------------- */
     update(dt, match, local, fps, viewer) {
       if (!match) return;
-      this.updateStats(match, local);
+      // viewer 同时也是左下 / 右下两块 HUD 的数据源：阵亡观战时显示
+      // 「镜头里那个人」的状态与武器弹药，而不是尸体自己的 0 HP
+      this.updateStats(match, local, viewer);
       this.updateTimer(match);
       this.updateKillFeed(match);
       // viewer：雷达跟随的视角拥有者（阵亡观战时是被观战的队友）
@@ -285,9 +288,18 @@
       this.killCardTimer = 0;
     },
 
-    updateStats(match, local) {
-      const e = local;
+    /**
+     * 左下角状态 / 右下角武器弹药。
+     * viewer = 当前镜头归属者：活着时就是 local；阵亡观战时是被观战的人。
+     * 观战时两角数值全部换成他的 —— 血量、护甲、头盔、金钱、装备、投掷物、
+     * 武器名与弹匣 / 备弹，并打上「观战 · 名字」，避免误读成自己的状态。
+     * （雷达早就是这么跟随 viewer 的，这里把剩下两块 HUD 补齐。）
+     */
+    updateStats(match, local, viewer) {
+      const spectating = !!(viewer && viewer !== local);
+      const e = spectating ? viewer : local;
       if (!e) return;
+      this.statsOwner = e;               // 供自测断言「这两角现在归谁」
       const hp = Math.max(0, Math.round(e.health));
       if (this.el['hp-val']) {
         this.el['hp-val'].textContent = hp;
@@ -298,7 +310,8 @@
         // 团队竞技：无限金钱显示 ∞
         this.el['money-val'].textContent = (match && match.moneyDisplay) ? match.moneyDisplay(e) : e.money;
       }
-      if (this.el['helm-ico']) this.el['helm-ico'].style.visibility = e.helmet ? 'visible' : 'hidden';
+      if (this.el['helm-ico'] && this.el['helm-ico'].style)
+        this.el['helm-ico'].style.visibility = e.helmet ? 'visible' : 'hidden';
 
       // 装备栏
       const eq = [];
@@ -337,6 +350,23 @@
         if (b) { b.style.top = gap + 'px'; }
         if (l) { l.style.left = (-gap - 7) + 'px'; }
         if (r) { r.style.left = gap + 'px'; }
+      }
+
+      this.updateOwnerTags(spectating, e);
+    },
+
+    /** 观战时给左下 / 右下两角挂「观战 · 名字」，退出观战立刻撤掉 */
+    updateOwnerTags(spectating, e) {
+      const label = spectating ? '观战 · ' + (e.name || '未知') : '';
+      for (const id of ['stat-owner', 'ammo-owner']) {
+        const el = this.el[id];
+        if (!el) continue;
+        if (spectating) el.textContent = label;
+        el.classList.toggle('hidden', !spectating);
+      }
+      for (const id of ['bottom-left', 'bottom-right']) {
+        const el = this.el[id];
+        if (el) el.classList.toggle('spectating', spectating);
       }
     },
 

@@ -1141,6 +1141,70 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     chk('切换观战对象时雷达跟着换人', r.switched === true, r.v1 + ' → ' + r.v2);
   }
 
+  // 阵亡观战时，左下角状态 / 右下角武器弹药必须整体换成被观战者的数据
+  const specHud = await evaluate(`(function(){
+    var m = App.match, e = m.local, d = document;
+    var mates = App.spectateMates(m, e);
+    if (!mates.length) return JSON.stringify({error: 'no-mates'});
+    var t = mates[0];
+    var save = {
+      alive: e.alive, hp: e.health, deadTime: e.deadTime,
+      thp: t.health, tap: t.armor, thelmet: t.helmet, tmoney: t.money,
+      tbomb: t.hasBomb, trel: t.reloading, unlimited: m.unlimitedMoney,
+      tslot: t.slot, w1: t.weapons[1], created: !t.weapons[1]
+    };
+    if (save.created) t.weapons[1] = {id: 'ak47', ammo: 9, reserve: 21};
+    t.slot = 1;
+    var st = t.weaponState();
+    save.ammo = st.ammo; save.reserve = st.reserve;
+    // 造出与玩家完全不同的状态，才能分辨「显示的是谁」
+    e.alive = false; e.health = 0; e.deadTime = 3;
+    t.health = 77; t.armor = 55; t.helmet = true; t.money = 4321;
+    t.hasBomb = true; t.reloading = 0; st.ammo = 9; st.reserve = 21;
+    m.unlimitedMoney = false;
+    HUD.update(0.016, m, e, 60, t);
+    var want = {hp: '77', ap: '55', money: '4321', gun: t.weapon().name, clip: '9', reserve: '21'};
+    var got = {
+      hp: d.getElementById('hp-val').textContent,
+      ap: d.getElementById('ap-val').textContent,
+      money: d.getElementById('money-val').textContent,
+      equip: d.getElementById('equip-val').textContent,
+      gun: d.getElementById('weapon-name').textContent,
+      clip: d.getElementById('ammo-clip').textContent,
+      reserve: d.getElementById('ammo-reserve').textContent,
+      statTag: d.getElementById('stat-owner').textContent,
+      ammoTag: d.getElementById('ammo-owner').textContent,
+      tagHidden: d.getElementById('stat-owner').classList.contains('hidden'),
+      helm: d.getElementById('helm-ico').style.visibility,
+      owner: HUD.statsOwner && HUD.statsOwner.name,
+      name: t.name
+    };
+    // 还原现场，别污染后面的用例
+    e.alive = save.alive; e.health = save.hp; e.deadTime = save.deadTime;
+    t.health = save.thp; t.armor = save.tap; t.helmet = save.thelmet;
+    t.money = save.tmoney; t.hasBomb = save.tbomb; t.reloading = save.trel;
+    t.slot = save.tslot; m.unlimitedMoney = save.unlimited;
+    st.ammo = save.ammo; st.reserve = save.reserve;
+    if (save.created) delete t.weapons[1]; else t.weapons[1] = save.w1;
+    HUD.update(0.016, m, e, 60, e);
+    return JSON.stringify({want: want, got: got});
+  })()`);
+  console.log('  观战 HUD: ' + specHud);
+  {
+    const r = typeof specHud === 'string' ? JSON.parse(specHud) : specHud;
+    const g = r.got || {}, w = r.want || {};
+    chk('[真机] 观战时右下角显示被观战者的武器与弹匣 / 备弹',
+      !r.error && g.clip === w.clip && g.reserve === w.reserve && g.gun === w.gun,
+      g.gun + ' ' + g.clip + '/' + g.reserve);
+    chk('[真机] 观战时左下角显示被观战者的血量 / 护甲 / 金钱与装备',
+      !r.error && g.hp === w.hp && g.ap === w.ap && g.money === w.money &&
+      String(g.equip).indexOf('C4') >= 0 && g.helm === 'visible',
+      g.hp + ' HP / ' + g.ap + ' AP / $' + g.money);
+    chk('[真机] 两角标注观战对象名字且数据源指向他',
+      !r.error && !g.tagHidden && g.statTag === '观战 · ' + g.name &&
+      g.ammoTag === g.statTag && g.owner === g.name, g.statTag);
+  }
+
   await evaluate('HUD.hideKillCard(); App.quitToMenu(); App.room = null; Menu.showMenu();');
   await sleep(600);
 

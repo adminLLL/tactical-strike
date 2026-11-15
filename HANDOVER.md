@@ -481,6 +481,8 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | `node test/navdiag.js` | 三图导航连通性 + 路点高度错位诊断 | 56/56、75/75、66/66，「高度错位：无」 |
 | `node test/waypoint-diag.js` | 197 个路点全量高度审计 + Bot 行走仿真 | 「高度问题 0 个 / 实际走不到 0 个」 |
 | `node test/botdiag.js` | Bot 行为质量与模拟性能 | 每图有击杀、回合推进 |
+| `node test/spectate-hud-diag.js` | 观战 HUD：两角数值 / 归属标签是否跟随视角拥有者 | 「全部通过 ✅」 |
+| `node test/radar-diag.js` / `node test/pickup-diag.js` | 雷达旋转一致性 / 地上枪状态保真 | 「全部通过 ✅」 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
 | `node tools/pngsample.js <截图.png>` | 采样截图像素颜色（排查渲染问题用） | — |
@@ -981,6 +983,17 @@ npm run pack
     `Match.corpseDropPos()` 取 1.02m（既在轮廓外，又仍在 1.15m 拾取半径内），
     优先身体侧边、用现成的 `spotFree()` 逐个方向试，贴墙角时再绕一圈找空位，
     枪的 yaw 转 90° 让长边与偏移方向垂直。按 G 主动丢枪仍落在脚下（没这问题）。
+
+78. **观战 HUD 别只让雷达跟随 `viewer`**：`App.render` 早就把 `viewer`（阵亡时是被观战者）
+    传进 `HUD.update`，但 `updateStats()` 一直只吃 `local`，于是雷达转过去了、
+    左下角还显示尸体的 0 HP、右下角还显示自己死前那把枪。现在 `updateStats(match, local, viewer)`
+    里统一用 `viewer` 取血量 / 护甲 / 头盔 / 金钱 / 装备 / 投掷物 / 武器 / 弹匣备弹，
+    并给两角挂「观战 · 名字」标签；`HUD.statsOwner` 记录当前归属方便断言。
+    ⚠️ 顺带发现 `init()` 的 id 名单漏了 `ammo` 和 `helm-ico` —— 低弹药红字与头盔图标
+    写好了却因为 `this.el.ammo === undefined` 一直不生效。凡是新增 HUD 元素，
+    先检查它有没有进 `init()` 的 ids。
+    测试：`test/spectate-hud-diag.js`（含去掉 viewer 的反向验证）、`browsercheck.js` 真机断言、
+    `mobilecheck.js` 手机横屏标签不越界。
 
 ---
 
