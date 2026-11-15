@@ -23,6 +23,15 @@
       this.el.time = document.getElementById('buy-time');
       this.el.hint = document.getElementById('buy-hint');
       this.renderCats();
+      // 手机端没有 B / ESC，必须有一个能点的关闭入口
+      // （触屏模式下开菜单时虚拟按键整层隐藏，关闭只能靠这里）
+      const closeBtn = document.getElementById('buy-close');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+          if (global.App && App.closeBuyMenu) App.closeBuyMenu();
+          else this.hide();
+        });
+      }
     },
 
     setContext(entity, match) { this.entity = entity; this.match = match; },

@@ -57,6 +57,8 @@
     };
     this.effects = [];
     this.tracers = [];
+    // 地上的枪（按 G 丢弃 / 被击杀时掉出来的主武器），走过即捡
+    this.groundItems = [];
     this.killFeed = [];
     this.events = [];
     this.botDifficulty = opts.difficulty || 'normal';
@@ -329,6 +331,16 @@
           const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
           if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
         }
+        // 每回合开局把弹药补满（弹匣 + 备弹）。
+        // 上回合把子弹打光、这回合只能拿空枪上场的体验太差；钱和枪照旧跨回合保留。
+        for (const s of [1, 2, 3]) {
+          const st = e.weapons[s];
+          if (!st) continue;
+          const w = WEAPONS.get(st.id);
+          if (!w || !w.mag) continue;
+          st.ammo = w.mag;
+          st.reserve = w.reserve;
+        }
         // 存活：武器 / 剩余护甲 / 头盔 / 拆弹器 / 手雷全部带到下一回合
         e.keepLoadout = false;
         // 补发装备后立刻切到最有利的武器（此处 Bot 至少该拿手枪，不该停在匕首）
@@ -356,6 +368,7 @@
     this.effects.length = 0;
     this.tracers.length = 0;
     this.killFeed.length = 0;
+    this.groundItems.length = 0;      // 上一回合地上的枪不带到下一回合
     // Bot 自行购买
     for (const e of this.entities) if (e.isBot) this.botBuy(e);
     this.emit('phase', { phase: this.phase, round: this.round });
@@ -630,6 +643,8 @@
 
     // 掉在地上的 C4：T 走过去自动拾取
     this.updateBombDrop();
+    // 地上的枪：走过去自动捡（空槽位才捡）
+    this.updateGroundItems(dt);
 
     // 效果
     for (let i = this.effects.length - 1; i >= 0; i--) {
@@ -943,6 +958,8 @@
       }
     }
     victim.deaths++;
+    // 手里的主武器掉在地上（不该凭空消失），匕首 / 投掷物不丢
+    if (victim.weapons[1]) this.dropWeapon(victim, 1);
     // 掉落武器
     victim.weapons = {};
     victim.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
@@ -1175,6 +1192,94 @@
       });
       this.emit('sfx', { name: 'ui' });
       return;
+    }
+  };
+
+  /* ---------------- 地上的枪：丢弃 / 拾取 ---------------- */
+
+  /**
+   * 把某个槽位的枪丢到地上。匕首 / 投掷物 / C4 不给丢。
+   * 不检查 alive：被击杀时也要能把手里的主武器掉出来（那时 alive 已经是 false 了）。
+   */
+  Match.prototype.dropWeapon = function (e, slot) {
+    if (!e || !e.weapons) return false;
+    const st = e.weapons[slot];
+    if (!st) return false;
+    const w = WEAPONS.get(st.id);
+    if (!w) return false;
+    if (w.cls === 'melee' || w.cls === 'grenade' || w.cls === 'bomb') return false;
+
+    this.groundItems.push({
+      id: st.id,
+      ammo: st.ammo || 0,
+      reserve: st.reserve || 0,
+      mods: st.mods || null,
+      pos: [e.pos[0], e.pos[1] + 0.10, e.pos[2]],
+      yaw: e.yaw,
+      age: 0,
+      ownerId: e.id        // 本人要先走开才能再捡回来（见 updateGroundItems）
+    });
+
+    delete e.weapons[slot];
+    if (e.slot === slot) {
+      // 手上的枪没了 → 自动切到还有的（Bot 走 selectBestWeapon，本地玩家优先手枪）
+      e.slot = 3;
+      if (e.isBot) e.selectBestWeapon();
+      else if (e.weapons[2]) e.switchSlot(2);
+      else if (e.weapons[1]) e.switchSlot(1);
+    }
+    return true;
+  };
+
+  /**
+   * 地上的枪：活人走近 1.15 米自动捡起。
+   * 只有"对应槽位是空的"才捡 —— 否则拿着一把 AK 路过一把手枪就被换掉，太反直觉。
+   */
+  Match.prototype.updateGroundItems = function (dt) {
+    const items = this.groundItems;
+    if (!items || !items.length) return;
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      it.age += dt;
+
+      // 丢枪的人必须先走开（2.5 米）才能再捡回自己的枪。
+      // 否则槽位空了 → 站在原地立刻又被自动捡起来，等于丢不掉。
+      if (it.ownerId != null) {
+        let owner = null;
+        for (const x of this.entities) { if (x.id === it.ownerId) { owner = x; break; } }
+        if (!owner || !owner.alive) {
+          it.ownerId = null;
+        } else if (Math.hypot(owner.pos[0] - it.pos[0], owner.pos[2] - it.pos[2]) > 2.5) {
+          it.ownerId = null;
+        }
+      }
+
+      let taken = false;
+      for (const e of this.entities) {
+        if (!e.alive) continue;
+        if (it.ownerId === e.id) continue;   // 还是"自己刚丢的那把"，先别急着捡回来
+        const d = Math.hypot(e.pos[0] - it.pos[0], e.pos[2] - it.pos[2]);
+        if (d > 1.15) continue;
+        const w = WEAPONS.get(it.id);
+        if (!w) continue;
+        const slot = w.slot;
+        if (slot !== 1 && slot !== 2) continue;
+        if (e.weapons[slot]) continue;      // 该槽位已经有枪，不做自动替换
+
+        e.weapons[slot] = { id: it.id, ammo: it.ammo, reserve: it.reserve, mods: it.mods };
+        if (e.isBot) e.selectBestWeapon();
+        else if (e.slot === 3) e.switchSlot(slot);
+        items.splice(i, 1);
+        taken = true;
+        if (e.isLocal) {
+          this.emit('banner', { title: '拾取了 ' + w.name, sub: '备用弹已带上', dur: 1.5, color: '#8fd6a6' });
+          if (this.audio && this.audio.play) this.audio.play('ui');
+        }
+        break;
+      }
+      if (taken) continue;
+      // 太久没人捡就清掉，避免地图上积一堆垃圾
+      if (it.age > 45) items.splice(i, 1);
     }
   };
 

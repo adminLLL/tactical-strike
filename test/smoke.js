@@ -1169,8 +1169,12 @@ console.log('\n=== 10. 局域网接口 ===');
       rk.endRound('T', '全歼 CT'); rk.phaseTimer = 0; rk.nextRound();
       check('存活后仍持有 AWP', ke.weapons[1] && ke.weapons[1].id === 'awp',
         ke.weapons[1] && ke.weapons[1].id);
-      check('存活后备弹不重置', ke.weapons[1] && ke.weapons[1].reserve === 20,
-        ke.weapons[1] && ke.weapons[1].reserve);
+      // 规则变更：每回合开局弹药补满（以前是"备弹不重置"）
+      const awpW = WEAPONS.get('awp');
+      check('存活后弹药补满（弹匣 + 备弹）',
+        ke.weapons[1] && ke.weapons[1].ammo === awpW.mag && ke.weapons[1].reserve === awpW.reserve,
+        (ke.weapons[1] && ke.weapons[1].ammo) + '/' + (ke.weapons[1] && ke.weapons[1].reserve) +
+        '（应为 ' + awpW.mag + '/' + awpW.reserve + '）');
       check('存活后剩余护甲保留', ke.armor === 63 && ke.helmet === true,
         ke.armor + ' / ' + ke.helmet);
       check('存活后手雷保留', ke.grenades.he === 1 && ke.grenades.smoke === 1,
@@ -1304,6 +1308,81 @@ console.log('\n=== 10. 局域网接口 ===');
     check('三人同时按 E 也能拆掉（进度不被相互清零）', m.bomb.defused === true,
       m.bomb.defused ? 'ok' : ('prog=' + m.bomb.defuseProgress.toFixed(2)));
     check('拆弹耗时接近 5 秒（带拆弹器）', t > 4.6 && t < 5.8, t.toFixed(2) + 's');
+  }
+
+  console.log('\n=== 14. 每回合补弹 / 丢枪 / 地上拾取 ===');
+  {
+    const map = MAPS[0];
+    const m = new Match(map, { maxRounds: 16 });
+    m.setMap(map);
+    const a = m.addLocal('T', '丢枪者');
+    const b = m.addBot('T', '拾荒者');
+    m.addBot('CT', '对手');
+    m.startMatch();
+
+    // --- 每回合开局补满弹药（枪和钱照旧跨回合保留）---
+    a.weapons[1] = { id: 'ak47', ammo: 3, reserve: 12 };
+    a.keepLoadout = true;
+    m.nextRound();
+    const st = a.weapons[1];
+    check('存活玩家每回合主武器弹药补满', !!st && st.ammo === 30 && st.reserve === 90,
+      st && (st.ammo + '/' + st.reserve));
+
+    // --- 匕首 / C4 不给丢 ---
+    check('匕首不能丢到地上', m.dropWeapon(a, 3) === false);
+    m.setBombCarrier(a, true);
+    check('C4 不能丢到地上', m.dropWeapon(a, 7) === false);
+    m.setBombCarrier(a, false);
+    m.nextRound();
+
+    // --- 主武器可以丢 ---
+    a.pos = [2, 0, 4]; a.alive = true; a.keepLoadout = true;
+    a.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90 };
+    m.groundItems.length = 0;
+    check('主武器可以丢到地上', m.dropWeapon(a, 1) === true && !a.weapons[1],
+      'items=' + m.groundItems.length);
+    check('地上的枪记录了型号与弹药',
+      m.groundItems.length === 1 && m.groundItems[0].id === 'ak47' && m.groundItems[0].ammo === 30,
+      m.groundItems[0] && (m.groundItems[0].id + ' ' + m.groundItems[0].ammo));
+
+    // --- 丢枪者站在原地不会立刻被吸回手里 ---
+    b.pos = [30, 0, 30];
+    for (let i = 0; i < 60; i++) m.updateGroundItems(dt);
+    check('站在原地不会立刻捡回自己丢的枪', m.groundItems.length === 1 && !a.weapons[1],
+      'items=' + m.groundItems.length);
+
+    // --- 走开后队友能捡 ---
+    a.pos = [2, 0, 22];                 // 走出 2.5 米判定圈
+    b.pos = [2.3, 0, 4.2];              // 队友走到枪边
+    m.updateGroundItems(dt);
+    check('主人走开后队友能捡起地上的枪', !!b.weapons[1] && b.weapons[1].id === 'ak47',
+      b.weapons[1] && b.weapons[1].id);
+    check('被捡走后地面记录清空', m.groundItems.length === 0, m.groundItems.length);
+
+    // --- 槽位已有枪时不做自动替换 ---
+    m.groundItems.push({
+      id: 'ak47', ammo: 7, reserve: 21, mods: null,
+      pos: [b.pos[0], 0.1, b.pos[2]], yaw: 0, age: 0, ownerId: null
+    });
+    const held = b.weapons[1];
+    m.updateGroundItems(dt);
+    check('槽位已有枪时不会被地上的枪自动替换',
+      b.weapons[1] === held && m.groundItems.length === 1, m.groundItems.length);
+
+    // --- 阵亡：主武器掉在原地，尸体不再持有 ---
+    const m2 = new Match(map, { maxRounds: 16 });
+    m2.setMap(map);
+    const v = m2.addLocal('T', '阵亡者');
+    const killer = m2.addBot('CT', '凶手');
+    m2.startMatch();
+    m2.groundItems.length = 0;
+    v.weapons[1] = { id: 'ak47', ammo: 20, reserve: 40 };
+    v.pos = [5, 0, 6];
+    v.alive = false;                    // 真实流程由 applyDamage 先置死
+    m2.onKill(v, killer, 'head', null);
+    check('被击杀后主武器掉在原地',
+      m2.groundItems.length === 1 && m2.groundItems[0].id === 'ak47', m2.groundItems.length);
+    check('尸体不再持有主武器', !v.weapons[1]);
   }
 
   const tr = Transport.create('loopback', {});

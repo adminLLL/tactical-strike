@@ -471,10 +471,58 @@
   };
 
   /**
+   * 尸体：平躺在地上的一具身体。
+   *
+   * ⚠️ 以前是「拿活着的那套站姿模型 + 把四肢拧一下」当尸体，
+   * 结果人死了还杵在原地、只是歪着，看起来像抽搐。
+   * 这里单独画一个躺平的低多边形身体（几个盒子，和整体风格一致）。
+   */
+  Entity.prototype.drawCorpse = function (R) {
+    const p = this.pos;
+    const yaw = this.yaw;
+    const fx = Math.sin(yaw), fz = -Math.cos(yaw);    // 前
+    const rx = Math.cos(yaw), rz = Math.sin(yaw);     // 右
+    const shirt = this.team === 'CT' ? 'shirt_ct' : 'shirt_t';
+    const tint = this.team === 'CT' ? [0.78, 0.86, 1.0, 1] : [1.0, 0.86, 0.72, 1];
+    const m = M.mat4();
+
+    // 刚倒下时有一个很快的"拍地"过渡（0.18 秒），不至于看起来像凭空躺下
+    const k = Math.min(1, this.deadTime * 5.5);
+    const drop = (1 - k) * 0.55;      // 还没落地的高度
+
+    const put = (forward, right, y, sx, sy, sz, layer, t) => {
+      const cx = p[0] + fx * forward + rx * right;
+      const cz = p[2] + fz * forward + rz * right;
+      M.mat4compose(m, [cx, p[1] + y + drop, cz], yaw, 0, 0, sx, sy, sz);
+      R.addInstance(m, layer, t);
+    };
+
+    // 躯干（沿前后方向长）
+    put(0, 0, 0.17, 0.50, 0.24, 0.62, shirt, tint);
+    // 头（朝前）
+    put(0.40, 0, 0.15, 0.26, 0.26, 0.26, 'skin', [1, 1, 1, 1]);
+    // 双腿（朝后）
+    put(-0.44, 0.13, 0.11, 0.40, 0.19, 0.22, 'pants', tint);
+    put(-0.44, -0.13, 0.11, 0.40, 0.19, 0.22, 'pants', tint);
+    // 手臂（摊在身体两侧）
+    put(0.02, 0.31, 0.10, 0.34, 0.14, 0.14, shirt, tint);
+    put(0.02, -0.31, 0.10, 0.34, 0.14, 0.14, shirt, tint);
+
+    // 地上的血迹（贴在身体下方，轻微一点，不要抢视线）
+    if (R.addSprite) {
+      R.addSprite([p[0], p[1] + 0.02, p[2]], 0.62, 'blood',
+        [0.9, 0.1, 0.1, 0.35 * k]);
+    }
+  };
+
+  /**
    * 绘制角色模型（远端玩家 / Bot）
    */
   Entity.prototype.drawModel = function (R, opts) {
     opts = opts || {};
+    // 阵亡 → 走尸体模型（躺在地上），不再用站姿模型歪一下充当尸体
+    if (!this.alive) { this.drawCorpse(R); return; }
+
     const p = this.pos;
     const yaw = this.yaw;
     const crouch = this.crouching;
@@ -486,9 +534,8 @@
     const bodyH = crouch ? 0.52 : 0.60;
     const headY = bodyY + bodyH;
 
-    // 死亡后倒地
-    let deadFlat = 0;
-    if (!this.alive) deadFlat = Math.min(1, this.deadTime * 3);
+    // 这套模型现在只给活人用，倒塌位移恒为 0（保留变量是为了不改动下面一堆 put 的算式）
+    const deadFlat = 0;
 
     const swing = Math.sin(this.walkCycle) * 0.32 * Math.min(1, this.speed() / 4.5) * (this.onGround ? 1 : 0);
 
@@ -536,9 +583,10 @@
         'gun_metal', on ? [1.6, 0.16, 0.10, 1] : [0.55, 0.12, 0.09, 1], 0, 0);
     }
 
-    // 手中的武器
+    // 手中的武器：以"当前槽位里实际装着什么"为准
     if (this.alive) {
-      const w = this.weapon();
+      const stHand = this.weaponState();
+      const w = stHand ? this.weapon() : null;
       if (w && w.cls === 'bomb') {
         // 手持 C4（安放时被其他玩家看到）
         const fx = Math.sin(yaw), fz = -Math.cos(yaw);
@@ -559,7 +607,10 @@
           put(gx - 0.03, gy - 0.01, gz + 0.17, 0.030, 0.034, 0.09, 'gun_polymer', [0.2, 0.2, 0.22, 1], 0, 0);
         } else {
           const shape = WEAPON_SHAPE[w.shape] || WEAPON_SHAPE.rifle;
-          put(gx, gy, gz, shape.w, shape.h, shape.l, shape.layer || 'gun_metal', [1, 1, 1, 1], 0, 0);
+          // ⚠️ 材质必须跟第一人称保持一致（w.vmLayer）：
+          //    以前这里写死 shape.layer，于是 AK（木质）在第三人称也画成金属灰，
+          //    所有步枪长得一模一样，玩家根本看不出对方拿的是什么枪。
+          put(gx, gy, gz, shape.w, shape.h, shape.l, w.vmLayer || shape.layer || 'gun_metal', [1, 1, 1, 1], 0, 0);
           // ---- 改装件：第三人称手持武器也要看得出来 ----
           const mods = w.mods || {};
           const MGet = (slot) => (global.MODS ? MODS.getPart(slot, mods[slot]) : null);

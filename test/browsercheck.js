@@ -1156,27 +1156,94 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   console.log('  ESC 关购买菜单: ' + (typeof escTest === 'string' ? escTest : JSON.stringify(escTest)));
 
-  // 5) 手雷：真实 KeyG 按键 → wish → updateThrowables → GRENADES.throw 全链路
-  const grenadeTest = await evaluate(`(function(){
+  // 5) 真实 KeyG → 丢枪到地上；手雷改为左键投掷
+  const featureFails = [];
+  const chk = (name, cond) => {
+    console.log('    ' + (cond ? '✓' : '✗') + ' ' + name);
+    if (!cond) featureFails.push(name);
+  };
+  const dropTest = await evaluate(`(function(){
     var saved = App.match, savedState = App.state;
     var map = MAPS.get('dust_rush');
     var mm = new Match(map, {mode:'tdm', killTarget:30});
     mm.setMap(map); mm.addLocal('T','p'); mm.addBot('CT','b'); mm.startMatch();
     App.match = mm; App.state = 'playing';
     GRENADES.list.length = 0;
-    mm.local.grenades.he = 1; mm.local.grenadeCooldown = 0;
+    var e = mm.local;
+    e.weapons[1] = { id:'ak47', ammo:30, reserve:90 };
+    e.slot = 1; e.alive = true;
+    mm.groundItems.length = 0;
     document.dispatchEvent(new KeyboardEvent('keydown',
       {code:'KeyG', key:'g', bubbles:true, cancelable:true}));
-    var wish = mm.local.wish.throwGrenade;
+    var afterDrop = {
+      ground: mm.groundItems.length,
+      gunId: mm.groundItems[0] && mm.groundItems[0].id,
+      slot1: !!e.weapons[1],
+      slotNow: e.slot
+    };
+    // 匕首状态下按 G：手上是刀时会退而求其次丢枪；把枪全清掉才是"真的没东西可丢"
+    e.slot = 3;
+    e.weapons[1] = undefined; e.weapons[2] = undefined;
+    var refused = App.dropGun() === false;
+    // 手雷改由左键投掷
+    e.grenades.he = 1; e.grenadeCooldown = 0;
+    e.wish.throwGrenade = true;
     var inp = {f:0,r:0,jump:false,crouch:false,walk:false,fire:false,
                firePressed:false,use:false,yaw:0,pitch:0};
     mm.update(1/60, inp);
-    var res = 'wish=' + wish + ' thrown=' + GRENADES.list.length +
-              ' left=' + mm.local.grenades.he;
+    var thrown = GRENADES.list.length, left = e.grenades.he;
+    App.match = saved; App.state = savedState;
+    return JSON.stringify({
+      ground: afterDrop.ground, gunId: afterDrop.gunId,
+      slot1Cleared: !afterDrop.slot1, slotNow: afterDrop.slotNow,
+      knifeRefused: refused, grenadeThrown: thrown, grenadeLeft: left
+    });
+  })()`);
+  console.log('  按 G 丢枪 / 匕首拒绝 / 手雷左键: ' + dropTest);
+  {
+    const d = typeof dropTest === 'string' ? JSON.parse(dropTest) : dropTest;
+    chk('按 G 把手上的枪丢到地上', d.ground === 1 && d.gunId === 'ak47' && d.slot1Cleared);
+    chk('持匕首时按 G 不丢', d.knifeRefused === true);
+    chk('手雷仍可用左键投出', d.grenadeThrown === 1 && d.grenadeLeft === 0);
+  }
+
+  // 5b) 地上的枪被队友拾取（真实 update 循环，不是直接调函数）
+  const pickupTest = await evaluate(`(function(){
+   try {
+    var saved = App.match, savedState = App.state;
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, {mode:'tdm', killTarget:30});
+    m.setMap(map);
+    var e = m.addLocal('T','丢枪者');
+    var mate = m.addBot('T','队友');
+    m.addBot('CT','对手');
+    m.startMatch();
+    App.match = m; App.state = 'playing';
+    m.groundItems.length = 0;
+    e.weapons[1] = { id:'ak47', ammo:30, reserve:90 };
+    e.slot = 1; e.alive = true;
+    if (!m.dropWeapon(e, 1)) return { error: 'drop-failed' };
+    var it = m.groundItems[0];
+    if (!it) return { error: 'no-ground-item' };
+    e.pos[0] += 8;                          // 丢枪者走开，解除"本人不许捡"限制
+    mate.alive = true;
+    mate.weapons[1] = undefined;
+    mate.pos[0] = it.pos[0] + 0.2;
+    mate.pos[1] = 0;
+    mate.pos[2] = it.pos[2];
+    m.updateGroundItems(1/60);
+    var res = { before: 1, after: m.groundItems.length,
+                mateGun: mate.weapons[1] && mate.weapons[1].id };
     App.match = saved; App.state = savedState;
     return res;
+   } catch (err) { return { error: String(err && err.message), stack: String(err && err.stack).slice(0,160) }; }
   })()`);
-  console.log('  手雷 KeyG 全链路: ' + grenadeTest);
+  console.log('  地上枪被队友拾取: ' +
+    (typeof pickupTest === 'string' ? pickupTest : JSON.stringify(pickupTest)));
+  {
+    const p = typeof pickupTest === 'string' ? JSON.parse(pickupTest) : pickupTest;
+    chk('队友走过地上的枪自动捡起', p.after === 0 && p.mateGun === 'ak47');
+  }
 
   // 6) 观战切换 / 防透视 / Bot 武器选择
   const botExtra = await evaluate(`(function(){
@@ -1513,7 +1580,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   try { ws.close(); } catch (e) { /* ignore */ }
   killBrowser();
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { }
-  const ok = b.gl && errors.length === 0 && cursorSafe;
+  const ok = b.gl && errors.length === 0 && cursorSafe && featureFails.length === 0;
+  if (featureFails.length) console.log('\n功能断言失败: ' + featureFails.join(' / '));
   console.log(ok ? '\n浏览器验证通过 ✅' : '\n浏览器验证存在问题 ⚠️');
   process.exit(ok ? 0 : 1);
 })();

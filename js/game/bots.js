@@ -243,6 +243,40 @@
       return;
     }
 
+    // ---- 炸弹掉在地上：离得最近的 T 去捡（其余人继续原来的任务）----
+    if (m.mode !== 'tdm' && m.bomb && m.bomb.dropped && m.bomb.pos &&
+        e.team === 'T' && !e.hasBomb) {
+      const bp = m.bomb.pos;
+      let nearest = null, nd = Infinity;
+      for (const mate of m.teams.T) {
+        if (!mate.alive) continue;
+        const d = M.v3dist(mate.pos, bp);
+        if (d < nd) { nd = d; nearest = mate; }
+      }
+      if (nearest === e) {
+        this.state = 'to_site';
+        this.objective = [bp[0], 0, bp[2]];
+        return;
+      }
+    }
+
+    // ---- 手上没有主武器、附近又有掉在地上的枪 → 先去捡一把 ----
+    if (!e.weapons[1] && m.groundItems && m.groundItems.length) {
+      const W = global.WEAPONS;
+      let best = null, bestD = 18;
+      for (const it of m.groundItems) {
+        const w = W ? W.get(it.id) : null;
+        if (!w || w.slot !== 1) continue;        // 只捡主武器，手枪优先级太低
+        const d = M.v3dist(e.pos, it.pos);
+        if (d < bestD) { bestD = d; best = it; }
+      }
+      if (best) {
+        this.state = 'to_site';
+        this.objective = [best.pos[0], 0, best.pos[2]];
+        return;
+      }
+    }
+
     if (e.team === 'T') {
       const site = this.chooseSite(ctx);
       this.state = 'to_site';

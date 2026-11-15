@@ -491,6 +491,24 @@
           ctx.restore();
         }
       }
+      // 掉在地上的 C4：雷达上给个脉动菱形，T 方需要知道包落在哪
+      if (!match.bomb.planted && match.bomb.dropped && match.bomb.pos) {
+        const bp = match.bomb.pos;
+        const dx = bp[0] - p[0], dz = bp[2] - p[2];
+        const dist = Math.hypot(dx, dz);
+        const ang = Math.atan2(dx, -dz) - yaw;
+        // 超出雷达范围就贴在圆边上，别让它直接消失
+        const rr = Math.min(dist, this.range) * scale;
+        const sx0 = cx + Math.sin(ang) * rr;
+        const sy0 = cy - Math.cos(ang) * rr;
+        const blink = (Math.sin(match.time * 6) > 0) ? 1 : 0.35;
+        ctx.save();
+        ctx.translate(sx0, sy0);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = 'rgba(255, 209, 102, ' + (0.35 + 0.55 * blink).toFixed(2) + ')';
+        ctx.fillRect(-4, -4, 8, 8);
+        ctx.restore();
+      }
     },
 
     /* ---------------- 提示与标记 ---------------- */

@@ -65,7 +65,10 @@ console.log('=== 1. 存活玩家跨回合保留 ===');
   m.nextRound();
 
   console.log('  武器 slot1 =', e.weapons[1] && e.weapons[1].id, ok(e.weapons[1] && e.weapons[1].id === 'awp'));
-  console.log('  备弹 =', e.weapons[1] && e.weapons[1].reserve, ok(e.weapons[1] && e.weapons[1].reserve === 20));
+  // 规则变更：每回合开局弹药补满（原来是「备弹不重置」）
+  const awp = WEAPONS.get('awp');
+  console.log('  弹药（应补满）=', e.weapons[1] && (e.weapons[1].ammo + '/' + e.weapons[1].reserve),
+    ok(e.weapons[1] && e.weapons[1].ammo === awp.mag && e.weapons[1].reserve === awp.reserve));
   console.log('  护甲 =', e.armor, '头盔 =', e.helmet, ok(e.armor === 63 && e.helmet));
   console.log('  手雷 =', JSON.stringify(e.grenades), ok(e.grenades.he === 1 && e.grenades.smoke === 1));
   console.log('  拆弹器 =', e.hasDefuse, ok(e.hasDefuse === true));

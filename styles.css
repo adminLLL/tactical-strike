@@ -326,7 +326,9 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 .buy-hint.active { color: #cfd7e2; }
 .buy-hint.active b { color: #8fd6a6; }
 .buy-time { margin-left: auto; font-size: 12px; color: #f0a04a; font-family: Consolas, monospace; }
-.buy-close { margin-left: 12px; font-size: 11px; color: #6f7a8a; }
+.buy-close { margin-left: 12px; font-size: 11px; color: #6f7a8a; cursor: pointer;
+  padding: 4px 9px; border-radius: 5px; border: 1px solid rgba(255,255,255,.10); }
+.buy-close:hover { color: #cfd7e2; background: rgba(255,255,255,.08); }
 .buy-cats { display: flex; gap: 6px; padding: 10px 16px 0; flex-wrap: wrap; }
 .buy-cats .cat {
   padding: 6px 13px; font-size: 12px; border-radius: 6px; cursor: pointer;
@@ -796,4 +798,117 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 @media (max-width: 780px) {
   .vic-body { grid-template-columns: 1fr; }
   .vic-teams { grid-template-columns: 1fr; }
+}
+
+/* ===================== 手机虚拟按键 ===================== */
+/* 按键只负责往 App.keys / mouseDX / mouseDown 里写值，
+   游戏逻辑本身完全不感知触摸（见 js/main.js 的 initTouch） */
+#touch-ui {
+  position: absolute; inset: 0; z-index: 15;
+  display: none; touch-action: none;
+  user-select: none; -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+#touch-ui.on { display: block; }
+/* 购买菜单打开等场景：整层隐藏，把点击完整交还给菜单本身 */
+#touch-ui.inactive { opacity: 0; visibility: hidden; pointer-events: none; }
+
+/* 转视角拖动区：铺满全屏，按键盖在它上面 */
+#touch-look { position: absolute; inset: 0; }
+
+#stick {
+  position: absolute; left: 16px; bottom: 16px;
+  width: 128px; height: 128px; border-radius: 50%;
+  background: rgba(10,14,20,.30);
+  border: 1px solid rgba(255,255,255,.22);
+  box-shadow: inset 0 0 26px rgba(0,0,0,.40);
+}
+#stick::after {
+  content: ''; position: absolute; left: 50%; top: 50%;
+  width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%;
+  background: rgba(255,255,255,.32);
+}
+#stick-knob {
+  position: absolute; left: 50%; top: 50%; width: 56px; height: 56px;
+  margin: -28px 0 0 -28px; border-radius: 50%;
+  background: rgba(240,160,74,.50);
+  border: 1px solid rgba(255,222,180,.80);
+  box-shadow: 0 2px 10px rgba(0,0,0,.40);
+  will-change: transform;
+}
+
+#touch-ui .tbtn {
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; margin: 0; border-radius: 50%;
+  font-size: 13px; line-height: 1; color: #eef4fa;
+  background: rgba(12,18,26,.42);
+  border: 1px solid rgba(255,255,255,.26);
+  text-shadow: 0 1px 3px rgba(0,0,0,.90);
+  backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+  touch-action: none; cursor: pointer;
+}
+#touch-ui .tbtn.on,
+#touch-ui .tbtn:active {
+  background: rgba(240,160,74,.55);
+  border-color: rgba(255,216,170,.95);
+  color: #17110a;
+}
+
+#touch-ui .tb-col { position: absolute; display: flex; gap: 10px; }
+#touch-ui .tb-col .tbtn { width: 58px; height: 58px; }
+
+#tb-col-move { left: 156px; bottom: 20px; }
+#tb-col-a { right: 124px; bottom: 18px; flex-direction: column-reverse; }
+#tb-col-b { right: 18px; bottom: 128px; flex-direction: column-reverse; }
+
+#tb-fire {
+  position: absolute; right: 18px; bottom: 18px;
+  width: 100px; height: 100px;
+  font-size: 15px; font-weight: 700;
+  background: rgba(196,58,46,.42);
+  border-color: rgba(255,158,148,.75);
+}
+
+#touch-ui .tb-top {
+  position: absolute; right: 16px; top: 12px;
+  display: flex; gap: 10px;
+}
+#touch-ui .tb-top .tbtn { width: 46px; height: 46px; font-size: 11px; border-radius: 12px; }
+
+/* 竖屏提示：横屏是 FPS 唯一合理的姿势 */
+#touch-rotate {
+  display: none; position: absolute; inset: 0; z-index: 3;
+  align-items: center; justify-content: center;
+  background: rgba(8,10,14,.95); color: #f0a04a;
+  font-size: 15px; letter-spacing: .22em;
+}
+@media (orientation: portrait) { #touch-rotate { display: flex; } }
+
+/* ===================== 手机 / 窄屏基础适配 ===================== */
+/* 菜单原本按 1180px 桌面宽度设计，手机上会溢出到点不到，这里压成单列 */
+@media (max-width: 900px), (max-height: 540px) {
+  .menu-inner { width: 96vw; max-height: 92vh; overflow-y: auto; }
+  .menu-cols, .menu-cols-room { grid-template-columns: 1fr; gap: 12px; }
+  .brand { margin-bottom: 14px; }
+  .brand h1 { font-size: clamp(30px, 9vw, 48px); }
+  .brand-tag { font-size: 12px; }
+  .map-grid { grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); }
+  .room-body { grid-template-columns: 1fr; }
+  .room-inner { width: 96vw; padding: 12px; }
+  .btn { padding: 13px 14px; font-size: 15px; }      /* 触控最小可点高度 */
+  .btn.sm { padding: 10px 12px; font-size: 13px; }
+  .help-grid { grid-template-columns: 1fr; }
+  .vic-inner { padding: 16px; }
+  .settings-inner, .help-inner { width: 96vw; max-height: 92vh; overflow-y: auto; }
+  .modal-inner { width: 92vw; }
+}
+
+/* 横屏手机上 HUD 别把屏幕占满 */
+@media (max-height: 540px) {
+  #radar-wrap { transform: scale(.62); transform-origin: left top; }
+  #bottom-left { font-size: 16px; }
+  #ammo { font-size: 24px; }
+  #score-strip { transform: translateX(-50%) scale(.86); transform-origin: top center; }
+  #buy-menu { width: 88vw; }
+  .buy-items { max-height: 56vh; }
 }

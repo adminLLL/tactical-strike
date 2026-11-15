@@ -71,7 +71,7 @@
         <div class="buy-money">$<span id="buy-money">800</span></div>
         <div class="buy-hint" id="buy-hint">按 <b>1-7</b> 选分类，再按数字键买</div>
         <div class="buy-time" id="buy-time">15s</div>
-        <div class="buy-close">B / ESC 关闭</div>
+        <div class="buy-close" id="buy-close">B / ESC 关闭</div>
       </div>
       <div class="buy-cats" id="buy-cats"></div>
       <div class="buy-items" id="buy-items"></div>
@@ -126,6 +126,41 @@
       <div class="sb-hint">松开 <b>Tab</b> 关闭</div>
     </div>
     <div id="fps-meter">-- FPS</div>
+  </div>
+
+  <!-- ======================= 手机虚拟按键 ======================= -->
+  <!-- 只在触屏模式（或手动切换）下显示；按键只写入 App.keys / mouseDX / mouseDown，
+       游戏逻辑完全不感知触摸的存在 -->
+  <div id="touch-ui">
+    <div id="touch-look"></div>
+    <div id="touch-rotate">请横屏使用</div>
+
+    <div id="stick"><div id="stick-knob"></div></div>
+
+    <div class="tb-col" id="tb-col-move">
+      <button class="tbtn" data-tkey="ControlLeft" data-mode="hold">蹲</button>
+      <button class="tbtn" data-tact="drop">丢枪</button>
+    </div>
+
+    <!-- 竖排用 column-reverse：写在最前的在最下方（离拇指最近），最常用的放前面 -->
+    <div class="tb-col" id="tb-col-a">
+      <button class="tbtn" data-tact="reload">换弹</button>
+      <button class="tbtn" data-tkey="Space" data-mode="tap">跳</button>
+      <button class="tbtn" data-tact="scope">镜</button>
+    </div>
+
+    <div class="tb-col" id="tb-col-b">
+      <button class="tbtn" data-tkey="KeyE" data-mode="hold">使用</button>
+      <button class="tbtn" data-tact="buy">购买</button>
+      <button class="tbtn" data-tact="slot">切枪</button>
+    </div>
+
+    <button class="tbtn fire" id="tb-fire" data-tfire="1">开火</button>
+
+    <div class="tb-top">
+      <button class="tbtn sm" data-tact="score">比分</button>
+      <button class="tbtn sm" data-tact="pause">暂停</button>
+    </div>
   </div>
 
   <!-- ======================= 主菜单 ======================= -->
@@ -397,6 +432,13 @@
             <option value="hard">困难</option>
           </select>
         </label>
+        <label class="field">操作方式
+          <select id="set-inputmode">
+            <option value="auto" selected>自动识别（手机用虚拟按键）</option>
+            <option value="touch">触屏虚拟按键</option>
+            <option value="mouse">键鼠</option>
+          </select>
+        </label>
         <label class="check"><input type="checkbox" id="set-ff"> 友军伤害（可互相击杀）</label>
         <label class="check"><input type="checkbox" id="set-invert"> 反转 Y 轴</label>
         <label class="check"><input type="checkbox" id="set-toggle" checked> 切换武器时快速拔枪</label>
@@ -423,7 +465,7 @@
         <div><b>1 2 3 4 5 6 7</b><span>主武器 / 手枪 / 刀 / 手雷 / 烟雾 / 闪光 / C4</span></div>
         <div><b>B → 1 → 1</b><span>两级购买：先按数字选分类，再按数字买物品</span></div>
         <div><b>购买期数字键</b><span>1 主武器 · 2 手枪 · 3 装备 · 4 手雷 · 5 拆弹器</span></div>
-        <div><b>G</b><span>投掷手雷</span></div>
+        <div><b>G</b><span>把手上的枪丢到地上（走过去能捡回）</span></div>
         <div><b>B</b><span>购买菜单（冻结时间）</span></div>
         <div><b>E</b><span>按住：安放 C4（需先按 7 拿出）/ 拆除炸弹</span></div>
         <div><b>F</b><span>手电筒</span></div>
@@ -431,6 +473,7 @@
         <div><b>Esc</b><span>暂停菜单</span></div>
         <div><b>F1</b><span>添加 / 移除 Bot（练习模式）</span></div>
         <div><b>设置</b><span>画质 / 分辨率 / 灵敏度 / 视野 / 音量 / 准星 / 友军伤害</span></div>
+        <div><b>手机</b><span>自动切到虚拟按键：左摇杆移动、右半屏拖动转视角、右下开火，其余按钮见屏幕</span></div>
       </div>
       <div class="help-actions"><button class="btn primary" data-act="help-back">返回</button></div>
     </div>

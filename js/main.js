@@ -8,6 +8,8 @@
   // === CONFIG ===
   // 胜利结算画面停留秒数，到点自动退回房间（0 或负数 = 不自动返回，只等玩家点按钮）
   const VICTORY_AUTO_SEC = 6;
+  // 手机拖动转视角的灵敏度倍率（相对鼠标；像素级拖动比鼠标"短"，所以放大）
+  const TOUCH_SENS_MUL = 2.2;
 
   const App = {
     state: 'menu',            // menu | lobby | playing | paused | victory
@@ -31,6 +33,11 @@
     // ESC 关闭购买菜单后，浏览器会短暂拒绝 requestPointerLock。
     // 这段宽限期内忽略 pointerlockchange 的自动暂停，避免误弹暂停/退出菜单。
     pointerLockGraceUntil: 0,
+    // 触屏模式：true 时改用屏幕虚拟按键，并且完全不走指针锁定
+    mobile: false,
+    _touchEl: null,        // { root, stick, knob, look }
+    _touchShown: false,    // 虚拟按键当前是否已显示（避免每帧写 DOM）
+    _touchActive: null,    // 虚拟按键当前是否可操作
     // 后台驱动：网页隐藏时 rAF 会被浏览器完全停掉，游戏会冻结。
     // 用 Worker 心跳 + setInterval 兜底继续推进逻辑（只算不回渲染）。
     bgWorker: null, bgTimer: null, bgLast: 0, bgActive: false,
@@ -91,6 +98,9 @@
           onChange: (weaponId) => this.refreshLoadout(weaponId)
         });
       }
+      // 触屏判定要在 Menu.init 之后：需要读 Menu.settings.inputMode
+      this.applyInputMode();
+      this.initTouch();
       this.bindInput();
       global.addEventListener('resize', () => Renderer.resize());
       Menu.showMenu();
@@ -178,7 +188,9 @@
           case 'Digit6': this.selectSlot(6); break;
           case 'Digit7': this.selectSlot(7); break;
           case 'KeyR': e2.reload(); break;
-          case 'KeyG': e2.wish.throwGrenade = true; break;
+          // G 改成「丢枪到地上」（其他玩家/自己走过去能捡回来）。
+          // 手雷仍然可直接用鼠标左键投掷，见 Match.update 里的 grenade 分支。
+          case 'KeyG': this.dropGun(); break;
           case 'KeyF': e2.flashlight = !e2.flashlight; break;
           case 'F1':
             e.preventDefault();
@@ -211,6 +223,9 @@
       });
       document.addEventListener('mousedown', (e) => {
         if (this.state !== 'playing') return;
+        // 触屏模式：开火/开镜/观战切换全由虚拟按键负责，
+        // 这里直接退出，避免触摸合成的 mouse 事件把指针锁定/开火状态搅乱
+        if (this.mobile) return;
         // 购买菜单打开时指针已解锁，点击必须留给 UI，否则会重新锁定指针导致买不了
         if (BUYMENU.open) return;
         // 阵亡观战：左键看下一个队友 / 右键看上一个队友（第一人称）
@@ -219,7 +234,7 @@
           if (e.button === 0) { this.cycleSpectate(1); return; }
           if (e.button === 2) { this.cycleSpectate(-1); return; }
         }
-        if (!this.pointerLocked) { this.lockPointer(); return; }
+        if (!this.mobile && !this.pointerLocked) { this.lockPointer(); return; }
         if (e.button === 0) this.mouseDown = true;
         if (e.button === 2) { this.rightDown = true; this.toggleScope(); }
       });
@@ -254,6 +269,8 @@
 
       document.addEventListener('pointerlockchange', () => {
         this.pointerLocked = (document.pointerLockElement === this.canvas);
+        // 触屏模式本来就不锁指针，别把"没锁定"当成"玩家按了 ESC"去暂停
+        if (this.mobile) return;
         // 刚关闭购买菜单时不要自动暂停（见 closeBuyMenu 的说明）
         const now = global.performance ? performance.now() : Date.now();
         if (now < this.pointerLockGraceUntil) return;
@@ -280,12 +297,328 @@
       });
       global.addEventListener('focus', () => {
         this.blurred = false;
-        if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) this.lockPointer();
+        if (!this.mobile && this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) this.lockPointer();
       });
+    },
+
+    /* ============================================================
+       触屏 / 手机虚拟按键
+       ------------------------------------------------------------
+       设计原则：虚拟按键不碰游戏逻辑，只往三个地方写值 ——
+         this.keys[code]  （等同按下键盘）
+         this.mouseDX/DY  （等同鼠标移动）
+         this.mouseDown   （等同左键按住）
+       所以 Match / Entity 完全不知道自己在被触摸操作。
+       ============================================================ */
+
+    /** 判定是否触屏设备（URL 参数可强制覆盖：?touch=1 / ?touch=0，方便桌面调试） */
+    detectTouchDevice() {
+      try {
+        const q = new URLSearchParams((global.location && global.location.search) || '');
+        if (q.get('touch') === '1') return true;
+        if (q.get('touch') === '0') return false;
+      } catch (err) { /* 极老浏览器没有 URLSearchParams，忽略 */ }
+      const nav = global.navigator || {};
+      const hasTouch = ('ontouchstart' in global) || (nav.maxTouchPoints || 0) > 0;
+      const coarse = !!(global.matchMedia && global.matchMedia('(pointer: coarse)').matches);
+      const small = Math.min(global.innerWidth || 9999, global.innerHeight || 9999) <= 900;
+      // 必须"有触摸能力"，并且「指针是粗的 或 屏幕小」——
+      // 否则带触摸屏的笔记本会被误判成手机
+      return !!(hasTouch && (coarse || small));
+    },
+
+    /** 按「设置 → 操作方式」决定是否启用触屏模式，切换后立即生效 */
+    applyInputMode() {
+      const mode = (global.Menu && Menu.settings && Menu.settings.inputMode) || 'auto';
+      const want = mode === 'touch' ? true
+        : mode === 'mouse' ? false
+          : this.detectTouchDevice();
+      this.mobile = want;
+      // 手机默认降一档渲染分辨率保帧率（只影响本次运行，不改用户设置；
+      // 玩家自己再去设置里调分辨率时会覆盖回来）
+      if (global.Renderer && Renderer.setRenderScale) {
+        const base = (Menu.settings && Menu.settings.res) || 100;
+        Renderer.setRenderScale((want ? Math.min(base, 85) : base) / 100);
+      }
+      // 换模式时先退出指针锁定，避免"锁着却收不到输入"
+      if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
+      if (this._touchEl) {
+        this._touchEl.root.classList.remove('on');
+        this._touchEl.root.classList.remove('inactive');
+      }
+      this._touchShown = false;
+      this._touchActive = null;
+      this.syncTouchUI();
+      return want;
+    },
+
+    /** 绑定虚拟按键（只绑一次） */
+    initTouch() {
+      const root = document.getElementById('touch-ui');
+      if (!root) return;
+      const stick = document.getElementById('stick');
+      const knob = document.getElementById('stick-knob');
+      const look = document.getElementById('touch-look');
+      this._touchEl = { root, stick, knob, look };
+
+      // 手机上音频必须由用户手势解锁（iOS 的 autoplay 限制）
+      const unlockAudio = () => {
+        if (!global.Audio) return;
+        try { Audio.init(); Audio.resume(); } catch (err) { /* 忽略 */ }
+      };
+
+      /* ---------- 键位按钮：data-tkey ----------
+       * mode=tap  → 按下后 150ms 自动松开（跳跃 / 换弹这类"按下即触发"）
+       * mode=hold → 按住期间持续为 true（蹲 / 使用） */
+      root.querySelectorAll('[data-tkey]').forEach((btn) => {
+        const code = btn.dataset.tkey;
+        const mode = btn.dataset.mode || 'tap';
+        let tapTimer = null;
+
+        const press = (ev) => {
+          if (ev) {
+            if (ev.cancelable) ev.preventDefault();
+            ev.stopPropagation();      // 别让 document 的 mousedown 去抢指针锁定
+          }
+          unlockAudio();
+          btn.classList.add('on');
+          this.keys[code] = true;
+          if (mode === 'tap') {
+            if (tapTimer) clearTimeout(tapTimer);
+            tapTimer = setTimeout(() => {
+              this.keys[code] = false;
+              btn.classList.remove('on');
+              tapTimer = null;
+            }, 150);
+          }
+        };
+        const release = (ev) => {
+          if (ev) {
+            if (ev.cancelable) ev.preventDefault();
+            ev.stopPropagation();
+          }
+          if (mode === 'hold') {
+            this.keys[code] = false;
+            btn.classList.remove('on');
+          }
+        };
+        btn.addEventListener('touchstart', press, { passive: false });
+        btn.addEventListener('touchend', release, { passive: false });
+        btn.addEventListener('touchcancel', release, { passive: false });
+        // 桌面 / 带触屏的笔记本也能点（方便调试）
+        btn.addEventListener('mousedown', press);
+        btn.addEventListener('mouseup', release);
+        btn.addEventListener('mouseleave', release);
+      });
+
+      /* ---------- 开火：按住即持续射击 ---------- */
+      const fire = document.getElementById('tb-fire');
+      if (fire) {
+        const fOn = (ev) => {
+          if (ev) {
+            if (ev.cancelable) ev.preventDefault();
+            ev.stopPropagation();
+          }
+          unlockAudio();
+          if (this.state !== 'playing' || global.BUYMENU.open) return;
+          fire.classList.add('on');
+          this.mouseDown = true;
+        };
+        const fOff = (ev) => {
+          if (ev) {
+            if (ev.cancelable) ev.preventDefault();
+            ev.stopPropagation();
+          }
+          fire.classList.remove('on');
+          this.mouseDown = false;
+        };
+        fire.addEventListener('touchstart', fOn, { passive: false });
+        fire.addEventListener('touchend', fOff, { passive: false });
+        fire.addEventListener('touchcancel', fOff, { passive: false });
+        fire.addEventListener('mousedown', fOn);
+        fire.addEventListener('mouseup', fOff);
+        fire.addEventListener('mouseleave', fOff);
+      }
+
+      /* ---------- 动作按钮：data-tact ---------- */
+      root.querySelectorAll('[data-tact]').forEach((btn) => {
+        const run = (ev) => {
+          if (ev) {
+            if (ev.cancelable) ev.preventDefault();
+            ev.stopPropagation();
+          }
+          unlockAudio();
+          btn.classList.add('on');
+          setTimeout(() => btn.classList.remove('on'), 130);
+          this.touchAction(btn.dataset.tact);
+        };
+        btn.addEventListener('touchstart', run, { passive: false });
+        btn.addEventListener('mousedown', run);
+      });
+
+      /* ---------- 左摇杆：8 向数字移动 ---------- */
+      let stickId = null, sx = 0, sy = 0;
+      const STICK_R = 46;      // 摇杆可推动半径（px）
+      const DEAD = 0.24;       // 死区，防止"手一抖就漂移"
+
+      const stickMove = (ev) => {
+        let t = null;
+        if (ev.changedTouches) {
+          for (let i = 0; i < ev.changedTouches.length; i++) {
+            if (ev.changedTouches[i].identifier === stickId) t = ev.changedTouches[i];
+          }
+          if (!t) return;
+        } else t = ev;
+
+        let dx = t.clientX - sx, dy = t.clientY - sy;
+        const len = Math.hypot(dx, dy) || 1;
+        const k = Math.min(1, len / STICK_R);
+        const nx = (dx / len) * k, ny = (dy / len) * k;
+        if (knob) {
+          knob.style.transform = 'translate(' + (nx * STICK_R).toFixed(1) + 'px,' +
+            (ny * STICK_R).toFixed(1) + 'px)';
+        }
+        // 屏幕上方 = 前进（clientY 向上递减）
+        const f = Math.abs(ny) > DEAD ? (ny < 0 ? 1 : -1) : 0;
+        const r = Math.abs(nx) > DEAD ? (nx > 0 ? 1 : -1) : 0;
+        this.keys['KeyW'] = f > 0;
+        this.keys['KeyS'] = f < 0;
+        this.keys['KeyD'] = r > 0;
+        this.keys['KeyA'] = r < 0;
+      };
+
+      const stickEnd = (ev) => {
+        if (ev && ev.cancelable) ev.preventDefault();
+        stickId = null;
+        if (knob) knob.style.transform = '';
+        this.keys['KeyW'] = this.keys['KeyA'] = this.keys['KeyS'] = this.keys['KeyD'] = false;
+      };
+
+      if (stick) {
+        stick.addEventListener('touchstart', (ev) => {
+          if (ev.cancelable) ev.preventDefault();
+          ev.stopPropagation();
+          if (stickId !== null) return;
+          const t = ev.changedTouches[0];
+          stickId = t.identifier;
+          const rect = stick.getBoundingClientRect();
+          sx = rect.left + rect.width / 2;
+          sy = rect.top + rect.height / 2;
+          stickMove(ev);
+        }, { passive: false });
+        stick.addEventListener('touchmove', (ev) => {
+          if (ev.cancelable) ev.preventDefault();
+          ev.stopPropagation();
+          stickMove(ev);
+        }, { passive: false });
+        stick.addEventListener('touchend', stickEnd, { passive: false });
+        stick.addEventListener('touchcancel', stickEnd, { passive: false });
+      }
+
+      /* ---------- 右半屏拖动：转视角 ---------- */
+      let lookId = null, lx = 0, ly = 0, lookMoved = 0;
+      if (look) {
+        look.addEventListener('touchstart', (ev) => {
+          if (lookId !== null) return;                 // 只跟第一根手指
+          const t = ev.changedTouches[0];
+          lookId = t.identifier; lx = t.clientX; ly = t.clientY; lookMoved = 0;
+          if (ev.cancelable) ev.preventDefault();
+          unlockAudio();
+        }, { passive: false });
+
+        look.addEventListener('touchmove', (ev) => {
+          let t = null;
+          for (let i = 0; i < ev.changedTouches.length; i++) {
+            if (ev.changedTouches[i].identifier === lookId) t = ev.changedTouches[i];
+          }
+          if (!t) return;
+          if (ev.cancelable) ev.preventDefault();
+          const dx = t.clientX - lx, dy = t.clientY - ly;
+          lx = t.clientX; ly = t.clientY;
+          lookMoved += Math.abs(dx) + Math.abs(dy);
+          this.mouseDX += dx * TOUCH_SENS_MUL;
+          this.mouseDY += dy * TOUCH_SENS_MUL;
+        }, { passive: false });
+
+        const lookEnd = (ev) => {
+          let mine = false;
+          for (let i = 0; i < ev.changedTouches.length; i++) {
+            if (ev.changedTouches[i].identifier === lookId) { lookId = null; mine = true; }
+          }
+          // 轻点（几乎没位移）且自己已阵亡 → 切换观战对象，对齐桌面端的点击行为
+          if (mine && lookMoved < 12) {
+            const local = this.match && this.match.local;
+            if (local && !local.alive && this.state === 'playing') this.cycleSpectate(1);
+          }
+        };
+        look.addEventListener('touchend', lookEnd);
+        look.addEventListener('touchcancel', lookEnd);
+      }
+
+      // 双指缩放 / 长按菜单会打断游戏，统一挡掉
+      root.addEventListener('gesturestart', (ev) => ev.preventDefault(), { passive: false });
+      root.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    },
+
+    /** 动作按钮分发 */
+    touchAction(name) {
+      switch (name) {
+        case 'scope': this.toggleScope(); break;
+        // ⚠️ 换弹不能只往 keys 里写 KeyR：桌面端是在 keydown 里直接调 reload() 的，
+        //    readInput 根本不读 KeyR。走按键状态会"点了没反应"。
+        case 'reload':
+          if (this.match && this.match.local) this.match.local.reload();
+          break;
+        case 'buy':
+          if (global.BUYMENU.open) this.closeBuyMenu();
+          else BUYMENU.show();
+          break;
+        case 'slot': this.selectSlotDelta(1); break;
+        case 'drop': this.dropGun(); break;
+        case 'score':
+          this.toggleScoreboard = !this.toggleScoreboard;
+          if (global.HUD) HUD.showScoreboard(this.toggleScoreboard);
+          break;
+        case 'pause': if (this.state === 'playing') this.pause(); break;
+        default: break;
+      }
+    },
+
+    /** 每帧同步虚拟按键的显示与可用状态（只在状态变化时写 DOM，开销可忽略） */
+    syncTouchUI() {
+      if (!this._touchEl || !this.mobile) return;
+      const shown = this.state === 'playing';
+      if (shown !== this._touchShown) {
+        this._touchShown = shown;
+        this._touchEl.root.classList.toggle('on', shown);
+        if (!shown) this.clearTouchKeys();
+      }
+      const active = shown && !global.BUYMENU.open;
+      if (active !== this._touchActive) {
+        this._touchActive = active;
+        this._touchEl.root.classList.toggle('inactive', !active);
+        if (!active) this.clearTouchKeys();
+      }
+    },
+
+    /** 只清"虚拟按键写进去的那部分"状态，不影响物理键盘 */
+    clearTouchKeys() {
+      const k = this.keys;
+      k['KeyW'] = k['KeyA'] = k['KeyS'] = k['KeyD'] = false;
+      k['ControlLeft'] = false;
+      k['KeyE'] = false;
+      this.mouseDown = false;
+      if (this._touchEl) {
+        if (this._touchEl.knob) this._touchEl.knob.style.transform = '';
+        const on = this._touchEl.root.querySelectorAll('.tbtn.on');
+        for (let i = 0; i < on.length; i++) on[i].classList.remove('on');
+      }
     },
 
     lockPointer() {
       if (this.state !== 'playing') return;
+      // 触屏模式没有"鼠标"可锁，锁了反而会让点击落空
+      if (this.mobile) return;
       const p = this.canvas.requestPointerLock && this.canvas.requestPointerLock();
       if (p && p.catch) p.catch(() => { });
     },
@@ -324,6 +657,7 @@
           if (this.room) this.room.setSetting('friendlyFire', !!v);
           break;
         case 'fov': break;   // 运行时读取
+        case 'inputMode': this.applyInputMode(); break;   // 立即切换键鼠 / 触屏
       }
     },
 
@@ -731,6 +1065,41 @@
       e.switchSlot(slot);
     },
 
+    /** 按 G：把手上的枪丢到地上（匕首 / 投掷物 / C4 不能丢） */
+    dropGun() {
+      const m = this.match;
+      if (!m || !m.local) return false;
+      const e = m.local;
+      if (!e.alive) return false;
+      const W = global.WEAPONS;
+      if (!W) return false;
+
+      const isGun = (slot) => {
+        const st = e.weapons[slot];
+        if (!st) return false;
+        const w = W.get(st.id);
+        return !!w && w.cls !== 'melee' && w.cls !== 'grenade' && w.cls !== 'bomb';
+      };
+
+      // 优先丢手上那把；手上是刀 / 雷 / C4 时退而求其次丢主武器，别让 G 变成死键
+      let slot = e.slot;
+      if (!isGun(slot)) {
+        if (isGun(1)) slot = 1;
+        else if (isGun(2)) slot = 2;
+        else {
+          if (global.HUD) HUD.banner('无法丢弃', '匕首和投掷物不能丢在地上', '#ff9f6b', 1.6);
+          if (global.Audio) Audio.play('ui');
+          return false;
+        }
+      }
+
+      const w = W.get(e.weapons[slot].id);
+      if (!m.dropWeapon(e, slot)) return false;
+      if (global.HUD) HUD.banner('已丢弃 ' + w.name, '走开一点再回来还能捡', '#9dc4e0', 1.6);
+      if (global.Audio) Audio.play('ui');
+      return true;
+    },
+
     /** 滚轮循环切枪：跳过没有的槽位（空枪槽 / 没手雷的投掷槽） */
     selectSlotDelta(dir) {
       const m = this.match;
@@ -777,6 +1146,9 @@
         this.fps = this.fpsCount / this.fpsAcc;
         this.fpsAcc = 0; this.fpsCount = 0;
       }
+
+      // 虚拟按键只在"正在打、且购买菜单没开"时可用
+      this.syncTouchUI();
 
       if (this.state === 'playing' && this.match) {
         this.simulate(dt, 5);
@@ -918,7 +1290,7 @@
         this.stopBgDriver();
         setTimeout(() => {
           this.suppressAutoPause = false;
-          if (this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) {
+          if (!this.mobile && this.state === 'playing' && !this.pointerLocked && !BUYMENU.open) {
             this.pointerLockGraceUntil = (global.performance ? performance.now() : Date.now()) + 600;
             this.lockPointer();
           }
@@ -1147,6 +1519,26 @@
         const blink = (Math.sin(m.time * 6) > 0) ? 1 : 0.2;
         R.addSprite([bp[0], 0.34, bp[2]], 0.26, 'glow', [1, 0.25, 0.12, 0.55 * blink]);
         R.addSprite([bp[0], 0.34, bp[2]], 0.44, 'glow', [1, 0.2, 0.1, 0.20 * blink]);
+      }
+
+      // ---- 地上的枪（按 G 丢弃 / 阵亡掉落）----
+      if (m.groundItems && m.groundItems.length) {
+        const W = global.WEAPONS;
+        for (const it of m.groundItems) {
+          const w = W ? W.get(it.id) : null;
+          if (!w) continue;
+          const sz = w.cls === 'pistol' ? [0.30, 0.10, 0.14]
+            : w.cls === 'sniper' ? [0.95, 0.12, 0.14]
+              : w.cls === 'smg' ? [0.50, 0.12, 0.14]
+                : w.cls === 'heavy' ? [0.80, 0.16, 0.16]
+                  : [0.72, 0.13, 0.14];
+          M.mat4compose(mat, [it.pos[0], it.pos[1] + 0.10, it.pos[2]], it.yaw, 0, 0, sz[0], sz[1], sz[2]);
+          R.addInstance(mat, w.vmLayer || 'gun_metal', [1, 1, 1, 1]);
+          // 淡蓝微光：掉在角落也能被找到（C4 是红光，别搞混）
+          const pulse = 0.5 + 0.5 * Math.sin(m.time * 3.2 + it.pos[0] * 1.7);
+          R.addSprite([it.pos[0], it.pos[1] + 0.24, it.pos[2]], 0.22, 'glow',
+            [0.55, 0.85, 1.0, 0.10 + 0.16 * pulse]);
+        }
       }
 
       // ---- 视角模型 ----
