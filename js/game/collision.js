@@ -94,7 +94,15 @@
   COL.raycast = function (ro, rd, maxDist) {
     const res = { hit: false, dist: maxDist, point: null, normal: null, box: null };
     const len = Math.hypot(rd[0], rd[1], rd[2]) || 1;
-    const dx = rd[0] / len, dy = rd[1] / len, dz = rd[2] / len;
+    // ⚠️ 把浮点尾巴钳成 0：yaw 正好落在 0 / 90 / 180 / 270° 时，
+    //    cos() 给出 ~1e-16 的极小分量，除以它会得到「负的巨大 tDelta」，
+    //    DDA 于是一路沿这个轴乱步进、永远走不到目标格子 → 子弹打不中墙，
+    //    曳光也会一直画到 300m 外。钳零后该轴的 tMax 变成 Infinity，遍历正常。
+    const AXIS_EPS = 1e-9;
+    const ax = rd[0] / len, ay = rd[1] / len, az = rd[2] / len;
+    const dx = Math.abs(ax) < AXIS_EPS ? 0 : ax;
+    const dy = Math.abs(ay) < AXIS_EPS ? 0 : ay;
+    const dz = Math.abs(az) < AXIS_EPS ? 0 : az;
 
     let ix = Math.floor(ro[0] / CELL), iy = Math.floor(ro[1] / CELL), iz = Math.floor(ro[2] / CELL);
     const stepX = dx > 0 ? 1 : -1, stepY = dy > 0 ? 1 : -1, stepZ = dz > 0 ? 1 : -1;

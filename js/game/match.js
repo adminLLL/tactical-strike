@@ -90,6 +90,34 @@
   Match.PHASE = PHASE;
   Match.PLANT_TIME = PLANT_TIME;     // 供 HUD 算安放进度百分比
 
+  /* ---------------- 曳光弹：随机白色弹道 ----------------
+   * 逻辑层只给每发子弹打标记，是否高亮由 main.js 根据「当前第一人称镜头
+   * 挂在谁身上」决定：自己活着时看自己的子弹，阵亡观战时看被观战队友的。
+   * 其余子弹保留原来的橙黄短曳光，仍能分辨敌方火力方向。
+   */
+  const TRACER_CHANCE = 0.38;        // 每发变成白色曳光的概率
+  const TRACER_LIFE = 0.26;          // 白色曳光停留秒数（普通 = 0.07）
+  const TRACER_MAX_LEN = 60;         // 打空时线段上限（米），别画出 300m 长线
+  const TRACER_LIFE_NORMAL = 0.07;
+  Match.TRACER_CHANCE = TRACER_CHANCE;
+  Match.TRACER_LIFE = TRACER_LIFE;
+  Match.TRACER_MAX_LEN = TRACER_MAX_LEN;
+  Match.TRACER_LIFE_NORMAL = TRACER_LIFE_NORMAL;
+
+  /** 这条曳光是否要显示成白色弹道：必须确实是当前第一人称人物射出的那发。
+   *  敌人的子弹即使抽中了白色标记也仍画作普通火光；C4 俯视 / 自由视角
+   *  （fpOwner = null）时不显示白色弹道。 */
+  Match.isFirstPersonTracer = function (tr, fpOwner) {
+    return !!(tr && tr.white && fpOwner && tr.owner === fpOwner);
+  };
+
+  /* ---------------- 存活人物之间的碰撞体 ----------------
+   * 半径与 Entity.PHYS.radius 一致；尸体完全不参与（既不挡人也不被推）。
+   */
+  const BODY_R = 0.42;
+  const BODY_MIN_DIST = BODY_R * 2;  // 0.84m：两个活人圆心最小间距
+  Match.BODY_MIN_DIST = BODY_MIN_DIST;
+
   /* ---------------- 事件 ---------------- */
   Match.prototype.on = function (ev, fn) {
     (this.listeners[ev] || (this.listeners[ev] = [])).push(fn);
@@ -610,6 +638,10 @@
       }
     }
 
+    // 先解开上一帧遗留的重叠：本帧开火 / 视线判定要用「已经分开」的位置，
+    // 否则两人贴在一起时射线会从对方身体里穿过去。
+    this.separateBodies();
+
     // 实体更新
     const ctx = {
       entities: this.entities, match: this, local: this.local,
@@ -687,6 +719,9 @@
       }
     }
 
+    // 本帧所有移动结束，再解一次重叠，杜绝「一步跨进对方身体」。
+    this.separateBodies();
+
     GRENADES.update(dt, ctx);
 
     // 掉在地上的 C4：T 走过去自动拾取
@@ -703,7 +738,8 @@
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const tr = this.tracers[i];
       tr.t += dt;
-      if (tr.t > 0.07) this.tracers.splice(i, 1);
+      // 白色曳光停留更久才淡出，普通曳光仍是 0.07s 的短促火光
+      if (tr.t > (tr.life || TRACER_LIFE_NORMAL)) this.tracers.splice(i, 1);
     }
     for (let i = this.killFeed.length - 1; i >= 0; i--) {
       this.killFeed[i].age += dt;
@@ -763,6 +799,71 @@
     return [Math.sin(yaw) * cp, sp, -Math.cos(yaw) * cp];
   };
 
+  /* ============================================================
+     存活人物之间的碰撞体积
+     ------------------------------------------------------------
+     规则：只有 alive 的实体互为障碍；尸体既不挡人，也不被推开。
+     做法：每个人是 XZ 平面上一个圆盘（半径 = Entity.PHYS.radius），
+           圆心距 < 0.84m 就沿连线把双方推开。每帧位移最多 ~0.1m，
+           远小于圆盘直径，所以逐帧分离足以杜绝互相穿越，不需要 CCD。
+     注意：只改 pos、不改 vel，否则 Bot 会被推得越跑越快；
+           推开前检查目标位置是否卡进墙 / 箱子，卡墙就不推这一侧。
+     ============================================================ */
+  Match.prototype.separateBodies = function () {
+    const alive = [];
+    for (const e of this.entities) if (e.alive) alive.push(e);
+    if (alive.length < 2) return;
+    // 两轮迭代：多人挤成一团（例如出生点撞车）时一轮推不干净
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < alive.length; i++) {
+        const a = alive[i];
+        for (let j = i + 1; j < alive.length; j++) {
+          const b = alive[j];
+          const ha = a.crouching ? 1.25 : 1.80;
+          const hb = b.crouching ? 1.25 : 1.80;
+          // 上下错层（一个在箱子上 / 楼上）不算碰撞
+          if (a.pos[1] >= b.pos[1] + hb - 0.10 || b.pos[1] >= a.pos[1] + ha - 0.10) continue;
+          const dx = a.pos[0] - b.pos[0], dz = a.pos[2] - b.pos[2];
+          const d = Math.hypot(dx, dz);
+          if (d >= BODY_MIN_DIST) continue;
+          let nx, nz, push;
+          if (d < 1e-5) {
+            // 完全重合（出生点撞车）：直接取一个按 id 确定的「单位」方向。
+            // ⚠️ 不能写成 dx=cos(ang); dz=sin(ang); d=1e-5 再去除 —— 那会把
+            //    方向放大 10 万倍，一帧把人推出地图（实测 84199m）。
+            const ang = a.id * 2.399963 + b.id * 0.7;
+            nx = Math.cos(ang); nz = Math.sin(ang);
+            push = BODY_MIN_DIST + 0.002;
+          } else {
+            nx = dx / d; nz = dz / d;
+            push = BODY_MIN_DIST - d + 0.002;
+          }
+          // 本地玩家「质量」更大：只让出两成，免得被 Bot 挤得镜头乱晃
+          const wa = a.isLocal ? 0.2 : (b.isLocal ? 0.8 : 0.5);
+          const wb = 1 - wa;
+          const okA = this.nudgeBody(a, nx * push * wa, nz * push * wa, ha);
+          const okB = this.nudgeBody(b, -nx * push * wb, -nz * push * wb, hb);
+          // 有一侧贴墙推不动时，把它的份额全交给另一侧，保证仍分得开
+          if (!okA && okB) this.nudgeBody(b, -nx * push * wa, -nz * push * wa, hb);
+          else if (!okB && okA) this.nudgeBody(a, nx * push * wb, nz * push * wb, ha);
+        }
+      }
+    }
+  };
+
+  /** 沿 XZ 推开一点；目标位置卡进静态几何体就放弃（返回 false） */
+  Match.prototype.nudgeBody = function (e, dx, dz, height) {
+    if (Math.abs(dx) < 1e-9 && Math.abs(dz) < 1e-9) return true;
+    const x = e.pos[0] + dx, z = e.pos[2] + dz;
+    const hits = [];
+    // 从脚底往上抬 0.08m，避免把脚下的地面 / 台阶误判成「墙」
+    COL.overlap([x - BODY_R, e.pos[1] + 0.08, z - BODY_R],
+                [x + BODY_R, e.pos[1] + height - 0.05, z + BODY_R], hits);
+    if (hits.length) return false;
+    e.pos[0] = x; e.pos[2] = z;
+    return true;
+  };
+
   Match.prototype.fire = function (e) {
     if (!e.canFire()) return false;
     const w = e.weapon();
@@ -816,10 +917,25 @@
       for (let p = 0; p < pellets; p++) {
         const dir = this.coneDir(base, spreadDeg);
         const res = this.traceShot(eye, dir, maxRange, e);
-        // 曳光
+        // 曳光：每发都生成（弹着反馈），按概率升级成更亮更久的白色弹道痕迹
+        const white = Math.random() < TRACER_CHANCE;
+        const from = [eye[0] + dir[0] * 0.4, eye[1] + dir[1] * 0.4 - 0.1, eye[2] + dir[2] * 0.4];
+        let to = res.point || [eye[0] + dir[0] * maxRange, eye[1] + dir[1] * maxRange, eye[2] + dir[2] * maxRange];
+        if (white) {
+          // 朝天开枪时命中点在 300m 外，白色线会横穿整张地图；这里只截短
+          // 「显示用」的终点，命中点 / 弹孔 / 伤害判定完全不受影响
+          const seg = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+          if (seg > TRACER_MAX_LEN) {
+            const k = TRACER_MAX_LEN / seg;
+            to = [from[0] + (to[0] - from[0]) * k,
+                  from[1] + (to[1] - from[1]) * k,
+                  from[2] + (to[2] - from[2]) * k];
+          }
+        }
         this.tracers.push({
-          from: [eye[0] + dir[0] * 0.4, eye[1] + dir[1] * 0.4 - 0.1, eye[2] + dir[2] * 0.4],
-          to: res.point, t: 0
+          from, to, t: 0,
+          owner: e, white: white,
+          life: white ? TRACER_LIFE : TRACER_LIFE_NORMAL
         });
         if (res.type === 'entity') {
           anyHit = true;

@@ -1479,6 +1479,8 @@
       if (!m) return;
       const R = Renderer;
       const local = m.local;
+      // 当前第一人称镜头挂在谁身上：白色曳光只显示这个人射出的子弹
+      const fpOwner = this.firstPersonEntity(m, local);
 
       // ---- 相机 ----
       let cam;
@@ -1538,6 +1540,10 @@
       GRENADES.draw(R);
 
       // ---- 曳光弹 ----
+      // 第一人称视角里那个人射出的子弹，随机一部分升级成白色曳光：更亮更粗、
+      // 停留 0.26s（普通只有 0.07s），能完整看清这一发的弹道；再叠一个沿
+      // 弹道飞过的白色亮点，看起来像真有颗弹头拖着尾迹。敌人的子弹仍是
+      // 原来的橙黄短火光，方便分辨火力方向。
       const mat = M.mat4();
       for (const tr of m.tracers) {
         const dx = tr.to[0] - tr.from[0], dy = tr.to[1] - tr.from[1], dz = tr.to[2] - tr.from[2];
@@ -1545,8 +1551,22 @@
         const yaw = Math.atan2(dx, dz);
         const pitch = -Math.asin(M.clamp(dy / len, -1, 1));
         const cx = (tr.from[0] + tr.to[0]) / 2, cy = (tr.from[1] + tr.to[1]) / 2, cz = (tr.from[2] + tr.to[2]) / 2;
-        M.mat4compose(mat, [cx, cy, cz], yaw, pitch, 0, 0.018, 0.018, len);
-        R.addInstance(mat, 'glow', [1, 0.92, 0.6, 0.9 * (1 - tr.t / 0.07)], { transparent: true });
+        const life = tr.life || 0.07;
+        const fade = Math.max(0, 1 - tr.t / life);
+        const white = Match.isFirstPersonTracer(tr, fpOwner);
+        if (white) {
+          // 外层柔光 → 白色弹道主体 → 飞过的弹头亮点
+          M.mat4compose(mat, [cx, cy, cz], yaw, pitch, 0, 0.075, 0.075, len);
+          R.addInstance(mat, 'glow', [1, 1, 1, 0.20 * fade], { transparent: true });
+          M.mat4compose(mat, [cx, cy, cz], yaw, pitch, 0, 0.028, 0.028, len);
+          R.addInstance(mat, 'glow', [1, 1, 1, 0.95 * fade], { transparent: true });
+          const u = Math.min(1, tr.t / 0.075);
+          R.addSprite([tr.from[0] + dx * u, tr.from[1] + dy * u, tr.from[2] + dz * u],
+            0.14, 'glow', [1, 1, 1, 0.9 * fade]);
+        } else {
+          M.mat4compose(mat, [cx, cy, cz], yaw, pitch, 0, 0.018, 0.018, len);
+          R.addInstance(mat, 'glow', [1, 0.92, 0.6, 0.9 * fade], { transparent: true });
+        }
       }
 
       // ---- 弹孔 / 血迹 / 爆炸 ----
@@ -1678,7 +1698,7 @@
           eyePos: () => [bp[0], bp[1] + 1.6, bp[2]]
         };
       } else if (m && local && !local.alive) {
-        viewer = this.findSpectateTarget(m, local) || local;
+        viewer = fpOwner || local;
       }
       HUD.update(dt, m, local, this.fps, viewer, bombCam);
       // 闪白效果
@@ -1686,6 +1706,18 @@
         document.body.style.background = 'rgba(255,255,255,' + Math.min(0.95, local.flash * 0.9) + ')';
         requestAnimationFrame(() => { document.body.style.background = ''; });
       }
+    },
+
+    /**
+     * 当前第一人称镜头挂在谁身上：
+     *   活着 = 自己；阵亡观战 = 被观战的队友；C4 俯视 / 自由视角 = null。
+     * 白色曳光与两角 HUD 都以它为准，观战切人时一起跟着切。
+     */
+    firstPersonEntity(m, local) {
+      if (!m || !local) return null;
+      if (local.alive) return local;
+      if (this.isBombCam(m, local)) return null;
+      return this.findSpectateTarget(m, local) || null;
     },
 
     /**

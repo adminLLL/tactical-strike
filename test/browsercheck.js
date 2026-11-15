@@ -1984,6 +1984,145 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     window.__bombCamSave = null;
   })()`);
 
+  // ---- 白色曳光弹道 + 存活人物碰撞（真机断言）----
+  const tracerLive = await evaluate(`(function(){
+    var m = App.match, e = m && m.local;
+    if (!m || !e) return JSON.stringify({err:'no match'});
+    var slot = e.slot, rand = Math.random;
+    var saveAmmo = e.weapons[1] && e.weapons[1].ammo;
+    if (!e.weapons[1]) e.weapons[1] = {id:'ak47', ammo:30, reserve:90};
+    e.slot = 1; e.reloading = 0; e.deployTimer = 0; e.scoped = false;
+    e.weapons[1].ammo = 30;
+    // 强制抽中白色
+    Math.random = function(){ return 0; };
+    e.fireTimer = 0; m.tracers.length = 0; m.fire(e);
+    var w = m.tracers[m.tracers.length - 1];
+    // 强制不抽中
+    Math.random = function(){ return 0.99; };
+    e.fireTimer = 0; m.tracers.length = 0; m.fire(e);
+    var n = m.tracers[m.tracers.length - 1];
+    Math.random = rand;
+    var fp = App.firstPersonEntity(m, e);
+    var whiteShown = w ? Match.isFirstPersonTracer(w, fp) : false;
+    var normalShown = n ? Match.isFirstPersonTracer(n, fp) : true;
+    var enemyShown = w ? Match.isFirstPersonTracer({white:true, owner:null}, fp) : true;
+    // 观战切换：临时「阵亡」，第一人称应切到存活队友
+    var bombPlanted = m.bomb.planted, specIndex = App.specIndex, alive = e.alive;
+    m.bomb.planted = false; App.specIndex = 0; e.alive = false;
+    var mate = App.spectateMates(m, e)[0];
+    var spec = App.firstPersonEntity(m, e);
+    var specOK = !!mate && spec === mate;
+    var specWhite = mate ? Match.isFirstPersonTracer({white:true, owner:mate}, spec) : false;
+    e.alive = alive; m.bomb.planted = bombPlanted; App.specIndex = specIndex;
+    // 还原对局状态
+    e.slot = slot; if (e.weapons[1]) e.weapons[1].ammo = saveAmmo;
+    e.fireTimer = 0; m.tracers.length = 0;
+    return JSON.stringify({
+      hasW: !!w, white: !!(w && w.white), ownerOK: !!(w && w.owner === e),
+      life: w && w.life,
+      wLen: w ? +Math.hypot(w.to[0]-w.from[0], w.to[1]-w.from[1], w.to[2]-w.from[2]).toFixed(2) : -1,
+      normal: !!(n && n.white === false), nLife: n && n.life,
+      fpIsLocal: fp === e, whiteShown: whiteShown,
+      normalShown: normalShown, enemyShown: enemyShown,
+      specOK: specOK, specWhite: specWhite,
+      renderBranch: App.render.toString().indexOf('isFirstPersonTracer') >= 0,
+      chance: Match.TRACER_CHANCE
+    });
+  })()`);
+  console.log('  白色曳光真机状态: ' + tracerLive);
+  {
+    const t = typeof tracerLive === 'string' ? JSON.parse(tracerLive) : tracerLive;
+    chk('[真机] 强制随机命中时产生白色曳光（owner=本地玩家 / life=0.26）',
+      t.hasW && t.white === true && t.ownerOK === true && t.life === 0.26);
+    chk('[真机] 未抽中时仍是普通短曳光（0.07s）',
+      t.normal === true && t.nLife === 0.07);
+    chk('[真机] 打空时白色弹道不超过 60m', t.wLen > 0 && t.wLen <= 60.01);
+    chk('[真机] 白色弹道只对第一人称人物显示，敌人/未抽中的不显示',
+      t.fpIsLocal === true && t.whiteShown === true &&
+      t.normalShown === false && t.enemyShown === false);
+    chk('[真机] 观战切到队友时白色弹道跟着切过去',
+      t.specOK === true && t.specWhite === true);
+    chk('[真机] 渲染层已接入白色弹道分支', t.renderBranch === true && t.chance === 0.38);
+  }
+
+  // 真正渲染一帧，数一下白色实例 / 亮点有没有被提交（不是只有字段对了却没上屏）
+  const tracerDraw = await evaluate(`(function(){
+    var m = App.match, e = m.local;
+    var eye = e.eyePos();
+    var d = [Math.sin(e.yaw)*Math.cos(e.pitch), Math.sin(e.pitch), -Math.cos(e.yaw)*Math.cos(e.pitch)];
+    var saved = m.tracers.slice(), fx = m.effects.slice();
+    m.tracers.length = 0; m.effects.length = 0;
+    m.tracers.push({
+      from: [eye[0]+d[0]*0.4, eye[1]-0.1, eye[2]+d[2]*0.4],
+      to: [eye[0]+d[0]*12, eye[1]+d[1]*12, eye[2]+d[2]*12],
+      t: 0, owner: e, white: true, life: 0.26
+    });
+    var whiteInstances = 0, whiteSprites = 0;
+    var ai = Renderer.addInstance, as = Renderer.addSprite;
+    Renderer.addInstance = function(mat, layer, tint){
+      if (layer === 'glow' && tint && tint[0] === 1 && tint[1] === 1 && tint[2] === 1 && tint[3] > 0) whiteInstances++;
+      return ai.apply(this, arguments);
+    };
+    Renderer.addSprite = function(pos, size, layer, tint){
+      if (layer === 'glow' && tint && tint[0] === 1 && tint[1] === 1 && tint[2] === 1 && tint[3] > 0) whiteSprites++;
+      return as.apply(this, arguments);
+    };
+    try { App.render(1/60); } catch (err) { }
+    Renderer.addInstance = ai; Renderer.addSprite = as;
+    m.tracers.length = 0; m.effects.length = 0;
+    for (var i = 0; i < saved.length; i++) m.tracers.push(saved[i]);
+    for (var j = 0; j < fx.length; j++) m.effects.push(fx[j]);
+    return JSON.stringify({ whiteInstances: whiteInstances, whiteSprites: whiteSprites });
+  })()`);
+  console.log('  白色弹道实际绘制: ' + tracerDraw);
+  {
+    const d = typeof tracerDraw === 'string' ? JSON.parse(tracerDraw) : tracerDraw;
+    chk('[真机] 白色弹道真的上屏（柔光 + 主线 + 弹头亮点）',
+      d.whiteInstances >= 2 && d.whiteSprites >= 1,
+      'instances=' + d.whiteInstances + ' sprites=' + d.whiteSprites);
+  }
+
+  const bodyLive = await evaluate(`(function(){
+    var m = App.match;
+    if (!m) return JSON.stringify({err:'no match'});
+    var es = m.entities.filter(function(x){ return x.alive; });
+    if (es.length < 2) return JSON.stringify({err:'not enough alive'});
+    var a = es[0], b = es[1];
+    var pa = a.pos.slice(), pb = b.pos.slice(), pbAlive = b.alive;
+    var spot = null;
+    for (var x = -14; x <= 14 && !spot; x += 1)
+      for (var z = -14; z <= 14 && !spot; z += 1)
+        if (m.spotFree(x,z) && m.spotFree(x+1,z) && m.spotFree(x-1,z)) spot = [x,z];
+    spot = spot || [0,0];
+    a.pos = [spot[0], 0, spot[1]];
+    b.pos = [spot[0]+0.2, 0, spot[1]];
+    m.separateBodies();
+    var d = Math.hypot(a.pos[0]-b.pos[0], a.pos[2]-b.pos[2]);
+    var freeA = m.spotFree(a.pos[0], a.pos[2]);
+    var freeB = m.spotFree(b.pos[0], b.pos[2]);
+    // 尸体不参与碰撞：活人与尸体重合时应原地不动
+    b.alive = false;
+    a.pos = [spot[0], 0, spot[1]];
+    b.pos = [spot[0], 0, spot[1]];
+    m.separateBodies();
+    var corpsePush = Math.hypot(a.pos[0]-spot[0], a.pos[2]-spot[1]);
+    b.alive = pbAlive; a.pos = pa; b.pos = pb;
+    return JSON.stringify({
+      d: +d.toFixed(3), gap: Match.BODY_MIN_DIST,
+      freeA: freeA, freeB: freeB, corpsePush: +corpsePush.toFixed(4),
+      inUpdate: Match.prototype.update.toString().indexOf('separateBodies') >= 0
+    });
+  })()`);
+  console.log('  人物碰撞真机状态: ' + bodyLive);
+  {
+    const b = typeof bodyLive === 'string' ? JSON.parse(bodyLive) : bodyLive;
+    chk('[真机] 两个活人重叠会被推开到 ≥ 0.84m 且不卡墙',
+      b.d >= b.gap - 0.001 && b.d < b.gap + 0.6 && b.freeA === true && b.freeB === true,
+      'd=' + b.d + ' gap=' + b.gap);
+    chk('[真机] 尸体没有碰撞体积（活人不会被推开）', b.corpsePush === 0);
+    chk('[真机] 主循环 update() 已接入人物分离', b.inUpdate === true);
+  }
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });

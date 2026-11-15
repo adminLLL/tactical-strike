@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611152156">
+<link rel="stylesheet" href="styles.css?v=202611152221">
 </head>
 <body>
 <div id="app">
@@ -204,7 +204,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.6.4</span>
+      <span id="app-version">ver1.6.5</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -488,10 +488,20 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 30 次提交 · 6 个功能版本 · 24 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 31 次提交 · 6 个功能版本 · 25 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.6.4</span> <small>安放改左键 · C4 俯视 · 装备图标 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.6.5</span> <small>白色曳光弹道 · 人物碰撞体积 · 当前版本</small></h3>
+          <ul>
+            <li>第一人称视角人物射出的子弹，随机约 38% 带白色曳光：更亮更粗、停留 0.26s，还叠一颗沿弹道飞过的白色弹头亮点，用来看清弹道；敌人的子弹仍是橙黄短火光</li>
+            <li>观战切到队友时白色弹道跟着切过去，C4 俯视 / 自由视角不显示；打空时弹道只画 60m，不会横穿整张地图</li>
+            <li>活着的人物之间新增碰撞体积（圆心最小间距 0.84m），不能互相穿越；推开时不会把人挤进墙里，本地玩家更难被 Bot 挤动</li>
+            <li>阵亡后立刻失去碰撞体积：尸体既不挡人也不被推，可以正常从尸体上走过去</li>
+            <li>顺带修好精确轴向射线：以前正对 0/90/180/270° 开枪偶尔打不中墙，曳光会一直画到 300m 外</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.6.4 <small>安放改左键 · C4 俯视 · 装备图标</small></h3>
           <ul>
             <li>T 方安放 C4 由「按住 E」改成「按住鼠标左键」（手机端 = 按住开火键），CT 拆弹仍是按住 E /「使用」</li>
             <li>安放与拆弹拆成两条独立意图：松开左键立刻清安放进度，按 E 不再触发安放；Bot 的安放 / 拆弹 AI 不受影响</li>
@@ -588,7 +598,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次的第 4 次修订，故为 ver1.6.4。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次的第 5 次修订，故为 ver1.6.5。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -634,27 +644,27 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611152156"></script>
-<script src="js/util/rng.js?v=202611152156"></script>
-<script src="js/engine/glutil.js?v=202611152156"></script>
-<script src="js/engine/textures.js?v=202611152156"></script>
-<script src="js/engine/renderer.js?v=202611152156"></script>
-<script src="js/engine/nav.js?v=202611152156"></script>
-<script src="js/game/maps.js?v=202611152156"></script>
-<script src="js/game/weapons.js?v=202611152156"></script>
-<script src="js/game/mods.js?v=202611152156"></script>
-<script src="js/game/collision.js?v=202611152156"></script>
-<script src="js/game/entities.js?v=202611152156"></script>
-<script src="js/game/bots.js?v=202611152156"></script>
-<script src="js/game/grenades.js?v=202611152156"></script>
-<script src="js/game/match.js?v=202611152156"></script>
-<script src="js/game/buymenu.js?v=202611152156"></script>
-<script src="js/audio/audio.js?v=202611152156"></script>
-<script src="js/net/transport.js?v=202611152156"></script>
-<script src="js/net/room.js?v=202611152156"></script>
-<script src="js/ui/hud.js?v=202611152156"></script>
-<script src="js/ui/arsenal.js?v=202611152156"></script>
-<script src="js/ui/menu.js?v=202611152156"></script>
-<script src="js/main.js?v=202611152156"></script>
+<script src="js/util/math.js?v=202611152221"></script>
+<script src="js/util/rng.js?v=202611152221"></script>
+<script src="js/engine/glutil.js?v=202611152221"></script>
+<script src="js/engine/textures.js?v=202611152221"></script>
+<script src="js/engine/renderer.js?v=202611152221"></script>
+<script src="js/engine/nav.js?v=202611152221"></script>
+<script src="js/game/maps.js?v=202611152221"></script>
+<script src="js/game/weapons.js?v=202611152221"></script>
+<script src="js/game/mods.js?v=202611152221"></script>
+<script src="js/game/collision.js?v=202611152221"></script>
+<script src="js/game/entities.js?v=202611152221"></script>
+<script src="js/game/bots.js?v=202611152221"></script>
+<script src="js/game/grenades.js?v=202611152221"></script>
+<script src="js/game/match.js?v=202611152221"></script>
+<script src="js/game/buymenu.js?v=202611152221"></script>
+<script src="js/audio/audio.js?v=202611152221"></script>
+<script src="js/net/transport.js?v=202611152221"></script>
+<script src="js/net/room.js?v=202611152221"></script>
+<script src="js/ui/hud.js?v=202611152221"></script>
+<script src="js/ui/arsenal.js?v=202611152221"></script>
+<script src="js/ui/menu.js?v=202611152221"></script>
+<script src="js/main.js?v=202611152221"></script>
 </body>
 </html>

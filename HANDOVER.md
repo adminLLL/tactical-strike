@@ -483,6 +483,7 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | `node test/botdiag.js` | Bot 行为质量与模拟性能 | 每图有击杀、回合推进 |
 | `node test/spectate-hud-diag.js` | 观战 HUD：两角数值 / 归属标签是否跟随视角拥有者 | 「全部通过 ✅」 |
 | `node test/plant-input-diag.js` | 安放左键 / 拆弹 E：意图分离、松手中断、Bot 兼容 | 「全部通过 ✅」 |
+| `node test/tracer-body-diag.js` | 白色曳光随机性 / 观战归属 + 活人碰撞、尸体不挡路（39 项，含反向验证） | 「全部通过 ✅」 |
 | `node test/radar-diag.js` / `node test/pickup-diag.js` | 雷达旋转一致性 / 地上枪状态保真 | 「全部通过 ✅」 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
@@ -1018,6 +1019,39 @@ npm run pack
     旧用例「T 全灭应回退观战敌方」的期望也要跟着改成「切 C4 俯视」。
     ⚠️ 装备栏改成 `innerHTML` 的 chip 后，无头测试里手写的 DOM 桩必须让
     `innerHTML` 同步 `textContent`，否则旧的 textContent 断言永远读到空串。
+
+81. **白色曳光只认「当前第一人称的人」射出的子弹**：`Match.fire()` 对所有实体
+    （含 Bot）都会 push tracer，若直接在渲染里按 `tr.white` 上白色，敌人子弹也会变白、
+    观战时还会看到自己尸体的旧弹道。现在 tracer 带 `owner`，渲染用
+    `Match.isFirstPersonTracer(tr, fpOwner)`；`fpOwner` 来自新增的
+    `App.firstPersonEntity(m, local)`（活着=自己 / 观战=队友 / C4 俯视=null），
+    HUD 的 viewer 也复用它，观战切人时两角数值与弹道一起切。
+    ⚠️ 每发仍要 push tracer（普通橙黄短火光是弹着反馈，`smoke.js` 断言 `length > 0`），
+    白色只是**按概率升级**同一条，不要改成「抽中才生成」。
+    ⚠️ 打空时 `res.point` 在 300m 外，白色线会横穿整张地图；只在生成 tracer 时
+    把 `to` 截到 60m，命中点 / 弹孔 / 伤害判定仍用原始 `res.point`。
+    寿命从写死的 `0.07` 改成按 `tr.life` 回收，否则白色 0.26s 会在 0.07s 被提前清掉。
+    测试：`test/tracer-body-diag.js`、`browsercheck.js` 真机断言。
+
+82. **人物碰撞分离：完全重合时别把单位向量再除一次**：`d < 1e-5` 分支若写成
+    `dx = cos(ang); dz = sin(ang); d = 1e-5;` 再算 `nx = dx / d`，方向会被放大 10 万倍，
+    一帧把人推出地图（实测 84199m），而「只判下限 `>= 0.84`」的断言还会误判通过。
+    现在重合分支直接给单位方向 `nx/nz` 且 `push = 0.842`，普通分支才用 `dx/d`。
+    单元测试的「分开了」断言必须**同时有上下限**（`sepOK`）。
+    另：`nudgeBody()` 推开前用 `COL.overlap` 查目标位置是否卡墙（AABB 从脚底 +0.08 起，
+    别把地面误判成墙），一侧推不动就把份额全转给另一侧；本地玩家质量更大只让 20%；
+    上下错层不碰撞；`alive` 过滤天然实现「死后没有碰撞体积」。
+    `Match.update()` 在实体循环**前后各调一次** `separateBodies()`：前一次保证开火判定
+    用的是分开后的位置，后一次处理本帧移动产生的重叠。
+
+83. **`COL.raycast` 精确轴向会打不中墙**：yaw 正好 0/90/180/270° 时
+    `cos()` 给出 ~1e-16 的极小方向分量，除以它得到「负的巨大 tDelta」，
+    DDA 于是一路沿这个轴乱步进（guard 512 次都走不到目标格子），`raycast` 返回
+    `hit=false`，子弹打不中墙、曳光画到 300m 外。现在归一化后把
+    `|ax/ay/az| < 1e-9` 的分量钳成 0，该轴 `tMax` 变 Infinity，遍历正常。
+    ⚠️ 有散布（`coneDir`）时方向带随机偏移通常不复现，所以这个 bug 藏了很久；
+    无头用例里 `Math.random = () => 0` 会让散布恰好为 0，正好把它逼出来。
+    改完跑全量 `test:all`（含 `matchaudit` 视线审计）确认 Bot 感知没回归。
 
 ---
 
