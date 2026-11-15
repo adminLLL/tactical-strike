@@ -54,12 +54,13 @@
     setMap(map) { this.map = map; },
 
     /* ---------------- 主更新 ---------------- */
-    update(dt, match, local, fps) {
+    update(dt, match, local, fps, viewer) {
       if (!match) return;
       this.updateStats(match, local);
       this.updateTimer(match);
       this.updateKillFeed(match);
-      this.updateRadar(match, local);
+      // viewer：雷达跟随的视角拥有者（阵亡观战时是被观战的队友）
+      this.updateRadar(match, local, viewer);
       this.updateBanner(dt);
       this.updateHitmarker(dt);
       this.updateHurtFlash(dt);
@@ -410,9 +411,20 @@
     },
 
     /* ---------------- 雷达 ---------------- */
-    updateRadar(match, local) {
+    /**
+     * 雷达。viewer = 当前视角拥有者（活着时是本地玩家，阵亡观战时是被观战的队友）。
+     * ⚠️ 地图和红点必须用**同一个旋转方向**：
+     *    墙体走 canvas 的 rotate(-yaw)（等价于屏幕 = R(-yaw)·世界偏移），
+     *    红点用 atan2(dx,-dz)-yaw 再按 (sin,-cos) 摆——两者数学上等价。
+     *    以前墙体写成 rotate(+yaw)，地图和点在屏幕上朝相反方向转，
+     *    表现就是「红点跟着转，地图不转」。
+     */
+    updateRadar(match, local, viewer) {
       const ctx = this.ctx;
       if (!ctx || !this.map) return;
+      viewer = viewer || local;
+      // 供自动化测试断言：雷达当前跟的是谁（阵亡观战时必须是队友，不是尸体）
+      this.lastViewer = viewer || null;
       const S = 240, R = 120, cx = R, cy = R;
       const scale = R / this.range;
       ctx.clearRect(0, 0, S, S);
@@ -425,10 +437,10 @@
       ctx.fillStyle = 'rgba(10,14,20,0.82)';
       ctx.fillRect(0, 0, S, S);
 
-      const p = local ? local.pos : [0, 0, 0];
-      const yaw = local ? local.yaw : 0;
+      const p = viewer ? viewer.pos : (local ? local.pos : [0, 0, 0]);
+      const yaw = viewer ? viewer.yaw : 0;
       ctx.translate(cx, cy);
-      ctx.rotate(yaw);          // 玩家朝向朝上
+      ctx.rotate(-yaw);         // 玩家朝向朝上（与下面的红点公式同向）
       ctx.scale(scale, scale);
       ctx.translate(-p[0], -p[2]);
 
@@ -465,15 +477,17 @@
 
       // 队友 / 敌人 / 炸弹
       const seen = new Set();
+      const myTeam = viewer ? viewer.team : (local ? local.team : 'T');
       for (const e of match.entities) {
         if (!e.alive) continue;
         const dx = e.pos[0] - p[0], dz = e.pos[2] - p[2];
         const dist = Math.hypot(dx, dz);
         if (dist > this.range) continue;
-        // 队友始终显示；敌人需在视野内或队友可见
-        let visible = e.team === (local ? local.team : 'T');
-        if (!visible && local) {
-          const los = COL.visible(local.eyePos(), e.eyePos());
+        // 队友始终显示；敌人需在**当前视角**的视野内
+        // （观战时用被观战队友的眼睛判断，而不是尸体的）
+        let visible = e.team === myTeam;
+        if (!visible && viewer) {
+          const los = COL.visible(viewer.eyePos(), e.eyePos());
           if (los) visible = true;
         }
         if (!visible) continue;
@@ -482,9 +496,9 @@
         const sy = cy - Math.cos(ang) * dist * scale;
         ctx.fillStyle = e.team === 'CT' ? '#6cb6f0' : '#ff6b6b';
         ctx.beginPath();
-        ctx.arc(sx, sy, e === local ? 4 : 3.2, 0, Math.PI * 2);
+        ctx.arc(sx, sy, e === viewer ? 4 : 3.2, 0, Math.PI * 2);
         ctx.fill();
-        if (e === local) { seen.add(e.id); }
+        if (e === viewer) { seen.add(e.id); }
       }
       // 炸弹
       if (match.bomb.planted && match.bomb.pos) {

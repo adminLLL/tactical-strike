@@ -205,6 +205,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ws.send({ id: mid, method, params: params || {} });
   });
 
+  const featureFails = [];
+  const chk = (name, cond) => {
+    console.log('    ' + (cond ? '✓' : '✗') + ' ' + name);
+    if (!cond) featureFails.push(name);
+  };
   await cmd('Runtime.enable');
   await cmd('Log.enable');
   await cmd('Page.enable');
@@ -1002,18 +1007,74 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     HUD.showKillCard(bot, m);
   })()`);
   await sleep(700);
-  const kcState = await evaluate(`JSON.stringify({
-  shown: !document.getElementById('killcam-overlay').classList.contains('hidden'),
-  sil: !!document.querySelector('.kc-sil svg'),
-  stats: document.querySelectorAll('.kc-stats li').length,
-  mods: (document.querySelector('.kc-mods')||{}).textContent
-})`);
+  const kcState = await evaluate(`(function(){
+    var ov = document.getElementById('killcam-overlay');
+    var card = document.querySelector('.kc-card');
+    var or = ov.getBoundingClientRect();
+    var cr = card ? card.getBoundingClientRect() : null;
+    var cs = card ? getComputedStyle(card) : null;
+    var bgA = 1;
+    if (cs) {
+      var mm = cs.backgroundImage.match(/rgba?\\(([^)]+)\\)/);
+      if (mm) { var parts = mm[1].split(','); if (parts.length === 4) bgA = parseFloat(parts[3]); }
+    }
+    return JSON.stringify({
+      shown: !ov.classList.contains('hidden'),
+      sil: !!document.querySelector('.kc-sil svg'),
+      stats: document.querySelectorAll('.kc-stats li').length,
+      mods: (document.querySelector('.kc-mods')||{}).textContent,
+      // 位置：卡片右边缘应贴近屏幕右侧，且水平中心明显在右半屏
+      cardCenterX: cr ? Math.round((cr.left + cr.right) / 2) : -1,
+      vw: innerWidth,
+      onRight: cr ? ((cr.left + cr.right) / 2 > innerWidth * 0.62) : false,
+      // 透明度：卡片背景 alpha 必须 < 1（半透明），遮罩层不能有底色
+      bgAlpha: bgA,
+      veilBg: getComputedStyle(ov).backgroundColor
+    });
+  })()`);
   console.log('  击杀信息卡: ' + kcState);
+  {
+    const k = typeof kcState === 'string' ? JSON.parse(kcState) : kcState;
+    chk('击杀卡贴在画面右侧', k.onRight === true,
+      'center=' + k.cardCenterX + '/' + k.vw);
+    chk('击杀卡半透明（背景 alpha < 0.95）', k.bgAlpha < 0.95, 'alpha=' + k.bgAlpha);
+    chk('击杀卡不再铺满屏的黑罩', /rgba\(0, 0, 0, 0\)|transparent/.test(k.veilBg), k.veilBg);
+  }
   const shotKC = await cmd('Page.captureScreenshot', { format: 'png' });
   if (shotKC.result && shotKC.result.data) {
     fs.writeFileSync(OUT.replace('.png', '_killcard.png'), Buffer.from(shotKC.result.data, 'base64'));
     console.log('  击杀卡截图: ' + OUT.replace('.png', '_killcard.png'));
   }
+  await evaluate('HUD.hideKillCard();');
+
+  // 阵亡观战时，雷达必须跟着被观战的队友走（而不是停在尸体那儿）
+  const specRadar = await evaluate(`(function(){
+    var m = App.match, e = m.local;
+    var wasAlive = e.alive, wasHp = e.health;
+    e.alive = false; e.health = 0; e.deadTime = 3;
+    var mates = App.spectateMates(m, e);
+    if (!mates.length) { e.alive = wasAlive; e.health = wasHp; return JSON.stringify({error:'no-mates'}); }
+    App.specIndex = 0;
+    var first = App.findSpectateTarget(m, e);
+    HUD.updateRadar(m, e, first);
+    var v1 = HUD.lastViewer && HUD.lastViewer.name;
+    App.specIndex = mates.length > 1 ? 1 : 0;
+    var second = App.findSpectateTarget(m, e);
+    HUD.updateRadar(m, e, second);
+    var v2 = HUD.lastViewer && HUD.lastViewer.name;
+    e.alive = wasAlive; e.health = wasHp;
+    return JSON.stringify({
+      mates: mates.length, firstName: first && first.name,
+      v1: v1, v2: v2, switched: mates.length > 1 ? (v1 !== v2) : true
+    });
+  })()`);
+  console.log('  观战雷达跟随: ' + specRadar);
+  {
+    const r = typeof specRadar === 'string' ? JSON.parse(specRadar) : specRadar;
+    chk('阵亡后雷达以被观战队友为中心', !r.error && r.v1 === r.firstName, r.v1 + ' / ' + r.firstName);
+    chk('切换观战对象时雷达跟着换人', r.switched === true, r.v1 + ' → ' + r.v2);
+  }
+
   await evaluate('HUD.hideKillCard(); App.quitToMenu(); App.room = null; Menu.showMenu();');
   await sleep(600);
 
@@ -1157,11 +1218,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   console.log('  ESC 关购买菜单: ' + (typeof escTest === 'string' ? escTest : JSON.stringify(escTest)));
 
   // 5) 真实 KeyG → 丢枪到地上；手雷改为左键投掷
-  const featureFails = [];
-  const chk = (name, cond) => {
-    console.log('    ' + (cond ? '✓' : '✗') + ' ' + name);
-    if (!cond) featureFails.push(name);
-  };
   const dropTest = await evaluate(`(function(){
     var saved = App.match, savedState = App.state;
     var map = MAPS.get('dust_rush');

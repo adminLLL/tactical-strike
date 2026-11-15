@@ -406,39 +406,61 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #fps-meter { position: absolute; right: 14px; top: 50%; font-size: 11px; color: #6f7a8a; letter-spacing: .08em; }
 
 #killcam-overlay {
-  position: absolute; inset: 0; background: rgba(6,8,11,.38);
-  display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px;
+  /* 贴在画面右侧，不再压一层全屏黑罩 ——
+     死亡观战时最需要看清场上局势，卡片放中间太挡视野 */
+  position: absolute; inset: 0; background: none; pointer-events: none;
+  display: flex; flex-direction: column;
+  align-items: flex-end; justify-content: center;
+  padding: 0 20px 0 0; gap: 10px;
   font-size: 14px; letter-spacing: .12em; color: #cfd7e2;
 }
 
 /* ===================== 击杀信息卡（CF 风格） ===================== */
 .kc-card {
-  width: 470px; padding: 16px 18px 13px;
-  background: linear-gradient(160deg, rgba(19,27,34,.97), rgba(11,16,21,.97));
-  border: 1px solid rgba(120,160,180,.24); border-radius: 12px;
-  box-shadow: 0 20px 54px rgba(0,0,0,.55);
+  width: min(468px, 46vw); padding: 14px 16px 11px;
+  /* 半透明 + 背景模糊：能看清内容，也不至于完全挡住右边的战场 */
+  background: linear-gradient(160deg, rgba(19,27,34,.80), rgba(11,16,21,.76));
+  border: 1px solid rgba(120,160,180,.22); border-radius: 12px;
+  box-shadow: 0 14px 40px rgba(0,0,0,.42);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   animation: kcIn .22s ease-out;
 }
-@keyframes kcIn { from { opacity: 0; transform: translateY(12px) } to { opacity: 1; transform: none } }
-.kc-head { font-size: 12px; color: #8fa0ad; letter-spacing: .06em; margin-bottom: 10px; }
+@keyframes kcIn { from { opacity: 0; transform: translateX(16px) } to { opacity: 1; transform: none } }
+.kc-head { font-size: 12px; color: #93a3b0; letter-spacing: .06em; margin-bottom: 8px; }
 .kc-head b { color: #e0705f; font-weight: 500; font-size: 15px; }
-.kc-body { display: flex; gap: 14px; align-items: center; }
+.kc-body { display: block; }
+/* 剪影横过来放顶部，文字信息在下面铺满整行，避免在窄卡片里被挤成一列 */
 .kc-sil {
-  width: 258px; flex: 0 0 258px; padding: 6px;
-  background: rgba(255,255,255,.03); border: 1px solid rgba(120,160,180,.12); border-radius: 8px;
+  width: 100%; padding: 4px 6px; margin-bottom: 8px;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(120,160,180,.12); border-radius: 8px;
+  text-align: center;
 }
-.kc-sil svg { width: 100%; height: auto; display: block; }
-.kc-info { flex: 1; min-width: 0; }
-.kc-wname { font-size: 15px; color: #e2ecf2; }
-.kc-mods { font-size: 11px; color: #46c8b8; margin-top: 4px; line-height: 1.55; }
+/* 剪影原本是 #2a3038 的深色填充，压在深色卡片上几乎看不见 —— 反相成亮剪影 */
+.kc-sil svg {
+  width: auto; max-width: 100%; height: 52px; display: inline-block;
+  filter: invert(1) saturate(0) brightness(1.05);
+  opacity: .88;
+}
+.kc-info { min-width: 0; }
+.kc-wname { font-size: 14px; color: #e2ecf2; }
+.kc-mods { font-size: 10px; color: #46c8b8; margin-top: 3px; line-height: 1.5; }
 .kc-mods.none { color: #6b7b88; }
-.kc-stats { list-style: none; margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 5px 14px; }
+.kc-stats {
+  list-style: none; margin-top: 8px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px 10px;
+}
 .kc-stats li {
-  display: flex; justify-content: space-between; font-size: 12px; color: #7f8e9b;
-  border-bottom: 1px solid rgba(120,160,180,.10); padding-bottom: 3px;
+  display: flex; justify-content: space-between; gap: 4px;
+  font-size: 10.5px; color: #7f8e9b; white-space: nowrap; overflow: hidden;
+  border-bottom: 1px solid rgba(120,160,180,.10); padding-bottom: 2px;
 }
 .kc-stats li b { color: #dbe7ee; font-weight: 500; }
-.kc-foot { margin-top: 10px; font-size: 11px; color: #6b7b88; text-align: center; letter-spacing: .06em; }
+.kc-foot { margin-top: 8px; font-size: 10px; color: #6b7b88; text-align: right; letter-spacing: .06em; }
+
+/* 手机上右侧全是虚拟按键，卡片改到上方居中并省掉枪械剪影 */
+body.touch-mode #killcam-overlay { align-items: center; justify-content: flex-start; padding: 62px 0 0; }
+body.touch-mode .kc-card { width: min(420px, 76vw); }
+body.touch-mode .kc-sil { display: none; }
 
 /* ===================== 武器仓库（改装） ===================== */
 .ars-inner {

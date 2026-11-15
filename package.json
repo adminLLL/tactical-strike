@@ -13,6 +13,8 @@
     "test:aware": "node test/botaware-diag.js",
     "test:audit": "node test/matchaudit.js 120",
     "test:mobile": "node test/mobilecheck.js http://127.0.0.1:8787/",
+    "test:radar": "node test/radar-diag.js",
+    "stamp": "node tools/stamp.js",
     "test:net": "node test/wstest.js 8787",
     "test:browser": "node test/browsercheck.js http://127.0.0.1:8787/",
     "test:browser:safe": "python tools/cursor-guard.py scan test/browsercheck.js && node test/browsercheck.js http://127.0.0.1:8787/",

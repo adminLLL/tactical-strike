@@ -1086,19 +1086,32 @@
 
       // 优先丢手上那把；手上是刀 / 雷 / C4 时退而求其次丢主武器，别让 G 变成死键
       let slot = e.slot;
+      let fellBack = false;
       if (!isGun(slot)) {
-        if (isGun(1)) slot = 1;
-        else if (isGun(2)) slot = 2;
+        if (isGun(1)) { slot = 1; fellBack = true; }
+        else if (isGun(2)) { slot = 2; fellBack = true; }
         else {
-          if (global.HUD) HUD.banner('无法丢弃', '匕首和投掷物不能丢在地上', '#ff9f6b', 1.6);
+          // 说清到底为什么不能丢：什么都不提示的话，玩家只会觉得"G 键坏了"
+          const holding = e.weapon ? e.weapon() : null;
+          const why = holding && holding.cls === 'bomb' ? 'C4 不能丢'
+            : holding && holding.cls === 'grenade' ? '投掷物不能丢'
+              : '匕首不能丢';
+          if (global.HUD) HUD.banner('无法丢弃', why + '（手里也没有可丢的枪）', '#ff9f6b', 1.8);
           if (global.Audio) Audio.play('ui');
           return false;
         }
       }
 
       const w = W.get(e.weapons[slot].id);
-      if (!m.dropWeapon(e, slot)) return false;
-      if (global.HUD) HUD.banner('已丢弃 ' + w.name, '走开一点再回来还能捡', '#9dc4e0', 1.6);
+      if (!m.dropWeapon(e, slot)) {
+        if (global.HUD) HUD.banner('无法丢弃', '掉落失败，请再按一次 G', '#ff9f6b', 1.6);
+        return false;
+      }
+      if (global.HUD) {
+        HUD.banner('已丢弃 ' + w.name,
+          fellBack ? '手上是刀/投掷物，改为丢主武器 · 走过去能捡回' : '走开一点再回来还能捡',
+          '#9dc4e0', 1.8);
+      }
       if (global.Audio) Audio.play('ui');
       return true;
     },
@@ -1581,7 +1594,10 @@
       R.render();
 
       // ---- HUD ----
-      HUD.update(dt, m, local, this.fps);
+      // 雷达要跟着"当前看谁"转：活着时是自己，阵亡观战时是被观战的那个队友
+      let viewer = local;
+      if (m && local && !local.alive) viewer = this.findSpectateTarget(m, local) || local;
+      HUD.update(dt, m, local, this.fps, viewer);
       // 闪白效果
       if (local && local.flash > 0) {
         document.body.style.background = 'rgba(255,255,255,' + Math.min(0.95, local.flash * 0.9) + ')';

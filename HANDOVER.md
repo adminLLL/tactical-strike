@@ -919,6 +919,17 @@ npm run pack
 66. **开枪前要复核三件事**（都在 `aimAndShoot` 里）：
     `visStreak >= 0.12s`（防墙缝露一帧就被甩枪）、`COL.visible(eye, teye)`（防缓存过期）、
     枪口前 1.2 米无墙（防贴墙扫射）。枪口被挡超过 0.4 秒会让 `navigate` 主动后退拉角度。
+67. **雷达的「地图」和「红点」必须同向旋转**：墙体走 canvas 变换栈
+    （`translate(cx,cy) → rotate(±yaw) → scale → translate(-p)`），红点走
+    `ang = atan2(dx,-dz) - yaw` 再按 `(sin(ang), -cos(ang))` 摆。这两条路径数学上
+    都是 `屏幕 = R(-yaw)·世界偏移`，所以墙体必须是 `rotate(-yaw)`。
+    写成 `rotate(+yaw)` 时两者朝相反方向转 —— 表现就是「红点转了、地图不转」。
+    `test/radar-diag.js` 用一个记录矩阵的假 ctx 把两条路径的屏幕坐标对起来验证
+    （实测 ±90° 时会差 367px，修复后 0.000px）。
+68. **静态托管要打版本号**：没有指纹文件名时浏览器会按 Last-Modified 缓存，
+    玩家更新后可能还在跑旧 JS/CSS（症状是"新功能没生效"、"改了没变化"）。
+    发布前跑 `node tools/stamp.js`，它会给 index.html 里 styles.css 与 js/**.js
+    统一加上 `?v=YYYYMMDDHHmm`。`server/relay.js` 已经会剥掉查询串，不受影响。
 
 ---
 
