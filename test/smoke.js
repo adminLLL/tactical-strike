@@ -287,7 +287,7 @@ console.log('\n=== 5. 炸弹流程 ===');
   check('炸弹成功安放', m.bomb.planted === true);
   check('安放后交出 C4（hasBomb 清空 + 7 号槽移除）',
     t.hasBomb === false && !t.weapons[7], t.hasBomb + '/' + !!t.weapons[7]);
-  check('炸弹倒计时已启动', m.bomb.timer > 30, m.bomb.timer);
+  check('炸弹倒计时已启动', m.bomb.timer > 28 && m.bomb.timer <= Match.BOMB_FUSE, m.bomb.timer);
 
   const ct = m.addBot('CT', '拆弹者');
   ct.pos = [site.pos[0], 0, site.pos[2] + 0.5];

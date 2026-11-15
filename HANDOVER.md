@@ -199,7 +199,7 @@ warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合
 | CT | 消灭全部 T / 拆除 C4 / 时间耗尽且炸弹未安放 |
 
 ### 3.3 C4 流程
-- 安放 3.2s（按住鼠标左键 / 手机开火键，需站在包点半径内且 C4 拿在手上）→ 40s 引爆倒计时（滴答加速音效）
+- 安放 3.2s（按住鼠标左键 / 手机开火键，需站在包点半径内且 C4 拿在手上）→ 30s 引爆倒计时（滴答间隔 1.0s→0.12s 越来越急促）
 - 拆除 10s（有拆弹器 5s）
 - 引爆：`Match.explodeBomb()` —— **13 米内一律炸死**（敌方记安放者人头，自家算自杀），**不受友伤开关影响**
 
@@ -486,6 +486,8 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | `node test/tracer-body-diag.js` | 白色曳光随机性 / 观战归属 + 活人碰撞、尸体不挡路（39 项，含反向验证） | 「全部通过 ✅」 |
 | `node test/ai-intel-diag.js` | 区域安全度矩阵 / 队内情报共享 / 枪声吸引 / 换区巡逻 / C4 撤离（65 项，含反向验证 + 主循环实跑） | 「全部通过 ✅」 |
 | `node test/grenade-diag.js` | HE 球形伤害 / 不分敌我 / 爆炸动画 / 建模清理 + Bot 三种投掷物 + C4 掉落物与安放锁定（53 项，含旧行为反向验证） | 「全部通过 ✅」 |
+| `node test/c4-diag.js` | C4 安放 / 引爆 / 拆弹 / 胜负判定（倒计时按 `Match.BOMB_FUSE`） | 24/24 |
+| `node test/ui-c4-accuracy-diag.js` | 左上角 FPS / 击杀卡枪械居中 / C4 30s·深绿·滴答加速 / 移动精度 / T 守包外围与撤离（33 项，含反向验证） | 「全部通过 ✅」 |
 | `node test/radar-diag.js` / `node test/pickup-diag.js` | 雷达旋转一致性 / 地上枪状态保真 | 「全部通过 ✅」 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
@@ -1104,6 +1106,27 @@ npm run pack
     携带 / 爆炸一律 false）、安放时清 `dropped` 与 `carrier`、
     `BotController.chooseDefuser()` 只派一名拆弹手（带钳优先、正在拆的续任），
     其余 CT 留在原位警戒。
+91. **T 侧同样要撤、同样不能被 C4 吸住**（#90 只修了 CT，漏了 T）：
+    ① `shouldEvacuateBomb()` 第一行 `e.team !== 'CT'` 直接 return，T Bot 永远不撤，
+    倒计时最后几秒守在自己包旁边一起被炸死；改成 CT/T 都判，CT 保留「来得及拆完就继续拆」例外，
+    安全度也按自己阵营查。
+    ② `decide()` 的 `bombPlanted` 分支里 T 的 objective 直接写成 `bombPos`，整队朝已安放的 C4
+    聚成一堆 —— 这才是「匪徒被 C4 吸引」的真因。新增 `BotController.bombGuardPoint()`：
+    沿自己相对 C4 的方向、左右交替找不嵌墙的点，落在外围约 10m。
+    测试：`ui-c4-accuracy-diag.js` 第 5 节（含旧版 objective/撤离阵营的源码回放反验证 + 主循环实跑）。
+    另外真机拆弹用例已改成独立干净对局：用正在跑的那局会被流弹打死（复活瞬间进度清零）
+    或被包点箱子挤开 4m，属于测试环境问题而非产品 bug。
+92. **帧率一直不刷新**：`HUD.init()` 注册的是 `el['fps-meter']`，`update()` 却写 `el.fps`
+    （undefined），所以 `<div id="fps-meter">` 的初始 `-- FPS` 从来没被替换过。
+    改 UI 文本类元素时务必核对注册名与读取名一致。
+93. **C4 滴答方向写反**：`rate = 0.28 + (1 - timer/40) * 0.9` 里 rate 是「距下一声的间隔」，
+    时间越少 rate 越大 → 实际越来越慢。改成 `0.12 + 0.88 * remain^1.5`（remain = timer/BOMB_FUSE），
+    30s 时 ≈1.0s、临引爆 ≈0.12s。改这类公式先想清楚变量方向。
+94. **移动精度只罚"正常跑动"**：旧的 `if (speed > 0.8)` 对蹲移 / 静步同样生效，
+    且蹲下 ×0.72、静步 ×0.82 会让「不受移动影响」变成「比站着还准」。
+    现在玩家：`Match.movementSway()` 只在非蹲非静步且速度 >0.8 时返回 >0，
+    蹲移/静步/静止三者 `currentSpread` 完全相等，跑动时再叠加一个确定性的准心摆动
+    （约 0.6°，只作用于玩家，Bot 保持原模型以免动到已校准的 AI 基线）。
 
 ---
 

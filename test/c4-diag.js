@@ -72,7 +72,7 @@ function newBombMatch() {
 /** 把炸弹安放在一个合法位置并让指定队伍全灭 */
 function plantAndWipe(m, wipeTeam) {
   m.bomb.planted = true;
-  m.bomb.timer = 40;
+  m.bomb.timer = Match.BOMB_FUSE;   // 与产品常量同步（30s）
   m.bomb.pos = m.local.pos.slice();
   m.bomb.defused = false;
   m.bomb.exploded = false;
@@ -91,11 +91,11 @@ line('【1】C4 已安放 + T 方全灭 → 不应该判 CT 胜');
   check('CT 没有得分', m.score.CT === 0, 'CT=' + m.score.CT);
   check('T 也没有得分', m.score.T === 0, 'T=' + m.score.T);
 
-  // 继续跑一段时间（< 40 秒）：依然不该分出胜负
+  // 继续跑一段时间（< 30 秒）：依然不该分出胜负
   for (let i = 0; i < 60 * 10; i++) m.update(1 / 60, INPUT);
   check('10 秒后仍在倒计时（回合未结束）', m.phase === 'live',
     'phase=' + m.phase + ' 剩余 ' + m.bomb.timer.toFixed(1) + 's');
-  check('C4 倒计时在推进', m.bomb.timer < 31, m.bomb.timer.toFixed(1) + 's');
+  check('C4 倒计时在推进', m.bomb.timer < 21, m.bomb.timer.toFixed(1) + 's');
 }
 
 /* ==================== 2. 安放后 T 全灭 → C4 爆炸则 T 胜 ==================== */
@@ -106,14 +106,14 @@ line('【2】C4 已安放 + T 方全灭 + 无人拆弹 → 炸弹爆炸，T 方�
   // 唯一存活的 CT 保持存活但不给 AI（否则它会跑去拆包，炸弹就不会炸）
   for (const e of m.entities) if (e.team === 'CT') e.bot = null;
   m.checkWinConditions();
-  // 跑到炸弹爆炸（40 秒 + 余量）
+  // 跑到炸弹爆炸（30 秒 + 余量）
   let frames = 0;
-  while (frames < 60 * 45 && m.phase === 'live') { m.update(1 / 60, INPUT); frames++; }
+  while (frames < 60 * 35 && m.phase === 'live') { m.update(1 / 60, INPUT); frames++; }
   check('炸弹爆炸后回合结束', m.phase === 'end', m.phase);
   check('T 方获胜（即使全员阵亡）', m.score.T === 1 && m.score.CT === 0,
     'T=' + m.score.T + ' CT=' + m.score.CT);
   check('爆炸标记已置位', m.bomb.exploded === true);
-  check('用了约 40 秒倒计时', frames / 60 > 38 && frames / 60 < 43, (frames / 60).toFixed(1) + 's');
+  check('用了约 30 秒倒计时', frames / 60 > 28 && frames / 60 < 33, (frames / 60).toFixed(1) + 's');
 }
 
 /* ==================== 3. 安放后 T 全灭 → CT 拆弹成功则 CT 胜 ==================== */

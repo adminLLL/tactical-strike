@@ -107,7 +107,7 @@
       price: 0, damage: 0, armorPen: 0, rpm: 60, mag: 0, reserve: 0,
       reload: 0, spread: 0, moveMul: 1.0, recoilV: 0, recoilH: 0,
       recover: 8, fire: 'semi', kill: 0, shape: 'c4', sound: 'he',
-      desc: '按 7 拿出 C4，站在包点按住 E 安放。安放后 40 秒引爆。'
+      desc: '按 7 拿出 C4，站在包点按住左键安放。安放后 30 秒引爆。'
     },
     /* ---------------- 投掷物 ---------------- */
     he: {

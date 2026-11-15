@@ -458,7 +458,12 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px;
   border-radius: 50%; border: 3px solid rgba(255,60,60,0); transition: opacity .35s;
 }
-#fps-meter { position: absolute; right: 14px; top: 50%; font-size: 11px; color: #6f7a8a; letter-spacing: .08em; }
+/* 帧率固定在左上角（以前在右边正中间，既不显眼又压视野） */
+#fps-meter {
+  position: absolute; left: 14px; top: 12px; z-index: 2;
+  font-size: 12px; font-weight: 600; color: #9fb4c4; letter-spacing: .06em;
+  text-shadow: 0 1px 3px rgba(0,0,0,.8); pointer-events: none;
+}
 
 #killcam-overlay {
   /* 贴在画面右侧，不再压一层全屏黑罩 ——
@@ -490,15 +495,16 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 }
 .kc-head b { color: #e0705f; font-weight: 500; font-size: 15px; }
 .kc-body { display: flex; flex-direction: column; }
-/* 剪影作为竖向卡片里的主视觉，整幅铺满卡片内容宽度（SVG 自带 330:152 比例） */
+/* 剪影作为竖向卡片里的主视觉：容器用 flex 做水平 + 垂直双向居中，
+   固定最小高度让不同枪械的 SVG（自带 330:152 比例）都落在同一视觉中心。 */
 .kc-sil {
-  width: 100%; padding: 12px 7px; margin-bottom: 11px;
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 118px; padding: 10px 7px; margin-bottom: 11px;
   background: rgba(255,255,255,.05); border: 1px solid rgba(120,160,180,.12); border-radius: 8px;
-  text-align: center;
 }
 /* 剪影原本是 #2a3038 的深色填充，压在深色卡片上几乎看不见 —— 反相成亮剪影 */
 .kc-sil svg {
-  width: 100%; height: auto; display: block;
+  width: 100%; height: auto; max-height: 96px; display: block; margin: auto;
   filter: invert(1) saturate(0) brightness(1.05);
   opacity: .88;
 }
@@ -1075,7 +1081,8 @@ body.touch-mode #freeze-hint {
 }
 body.touch-mode #bomb-progress { bottom: 92px; width: 56vw; }
 body.touch-mode #respawn-hint { top: 38%; font-size: 12px; }
-body.touch-mode #fps-meter { display: none; }
+/* 手机横屏也显示帧数，缩到左上角不挡虚拟摇杆 / 击杀卡 */
+body.touch-mode #fps-meter { display: block; left: 8px; top: 6px; font-size: 10px; }
 
 /* 键盘提示在触屏上没意义，换成触摸说法 */
 .fh-touch { display: none; }

@@ -537,42 +537,50 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     eqDefuse: !!document.querySelector('#equip-val .eq-defuse svg')
   })`);
   console.log('  本地 CT 拆弹 1.2s: ' + defuseMid);
-  // 每 300ms 复活一次本地玩家：拆弹要站 5 秒，被流弹打死会让用例时灵时不灵
-  for (let i = 0; i < 18; i++) {
-    await sleep(300);
-    await evaluate(`(function(){
-      var e = App.match.local;
-      e.alive = true; e.health = 100; e.deadTime = 0;
-      App.keys['KeyE'] = true;
-      return 'ok';
-    })()`);
-    if (i % 4 === 0) {
-      const s = await evaluate(`JSON.stringify({
-        d: App.match.bomb.defuser && App.match.bomb.defuser.name,
-        p: +App.match.bomb.defuseProgress.toFixed(2),
-        defused: App.match.bomb.defused
-      })`);
-      console.log('    [拆弹采样] ' + s);
+  // ⚠️ 拆弹要连站 5 秒。用正在跑的那局来测会被两件事带偏：
+  //    ① 流弹把玩家打死 → 复活瞬间 wish.use 有一帧为空 → 进度被清零重来；
+  //    ② 走到 C4 旁边顺手捡了地上的枪，界面切到"拾取"提示。
+  //    所以另起一场干净比赛：直接摆好已安放的 C4，只验证"按住 E 能否拆完"。
+  const defuseDone = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, {maxRounds:16});
+    m.setMap(map);
+    var e = m.addLocal('CT', '拆弹测试');
+    var site = map.sites[0].pos;
+    e.hasDefuse = true; e.health = 100; e.alive = true;
+    e.onGround = true;
+    m.bomb.planted = true; m.bomb.dropped = false;
+    // 包点中心常摆着箱子：先把 C4 和玩家摆到同一块空地上，
+    // 否则人物会被碰撞推出 4m 外，根本走不到 1.7m 拆弹范围里。
+    var bp = [site[0], site[2]], ep = [site[0] + 0.9, site[2]];
+    for (var k = 0; k < 16; k++) {
+      var a = k * Math.PI / 8;
+      var bx = site[0] + Math.cos(a) * 2.0, bz = site[2] + Math.sin(a) * 2.0;
+      var ex = bx - Math.cos(a) * 0.9, ez = bz - Math.sin(a) * 0.9;
+      if (m.spotFree(bx, bz) && m.spotFree(ex, ez)) { bp = [bx, bz]; ep = [ex, ez]; break; }
     }
-    const done = await evaluate('App.match.bomb.defused === true');
-    if (done) break;
-  }
-  const defuseDone = await evaluate(`JSON.stringify({
-    defused: App.match.bomb.defused,
-    phase: App.match.phase,
-    prog: +App.match.bomb.defuseProgress.toFixed(2),
-    need: App.match.bomb.defuseNeed,
-    defuser: App.match.bomb.defuser && App.match.bomb.defuser.name,
-    useKey: !!App.keys['KeyE'],
-    useWish: App.match.local.wish.use,
-    plantWish: App.match.local.wish.plant,
-    mouseDown: App.mouseDown,
-    onGround: App.match.local.onGround,
-    dist: +Math.hypot(App.match.local.pos[0] - App.match.bomb.pos[0],
-                      App.match.local.pos[1] - App.match.bomb.pos[1],
-                      App.match.local.pos[2] - App.match.bomb.pos[2]).toFixed(2),
-    banner: document.getElementById('banner').textContent
-  })`);
+    e.pos = [ep[0], 0, ep[1]];
+    m.bomb.pos = [bp[0], 0.1, bp[1]]; m.bomb.timer = 30;
+    m.phase = 'live'; m.phaseTimer = 90;
+    var input = {f:0,r:0,jump:false,crouch:false,walk:false,fire:false,
+      firePressed:false,use:true,plant:false,yaw:0,pitch:0};
+    var frames = 0;
+    for (var i=0;i<60*7 && !m.bomb.defused;i++){ m.update(1/60, input); frames++; }
+    return JSON.stringify({
+      defused: m.bomb.defused,
+      phase: m.phase,
+      prog: +m.bomb.defuseProgress.toFixed(2),
+      need: m.bomb.defuseNeed,
+      defuser: m.bomb.defuser && m.bomb.defuser.name,
+      useKey: true,
+      useWish: e.wish.use,
+      plantWish: e.wish.plant,
+      mouseDown: App.mouseDown,
+      onGround: e.onGround,
+      sec: +(frames / 60).toFixed(2),
+      dist: +Math.hypot(e.pos[0] - m.bomb.pos[0], e.pos[2] - m.bomb.pos[2]).toFixed(2)
+    });
+  })()`);
   console.log('  本地 CT 拆弹结果: ' + defuseDone);
   {
     const d = typeof defuseDone === 'string' ? JSON.parse(defuseDone) : defuseDone;
@@ -2368,6 +2376,132 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     chk('[真机] 动画随时间演化（不同时刻画面不是同一张静态图）',
       Math.abs(q.earlySum - q.lateSum) > 1,
       'sum ' + q.earlySum.toFixed(1) + ' → ' + q.lateSum.toFixed(1));
+  }
+
+  // ---- 本轮：FPS 左上角 / 击杀卡枪械居中 / C4 30s·深绿·滴答加速 / 移动精度 ----
+  const uiMisc = await evaluate(`(function(){
+    var out = {};
+    // ① FPS 元素位置与实时数值（先强制刷一帧 HUD：此时可能停在主菜单）
+    try { HUD.update(1/60, App.match, App.match.local, 60); } catch (err) { }
+    var fps = document.getElementById('fps-meter');
+    var fr = fps.getBoundingClientRect();
+    out.fpsLeft = fr.left; out.fpsTop = fr.top;
+    out.fpsText = fps.textContent;
+    out.fpsDisplay = getComputedStyle(fps).display;
+
+    // ② 击杀卡枪械图双向居中
+    try {
+      HUD.showKillCard(App.match.local, App.match);
+      var box = document.querySelector('.kc-sil'), svg = box && box.querySelector('svg');
+      if (box && svg) {
+        var a = box.getBoundingClientRect(), b = svg.getBoundingClientRect();
+        out.kcDX = Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2);
+        out.kcDY = Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2);
+      }
+      HUD.hideKillCard();
+    } catch (err) { out.kcErr = String(err); }
+
+    // ③ C4：30s + 滴答间隔递减
+    out.fuse = Match.BOMB_FUSE;
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, {maxRounds:16}); m.setMap(map);
+    m.phase = 'live'; m.phaseTimer = 999;
+    m.addLocal('T', 'P');
+    var ct = new Entity({name:'CT',team:'CT',x:40,y:0,z:0});
+    m.entities.push(ct); m.teams.CT.push(ct);
+    m.bomb.planted = true; m.bomb.pos = [0,0.1,0];
+    m.bomb.timer = Match.BOMB_FUSE; m.bomb.beep = 0;
+    var times = [];
+    m.on('sfx', function(s){ if (s.name === 'bombbeep') times.push(m.time); });
+    var zero = {f:0,r:0,jump:false,crouch:false,walk:false,fire:false,
+      firePressed:false,use:false,plant:false,yaw:0,pitch:0};
+    for (var i=0;i<60*31 && m.bomb.timer>0;i++) m.update(1/60, zero);
+    var gaps = times.slice(1).map(function(t,i){ return t - times[i]; });
+    var avg = function(a){ return a.reduce(function(x,y){return x+y;},0) / Math.max(1,a.length); };
+    out.beepCount = gaps.length;
+    out.beepEarly = avg(gaps.slice(0,5));
+    out.beepLate = avg(gaps.slice(-5));
+
+    // ④ 渲染层：深绿束带 + 闪烁红灯确实被提交
+    var ai = Renderer.addInstance, as = Renderer.addSprite, green = 0, red = 0;
+    Renderer.addInstance = function(mat, layer, tint){
+      if (layer === 'pants' && tint && Math.abs(tint[0]-0.10)<0.01 && Math.abs(tint[1]-0.32)<0.01) green++;
+      return ai.apply(this, arguments);
+    };
+    Renderer.addSprite = function(pos, size, layer, tint){
+      if (layer === 'glow' && tint && tint[0] === 1 && Math.abs(tint[1]-0.2)<0.01) red++;
+      return as.apply(this, arguments);
+    };
+    var wasPlanted = App.match.bomb.planted, oldPos = App.match.bomb.pos;
+    App.match.bomb.planted = true;
+    App.match.bomb.pos = [App.match.local.pos[0], 0.1, App.match.local.pos[2]];
+    try { App.render(1/60); } catch (err) { }
+    App.match.bomb.planted = wasPlanted; App.match.bomb.pos = oldPos;
+    Renderer.addInstance = ai; Renderer.addSprite = as;
+    out.greenStrap = green; out.redLight = red;
+
+    // ⑤ 移动精度：玩家跑动才降精度，蹲移 / 静步 / 静止一致
+    var mm = new Match(map, {maxRounds:16}); mm.setMap(map);
+    var sh = mm.addLocal('T', 'S');
+    sh.weapons[1] = {id:'ak47',ammo:30,reserve:90,mods:null}; sh.slot = 1; sh.onGround = true;
+    sh.vel = [0,0,0]; out.spStill = mm.currentSpread(sh);
+    sh.vel = [4,0,0]; out.spRun = mm.currentSpread(sh); out.swayRun = Match.movementSway(sh);
+    sh.crouching = true; out.spCrouch = mm.currentSpread(sh);
+    sh.crouching = false; sh.walking = true; out.spWalk = mm.currentSpread(sh);
+    return JSON.stringify(out);
+  })()`);
+  console.log('  本轮 UI/C4/精度真机: ' + uiMisc);
+  {
+    const q = typeof uiMisc === 'string' ? JSON.parse(uiMisc) : uiMisc;
+    chk('[真机] FPS 显示在左上角且每帧有实时数值',
+      q.fpsLeft < 40 && q.fpsTop < 40 && q.fpsDisplay !== 'none' &&
+      /^[0-9]+ FPS$/.test(q.fpsText || ''),
+      'left=' + q.fpsLeft + ' top=' + q.fpsTop + ' text=' + q.fpsText);
+    chk('[真机] 击杀卡枪械图上下左右居中',
+      q.kcDX !== undefined && q.kcDX < 3 && q.kcDY < 3,
+      'dx=' + String(q.kcDX).slice(0, 5) + ' dy=' + String(q.kcDY).slice(0, 5));
+    chk('[真机] C4 引爆倒计时 30 秒、滴答越来越急促',
+      q.fuse === 30 && q.beepCount > 15 && q.beepLate < q.beepEarly * 0.4,
+      'fuse=' + q.fuse + ' beep ' + q.beepEarly.toFixed(2) + 's → ' + q.beepLate.toFixed(2) + 's');
+    chk('[真机] 已安放 C4 的深绿束带与红灯都真的上屏',
+      q.greenStrap > 0 && q.redLight > 0,
+      'green=' + q.greenStrap + ' red=' + q.redLight);
+    chk('[真机] 只有正常跑动降低精度，蹲移 / 静步 / 静止完全一致',
+      q.swayRun > 0 && q.spRun > q.spStill * 1.8 &&
+      Math.abs(q.spCrouch - q.spStill) < 1e-9 && Math.abs(q.spWalk - q.spStill) < 1e-9,
+      [q.spStill, q.spRun, q.spCrouch, q.spWalk].map(v => v.toFixed(2)).join('/'));
+  }
+
+  // ---- 第 5 条：T Bot 不被已安放 C4 吸引 / 引爆前也撤离 ----
+  const tBotC4 = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, {maxRounds:16}); m.setMap(map);
+    m.phase = 'live'; m.phaseTimer = 999;
+    var site = map.sites[0].pos;
+    var t1 = m.addBot('T', 'T1'); t1.pos = [site[0]+5, 0, site[2]];
+    var t2 = m.addBot('T', 'T2'); t2.pos = [site[0]+9, 0, site[2]];
+    var c1 = m.addBot('CT', 'C1'); c1.pos = [site[0]+30, 0, site[2]];
+    m.bomb.planted = true; m.bomb.dropped = false;
+    m.bomb.pos = [site[0], 0.1, site[2]]; m.bomb.timer = 20;
+    var ctx = {entities:m.entities, match:m, local:null};
+    [t1, t2].forEach(function(b){ b.bot.decide(1/60, ctx); });
+    var d = function(b){
+      return b.bot.objective
+        ? Math.hypot(b.bot.objective[0]-m.bomb.pos[0], b.bot.objective[2]-m.bomb.pos[2]) : -1;
+    };
+    var d1 = d(t1), d2 = d(t2);                 // 先记下守点距离，再看撤离会覆盖 objective
+    m.bomb.timer = 5; m.teamIntel('T').safe.fill(0.9);
+    var evac = m.shouldEvacuateBomb(t1);
+    t1.bot.decide(1/60, ctx);
+    return JSON.stringify({d1:d1, d2:d2, evac:evac, state:t1.bot.state});
+  })()`);
+  console.log('  T Bot 守包/撤离真机: ' + tBotC4);
+  {
+    const q = typeof tBotC4 === 'string' ? JSON.parse(tBotC4) : tBotC4;
+    chk('[真机] T Bot 守包点外围、不再被已安放的 C4 吸到脚下',
+      q.d1 >= 6 && q.d2 >= 6, 'd=' + String(q.d1).slice(0, 5) + '/' + String(q.d2).slice(0, 5));
+    chk('[真机] C4 引爆前 T Bot 也会撤离爆炸圈',
+      q.evac === true && q.state === 'evacuate', q.state);
   }
 
   // 开镜视觉截图

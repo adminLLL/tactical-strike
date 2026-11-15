@@ -445,6 +445,24 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     }
   }
 
+  // ---- 手机横屏左上角 FPS：现在不再隐藏，必须完整在屏内且不压摇杆 ----
+  const fpsFit = await evaluate(`(function(){
+    var f = document.getElementById('fps-meter'), r = f.getBoundingClientRect();
+    return JSON.stringify({vw:innerWidth, vh:innerHeight,
+      display:getComputedStyle(f).display,
+      box:[Math.round(r.left),Math.round(r.top),Math.round(r.right),Math.round(r.bottom)],
+      text:f.textContent});
+  })()`);
+  {
+    const q = typeof fpsFit === 'string' ? JSON.parse(fpsFit) : fpsFit;
+    const fit = q.display !== 'none' && q.box[0] >= 0 && q.box[1] >= 0 &&
+      q.box[2] <= q.vw && q.box[3] <= q.vh;
+    console.log('\n--- 左上角 FPS（手机横屏）---');
+    console.log('  ' + (fit ? '✓' : '✗') + ' ' + q.text + ' box=' + q.box.join(',') +
+      ' / ' + q.vw + 'x' + q.vh);
+    if (!fit) bad.push('fps-offscreen');
+  }
+
   if (rotate && rotate.shown) console.log('\n竖屏提示层: 显示中（' + rotate.w + 'x' + rotate.h + '）');
   console.log('\n截图: ' + OUT);
   console.log('购买菜单截图: ' + outBuy);

@@ -40,7 +40,7 @@
   const PLANT_TIME = 3.2;             // 安放耗时
   const DEFUSE_TIME = 10;             // 空手拆除耗时
   const DEFUSE_TIME_KIT = 5;          // 带拆弹器拆除耗时
-  const BOMB_FUSE = 40;               // 安放后引爆倒计时
+  const BOMB_FUSE = 30;               // 安放后引爆倒计时
 
   function Match(map, opts) {
     opts = opts || {};
@@ -91,6 +91,7 @@
 
   Match.PHASE = PHASE;
   Match.PLANT_TIME = PLANT_TIME;     // 供 HUD 算安放进度百分比
+  Match.BOMB_FUSE = BOMB_FUSE;       // 供 HUD / 诊断脚本读取引爆倒计时（30s）
 
   /* ---------------- 曳光弹：随机白色弹道 ----------------
    * 逻辑层只给每发子弹打标记，是否高亮由 main.js 根据「当前第一人称镜头
@@ -412,17 +413,25 @@
    *   没在交火 + 拆弹明显来不及 → 撤。
    * 「来得及拆完」时继续拆，否则 CT 会在平静局里永远放弃拆包、白送 T 一分。
    */
+  /**
+   * C4 快炸了要不要撤出爆炸圈。
+   * ⚠️ 爆炸**不分敌我**，所以 T 和 CT 都要撤：旧版第一行 `e.team !== 'CT'` 就 return，
+   *    T Bot 会在最后几秒守在自己包旁边一起被炸死。
+   *    CT 多一条例外：正在 1.7m 内拆弹且来得及拆完 → 继续拆（不能白送这一分）。
+   */
   Match.prototype.shouldEvacuateBomb = function (e) {
-    if (!e || !e.alive || e.team !== 'CT') return false;
+    if (!e || !e.alive) return false;
+    if (e.team !== 'CT' && e.team !== 'T') return false;
     const b = this.bomb;
     if (this.mode === 'tdm' || !b || !b.planted || b.defused || b.exploded || !b.pos) return false;
     if (b.timer <= 0 || b.timer > EVAC_WINDOW_MAX) return false;
-    if (this.bombAreaSafety('CT', 9) < SAFE_AREA_MIN) return false;
+    // 安全度按自己阵营看：附近还在交火就不撤（T 继续守包、CT 继续打/拆）
+    if (this.bombAreaSafety(e.team, 9) < SAFE_AREA_MIN) return false;
     const bot = e.bot;
     if (bot && bot.target && bot.targetVisible) return false;
     const d = Math.hypot(e.pos[0] - b.pos[0], e.pos[2] - b.pos[2]);
     if (d > BOMB_EVAC_RADIUS) return false;
-    if (d < 1.7) {
+    if (e.team === 'CT' && d < 1.7) {
       const need = this.defuseTime(e);
       const done = b.defuser === e ? (b.defuseProgress || 0) : 0;
       if (need - done + 0.35 < b.timer) return false;
@@ -962,8 +971,12 @@
     } else if (this.phase === PHASE.live) {
       if (this.bomb.planted) {
         this.bomb.timer -= dt;
-        // 滴答加速
-        const rate = 0.28 + (1 - Math.max(0, this.bomb.timer) / 40) * 0.9;
+        // 滴答声随剩余时间越来越急促。
+        // ⚠️ rate 是「距下一声的间隔」，必须随时间递减：旧公式 0.28+(1-t/40)*0.9
+        //    写反了方向（30s 时 0.28s、0s 时 1.18s），实际是越来越慢。
+        // 现在：刚安放 ≈1.0s → 剩 1/3 时 ≈0.29s → 临引爆 ≈0.12s。
+        const remain = Math.max(0, this.bomb.timer) / BOMB_FUSE;   // 1 → 0
+        const rate = 0.12 + 0.88 * Math.pow(remain, 1.5);
         this.bomb.beep -= dt;
         if (this.bomb.beep <= 0) {
           this.bomb.beep = rate;
@@ -1135,21 +1148,40 @@
   };
 
   /* ---------------- 战斗 ---------------- */
+  /**
+   * 跑动抖动的强度 0~1。⚠️ 只有「正常跑动」才算：
+   * 蹲下移动、按住 Shift 缓步、完全静止一律为 0（精度不受移动影响）。
+   */
+  Match.movementSway = function (e) {
+    if (!e || !e.onGround || e.crouching || e.walking) return 0;
+    const spd = e.speed();
+    return spd > 0.8 ? Math.min(1, (spd - 0.8) / 3.2) : 0;
+  };
+
   Match.prototype.currentSpread = function (e) {
     const w = e.weapon();
-    // 开镜的狙击枪：站着不动时散布归零 —— 子弹严格沿准星中心飞行，
-    // 也就是「瞄哪打哪」，这是玩家对开镜狙击的核心预期。
+    // 开镜狙击：玩家的静止 / 蹲移 / 静步都严格瞄哪打哪；只有正常跑动开镜才略微散。
+    // ⚠️ Bot 沿用旧判定，避免改变已经校准过的 AI 感知 / 命中基线。
     if (e.scoped && w && w.scope) {
-      const still = e.onGround && e.speed() < 0.45;
-      if (still) return 0;
-      // 移动中开镜：精度仍然大幅优于腰射，但不是绝对精准
+      const steady = e.isBot
+        ? (e.onGround && e.speed() < 0.45)
+        : (e.onGround && (e.crouching || e.walking || e.speed() < 0.45));
+      if (steady) return 0;
       return (w.spread || 0.5) * 0.28;
     }
     let s = w ? w.spread : 1;
-    if (e.speed() > 0.8) s *= 1 + Math.min(1.6, e.speed() / 3.2);
-    if (!e.onGround) s *= 2.2;
-    if (e.crouching) s *= 0.72;
-    if (e.walking) s *= 0.82;
+    if (e.isBot) {
+      // Bot 原模型：只看 speed，蹲 / 静步仍有精度加成
+      if (e.speed() > 0.8) s *= 1 + Math.min(1.6, e.speed() / 3.2);
+      if (!e.onGround) s *= 2.2;
+      if (e.crouching) s *= 0.72;
+      if (e.walking) s *= 0.82;
+    } else {
+      // 玩家：只罚正常跑动；蹲移 / 静步 / 静止三者精度完全一致
+      // （旧版还给蹲下 ×0.72、静步 ×0.82，那会让「不受影响」变成「比站着还准」）
+      if (Match.movementSway(e) > 0) s *= 1 + Math.min(1.6, e.speed() / 3.2);
+      if (!e.onGround) s *= 2.2;
+    }
     s += e.spread;
     return s;
   };
@@ -1252,6 +1284,17 @@
     // 弹道在"当前后坐力"下计算，开火后才叠加新的后坐力（与 CS 一致：第一枪精准，后续上跳）
     const eye = e.eyePos();
     const base = this.aimDir(e);
+    // 跑动时准心随步伐左右摆，弹道因此出现可见偏移；蹲移 / 静步 / 静止 sway = 0。
+    // 相位用实体 id 错开，免得整队子弹同步摆动；偏移量很小（峰值约 0.6°）。
+    const sway = e.isBot ? 0 : Match.movementSway(e);   // Bot 不加跑动摆动，保持 AI 基线
+    if (sway > 0) {
+      const phase = this.time * 9 + (e.id || 0) * 1.7;
+      const off = Math.sin(phase) * 0.011 * sway;
+      base[0] += Math.cos(e.yaw) * off;
+      base[2] += Math.sin(e.yaw) * off;
+      const len = Math.hypot(base[0], base[1], base[2]);
+      base[0] /= len; base[1] /= len; base[2] /= len;
+    }
     const spreadDeg = this.currentSpread(e);
     const pellets = w.pellets || 1;
     let anyHit = false, hitEnt = null, hitPart = null;
@@ -1602,7 +1645,7 @@
           this.bomb.pos = [px, py, pz];          // C4 模型生成在玩家脚下
           this.bomb.timer = BOMB_FUSE;
           this.emit('banner', {
-            title: 'C4 已安放', sub: '倒计时 40 秒 · CT 按住 E 拆除', dur: 3, color: '#ff7a45'
+            title: 'C4 已安放', sub: '倒计时 ' + BOMB_FUSE + ' 秒 · CT 按住 E 拆除', dur: 3, color: '#ff7a45'
           });
           this.emit('sfx', { name: 'plant' });
           this.emit('bombplanted', this.bomb);

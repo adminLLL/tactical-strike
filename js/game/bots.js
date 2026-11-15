@@ -300,8 +300,11 @@
         }
         return;
       }
+      // T 方：C4 已安放 → 守包点**外围**，不再把 objective 设成 C4 脚下。
+      // ⚠️ 旧版 T 的 objective 直接等于 bombPos，整队朝已安放的 C4 聚集，
+      //    观感就是「匪徒被 C4 吸过去」，倒计时一到还会被自己的 C4 一起炸死。
       this.state = 'hold';
-      this.objective = m.bombPos ? [m.bombPos[0], 0, m.bombPos[2]] : null;
+      this.objective = this.bombGuardPoint(m);
       return;
     }
 
@@ -400,6 +403,28 @@
       if (moved > 8.4) { this.areaIdx = idx; this.areaDwell = 0; return; }
     }
     this.areaDwell += dt;
+  };
+
+  /** T 方守包点：在 C4 外围约 10m 挑一个不嵌墙的警戒点。
+   *  以「自己相对 C4 的方向」为起点、左右交替找空位，于是几个 T 会沿包点外围铺开，
+   *  而不是叠在 C4 身上。找不到空位就原地警戒。 */
+  BotController.prototype.bombGuardPoint = function (m) {
+    const bp = m && m.bombPos;
+    if (!bp) return null;
+    const e = this.e;
+    let dx = e.pos[0] - bp[0], dz = e.pos[2] - bp[2];
+    let d = Math.hypot(dx, dz);
+    if (d < 0.5) {
+      const a = (this.spread || 0) * 1.7;
+      dx = Math.cos(a); dz = Math.sin(a); d = 1;
+    }
+    const base = Math.atan2(dz, dx), R = 10;
+    for (let k = 0; k < 8; k++) {
+      const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 4);
+      const x = bp[0] + Math.cos(a) * R, z = bp[2] + Math.sin(a) * R;
+      if (!m.spotFree || m.spotFree(x, z)) return [x, 0, z];
+    }
+    return [e.pos[0], 0, e.pos[2]];
   };
 
   /** C4 已安放：从 Bot 里挑唯一一个拆弹手（带钳优先、距离次之、正在拆的人续任）。

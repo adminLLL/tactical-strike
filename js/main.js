@@ -1654,6 +1654,9 @@
       if (m.bomb.planted && m.bomb.pos) {
         M.mat4compose(mat, [m.bomb.pos[0], m.bomb.pos[1] + 0.12, m.bomb.pos[2]], m.time * 0.4, 0, 0, 0.3, 0.16, 0.22);
         R.addInstance(mat, 'gun_polymer', [0.9, 0.8, 0.25, 1]);
+        // 主体束带：原来用近黑深灰，按需求改成深绿；红灯仍是独立的一层
+        M.mat4compose(mat, [m.bomb.pos[0], m.bomb.pos[1] + 0.16, m.bomb.pos[2]], m.time * 0.4, 0, 0, 0.32, 0.03, 0.24);
+        R.addInstance(mat, 'pants', [0.10, 0.32, 0.16, 1]);
         const blink = (Math.sin(m.time * (m.bomb.timer < 10 ? 22 : 8)) > 0) ? 1 : 0.15;
         R.addSprite([m.bomb.pos[0], m.bomb.pos[1] + 0.26, m.bomb.pos[2]], 0.10, 'glow', [1, 0.2, 0.1, blink]);
       }

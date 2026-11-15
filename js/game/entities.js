@@ -588,8 +588,8 @@
       const by = p[1] + bodyY + bodyH * 0.55;
       // 包体（橄榄绿，比衣服亮一档才看得出来）
       put(bx, by, bz, 0.30, 0.17, 0.20, 'gun_polymer', [1.35, 1.24, 0.55, 1], 0, 0);
-      // 束带
-      put(bx, by + 0.11, bz, 0.33, 0.035, 0.23, 'pants', [0.22, 0.22, 0.25, 1], 0, 0);
+      // 束带（原来是近黑的深灰，按需求改成深绿；红色指示灯保持不变）
+      put(bx, by + 0.11, bz, 0.33, 0.035, 0.23, 'pants', [0.10, 0.32, 0.16, 1], 0, 0);
       // 红色指示灯（闪烁）
       const on = (Math.floor(Date.now() / 500) % 2) === 0;
       put(bx - ox * 0.11, by + 0.02, bz - oz * 0.11, 0.06, 0.06, 0.06,
@@ -847,9 +847,9 @@
       // 包体（橄榄绿）
       M.mat4compose(m, [bx, by, bz], bYaw, bPitch, 0.05, 0.135, 0.072, 0.108);
       put(m, 'gun_polymer', [1.30, 1.16, 0.52, 1], { view: true });
-      // 顶面电路板（墨绿）
+      // 顶面电路板（深绿）
       M.mat4compose(m, [bx, by + 0.040, bz], bYaw, bPitch, 0.05, 0.096, 0.012, 0.065);
-      put(m, 'gun_metal', [0.22, 0.62, 0.34, 1], { view: true });
+      put(m, 'gun_metal', [0.10, 0.42, 0.22, 1], { view: true });
       // 指示灯（红 / 暗交替）
       M.mat4compose(m, [bx - 0.032, by + 0.048, bz + 0.008], bYaw, bPitch, 0, 0.020, 0.009, 0.020);
       put(m, 'gun_metal', [1, 0.10 + blink * 0.15, 0.08, 1], { view: true });

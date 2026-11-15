@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611152318">
+<link rel="stylesheet" href="styles.css?v=202611160012">
 </head>
 <body>
 <div id="app">
@@ -204,7 +204,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.6.7</span>
+      <span id="app-version">ver1.6.8</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -488,10 +488,23 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 33 次提交 · 6 个功能版本 · 27 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 34 次提交 · 6 个功能版本 · 28 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.6.7</span> <small>高爆手雷重做 · Bot 投掷物 · C4 判定修复 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.6.8</span> <small>左上角 FPS · 击杀卡居中 · C4 30s · 移动精度 · T 守包修复 · 当前版本</small></h3>
+          <ul>
+            <li>帧率移到画面左上角并实时刷新，手机横屏也保留（缩小后不挡虚拟摇杆）；顺带修好一个旧 bug：HUD 注册的是 fps-meter、更新时却读 fps，帧数一直停在「-- FPS」从未刷新</li>
+            <li>击杀信息卡的枪械剪影改为 flex 水平 + 垂直双向居中，并固定视觉中心，不同枪械都落在同一位置</li>
+            <li>C4 引爆倒计时由 40 秒改为 30 秒，安放提示与购买描述同步更新；背后束带、手持电路板与世界模型的深色部件改为深绿，闪烁红灯保留</li>
+            <li>C4 滴答声改成真正的「越来越急促」：间隔从刚安放约 1.0 秒递减到临引爆约 0.12 秒（旧公式方向写反，实际越来越慢）</li>
+            <li>射击精度：只有正常跑动才降精度并让弹道随步伐轻微摆动；蹲下移动、按住 Shift 缓步、完全静止三者精度完全一致，开镜时同样瞄哪打哪</li>
+            <li>Bot 沿用原有精度与感知模型，避免改动已校准的 AI 基线</li>
+            <li>匪徒（T）Bot 在 C4 引爆前也会撤出爆炸圈：爆炸不分敌我，旧版只有 CT 会撤，T 常常守在自己的包旁边被一起炸死</li>
+            <li>修复匪徒（T）Bot 被已安放的 C4 吸引：守包目标从「C4 脚下」改成「包点外围约 10m 的警戒点」，几个 T 会沿外围铺开，而不是全队叠在包上</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.6.7 <small>高爆手雷重做 · Bot 投掷物 · C4 判定修复</small></h3>
           <ul>
             <li>修复高爆手雷「没有伤害」：改为以爆心为球心的 7.5m 球形范围，按躯干中心到爆心的 3D 距离平滑衰减，越靠近圆心伤害越高，边缘也至少 1 点伤害</li>
             <li>爆炸范围内对所有人一视同仁（敌人 / 队友 / 自己），不受「友军伤害」开关影响；旧版被该开关过滤、且平方衰减过陡，5m 外几乎不掉血</li>
@@ -620,7 +633,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次的第 7 次修订，故为 ver1.6.7。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次的第 8 次修订，故为 ver1.6.8。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -666,27 +679,27 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611152318"></script>
-<script src="js/util/rng.js?v=202611152318"></script>
-<script src="js/engine/glutil.js?v=202611152318"></script>
-<script src="js/engine/textures.js?v=202611152318"></script>
-<script src="js/engine/renderer.js?v=202611152318"></script>
-<script src="js/engine/nav.js?v=202611152318"></script>
-<script src="js/game/maps.js?v=202611152318"></script>
-<script src="js/game/weapons.js?v=202611152318"></script>
-<script src="js/game/mods.js?v=202611152318"></script>
-<script src="js/game/collision.js?v=202611152318"></script>
-<script src="js/game/entities.js?v=202611152318"></script>
-<script src="js/game/bots.js?v=202611152318"></script>
-<script src="js/game/grenades.js?v=202611152318"></script>
-<script src="js/game/match.js?v=202611152318"></script>
-<script src="js/game/buymenu.js?v=202611152318"></script>
-<script src="js/audio/audio.js?v=202611152318"></script>
-<script src="js/net/transport.js?v=202611152318"></script>
-<script src="js/net/room.js?v=202611152318"></script>
-<script src="js/ui/hud.js?v=202611152318"></script>
-<script src="js/ui/arsenal.js?v=202611152318"></script>
-<script src="js/ui/menu.js?v=202611152318"></script>
-<script src="js/main.js?v=202611152318"></script>
+<script src="js/util/math.js?v=202611160012"></script>
+<script src="js/util/rng.js?v=202611160012"></script>
+<script src="js/engine/glutil.js?v=202611160012"></script>
+<script src="js/engine/textures.js?v=202611160012"></script>
+<script src="js/engine/renderer.js?v=202611160012"></script>
+<script src="js/engine/nav.js?v=202611160012"></script>
+<script src="js/game/maps.js?v=202611160012"></script>
+<script src="js/game/weapons.js?v=202611160012"></script>
+<script src="js/game/mods.js?v=202611160012"></script>
+<script src="js/game/collision.js?v=202611160012"></script>
+<script src="js/game/entities.js?v=202611160012"></script>
+<script src="js/game/bots.js?v=202611160012"></script>
+<script src="js/game/grenades.js?v=202611160012"></script>
+<script src="js/game/match.js?v=202611160012"></script>
+<script src="js/game/buymenu.js?v=202611160012"></script>
+<script src="js/audio/audio.js?v=202611160012"></script>
+<script src="js/net/transport.js?v=202611160012"></script>
+<script src="js/net/room.js?v=202611160012"></script>
+<script src="js/ui/hud.js?v=202611160012"></script>
+<script src="js/ui/arsenal.js?v=202611160012"></script>
+<script src="js/ui/menu.js?v=202611160012"></script>
+<script src="js/main.js?v=202611160012"></script>
 </body>
 </html>

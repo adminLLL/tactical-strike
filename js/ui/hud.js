@@ -106,7 +106,9 @@
         this.killCardTimer -= dt;
         if (this.killCardTimer <= 0) this.hideKillCard();
       }
-      if (this.el.fps) this.el.fps.textContent = (fps | 0) + ' FPS';
+      // ⚠️ init() 里注册的是 'fps-meter'，不是 'fps' —— 旧写法读 this.el.fps
+      //    永远是 undefined，左上角帧数一直停在 "-- FPS" 从未刷新过。
+      if (this.el['fps-meter']) this.el['fps-meter'].textContent = (fps | 0) + ' FPS';
     },
 
     /** 团队竞技：阵亡后显示复活倒计时 */
