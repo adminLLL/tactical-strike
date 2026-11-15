@@ -1150,6 +1150,40 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     console.log('  主菜单截图: ' + OUT.replace('.png', '_menu.png'));
   }
 
+  // ---- 主界面右下角版本号 + 圈问号更新日志 ----
+  const verInfo = await evaluate(`JSON.stringify({
+    text: (document.getElementById('app-version')||{}).textContent,
+    fs: parseFloat(getComputedStyle(document.getElementById('app-version')).fontSize),
+    helpSize: (function(){ var b=document.querySelector('.ver-help'); if(!b) return 0; return Math.round(b.getBoundingClientRect().width); })(),
+    inMenu: !!(document.querySelector('.menu-version')||{}).closest && !!document.querySelector('.menu-version').closest('#screen-menu')
+  })`);
+  const vi = JSON.parse(verInfo || '{}');
+  chk('主菜单右下角显示 ver 版本号（' + vi.text + '）', /^ver\d+\.\d+\.\d+$/.test(vi.text || '') && vi.inMenu === true);
+  chk('版本号字号够小（' + vi.fs + 'px ≤13px）', vi.fs > 0 && vi.fs <= 13);
+  chk('圈问号与版本号尺寸相当（' + vi.helpSize + 'px ≤22px）', vi.helpSize > 0 && vi.helpSize <= 22);
+  await evaluate(`(function(){ var b=document.querySelector('.ver-help'); if(b) b.click(); return true; })()`);
+  await sleep(320);
+  const shotCL = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (shotCL.result && shotCL.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_changelog.png'), Buffer.from(shotCL.result.data, 'base64'));
+    console.log('  更新日志截图: ' + OUT.replace('.png', '_changelog.png'));
+  }
+  const cl = await evaluate(`JSON.stringify({
+    shown: !document.getElementById('screen-changelog').classList.contains('hidden'),
+    vers: document.querySelectorAll('#screen-changelog .cl-ver').length,
+    hasCur: /ver[0-9]+[.][0-9]+[.][0-9]+/.test((document.getElementById('cl-current-ver')||{}).textContent||''),
+    cur: (document.getElementById('cl-current-ver')||{}).textContent || '',
+    stat: (document.querySelector('.cl-count')||{}).textContent
+  })`);
+  const c = JSON.parse(cl || '{}');
+  chk('点圈问号能打开更新日志', c.shown === true);
+  chk('日志列出全部功能版本（' + c.vers + ' 段 ≥7）', c.vers >= 7);
+  chk('日志标注当前版本（' + c.cur + '）', c.hasCur === true);
+  chk('日志含提交统计（' + String(c.stat || '').slice(0, 24) + '）', /26\s*次提交/.test(c.stat || ''));
+  await evaluate(`(function(){ var b=document.querySelector('[data-act="changelog-back"]'); if(b) b.click(); return true; })()`);
+  await sleep(260);
+  chk('返回后回到主菜单', await evaluate(`!document.getElementById('screen-menu').classList.contains('hidden') && document.getElementById('screen-changelog').classList.contains('hidden')`));
+
   console.log('\n  控制台错误 ' + errors.length + ' 条');
   errors.slice(0, 4).forEach(e => console.log('   ! ' + String(e).slice(0, 500)));
 

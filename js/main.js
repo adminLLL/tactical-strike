@@ -461,7 +461,10 @@
 
       /* ---------- 左摇杆：8 向数字移动 ---------- */
       let stickId = null, sx = 0, sy = 0;
-      const STICK_R = 46;      // 摇杆可推动半径（px）
+      // 推动半径按底盘实际尺寸算：底盘放大后仍写死 46px 的话，
+      // 大摇杆推到底也只有一点点行程，手感会发「紧」。
+      const stickRadius = () => Math.max(46,
+        (stick ? stick.getBoundingClientRect().width : 100) * 0.40);
       const DEAD = 0.24;       // 死区，防止"手一抖就漂移"
 
       const stickMove = (ev) => {
@@ -473,13 +476,14 @@
           if (!t) return;
         } else t = ev;
 
+        const R = stickRadius();
         let dx = t.clientX - sx, dy = t.clientY - sy;
         const len = Math.hypot(dx, dy) || 1;
-        const k = Math.min(1, len / STICK_R);
+        const k = Math.min(1, len / R);
         const nx = (dx / len) * k, ny = (dy / len) * k;
         if (knob) {
-          knob.style.transform = 'translate(' + (nx * STICK_R).toFixed(1) + 'px,' +
-            (ny * STICK_R).toFixed(1) + 'px)';
+          knob.style.transform = 'translate(' + (nx * R).toFixed(1) + 'px,' +
+            (ny * R).toFixed(1) + 'px)';
         }
         // 屏幕上方 = 前进（clientY 向上递减）
         const f = Math.abs(ny) > DEAD ? (ny < 0 ? 1 : -1) : 0;
@@ -518,15 +522,58 @@
         stick.addEventListener('touchcancel', stickEnd, { passive: false });
       }
 
-      /* ---------- 右半屏拖动：转视角 ---------- */
+      /* ---------- 全屏空白区：第一下转视角，之后点击即射击 ----------
+       * 玩家反馈：不想为了开火专门去够右下角那颗按钮。
+       * 规则（每次进入对局 / 关闭购买菜单会重置一次）：
+       *   ① 第一次触摸空白区：只转视角，绝不开火（防刚开局误触走火）
+       *   ② 松开后进入「待击发」：下一次按下且没有明显拖动就开火，
+       *      按住持续射击、抬手停火；期间拖动照样能转视角（可边扫边微调）
+       *   ③ 明显的拖动永远判定为「只想转视角」，本次一发都不走火
+       * 右下角 #tb-fire 保留作备用（长按扫射 / 老习惯），两条路径不冲突。
+       */
+      this._blankArmed = false;      // 是否已完成「第一下视角触摸」
       let lookId = null, lx = 0, ly = 0, lookMoved = 0;
+      const TAP_SLOP = 12;           // 位移超过它就算拖动转视角
+      const TAP_DELAY = 90;          // 轻点判别窗口（ms）
+      let lookFire = false;          // 本次触摸是否已判定为开火
+      let lookTimer = null;          // 轻点判别计时器
+      let pendingShot = null;        // 极短轻点的「补一发」计时器
+      let lookStart = 0;
+
       if (look) {
+        /** 强制收掉空白区开火状态（退出对局 / 打开购买菜单时用） */
+        this._cancelBlankFire = () => {
+          if (lookTimer) { clearTimeout(lookTimer); lookTimer = null; }
+          if (pendingShot) { clearTimeout(pendingShot); pendingShot = null; }
+          if (lookFire) { lookFire = false; this.mouseDown = false; }
+          lookId = null;
+        };
+
         look.addEventListener('touchstart', (ev) => {
           if (lookId !== null) return;                 // 只跟第一根手指
           const t = ev.changedTouches[0];
           lookId = t.identifier; lx = t.clientX; ly = t.clientY; lookMoved = 0;
+          lookStart = (global.performance ? performance.now() : Date.now());
+          if (pendingShot) {
+            clearTimeout(pendingShot); pendingShot = null;
+            if (!lookFire) this.mouseDown = false;
+          }
+          if (lookTimer) { clearTimeout(lookTimer); lookTimer = null; }
+          lookFire = false;
           if (ev.cancelable) ev.preventDefault();
           unlockAudio();
+
+          const local = this.match && this.match.local;
+          const canShoot = this._blankArmed && this.state === 'playing' &&
+            !global.BUYMENU.open && local && local.alive;
+          if (!canShoot) return;
+          // 延迟 90ms 判别：期间手指有明显移动就当作「只想转视角」，一发都不走火
+          lookTimer = setTimeout(() => {
+            lookTimer = null;
+            if (lookId === null || lookMoved > TAP_SLOP) return;
+            lookFire = true;
+            this.mouseDown = true;
+          }, TAP_DELAY);
         }, { passive: false });
 
         look.addEventListener('touchmove', (ev) => {
@@ -539,6 +586,7 @@
           const dx = t.clientX - lx, dy = t.clientY - ly;
           lx = t.clientX; ly = t.clientY;
           lookMoved += Math.abs(dx) + Math.abs(dy);
+          if (lookMoved > TAP_SLOP && lookTimer) { clearTimeout(lookTimer); lookTimer = null; }
           this.mouseDX += dx * TOUCH_SENS_MUL;
           this.mouseDY += dy * TOUCH_SENS_MUL;
         }, { passive: false });
@@ -548,10 +596,27 @@
           for (let i = 0; i < ev.changedTouches.length; i++) {
             if (ev.changedTouches[i].identifier === lookId) { lookId = null; mine = true; }
           }
+          if (!mine) return;
+          const wasTap = lookMoved < TAP_SLOP;
+          // 判别窗口内就抬手的「极短轻点」也要打出一发：补 80ms 按住
+          const earlyTap = !!lookTimer && wasTap;
+          if (lookTimer) { clearTimeout(lookTimer); lookTimer = null; }
+          if (lookFire) {
+            this.mouseDown = false;
+          } else if (earlyTap) {
+            this.mouseDown = true;
+            pendingShot = setTimeout(() => {
+              pendingShot = null;
+              if (!lookFire) this.mouseDown = false;
+            }, 80);
+          }
+          lookFire = false;
+          // 第一下（视角）结束 → 之后的空白区点击即可开火
+          this._blankArmed = true;
           // 轻点（几乎没位移）且自己已阵亡 → 切换观战对象，对齐桌面端的点击行为
-          if (mine && lookMoved < 12) {
+          if (wasTap && this.state === 'playing') {
             const local = this.match && this.match.local;
-            if (local && !local.alive && this.state === 'playing') this.cycleSpectate(1);
+            if (local && !local.alive) this.cycleSpectate(1);
           }
         };
         look.addEventListener('touchend', lookEnd);
@@ -595,6 +660,11 @@
         this._touchShown = shown;
         this._touchEl.root.classList.toggle('on', shown);
         if (!shown) this.clearTouchKeys();
+        // 每次开局重新走「第一下只转视角」的防误触流程
+        if (shown && this._cancelBlankFire) {
+          this._cancelBlankFire();
+          this._blankArmed = false;
+        }
       }
       const active = shown && !global.BUYMENU.open;
       if (active !== this._touchActive) {
@@ -606,6 +676,8 @@
 
     /** 只清"虚拟按键写进去的那部分"状态，不影响物理键盘 */
     clearTouchKeys() {
+      // 空白区两段式开火可能有计时器/按住状态残留，一并收掉
+      if (this._cancelBlankFire) this._cancelBlankFire();
       const k = this.keys;
       k['KeyW'] = k['KeyA'] = k['KeyS'] = k['KeyD'] = false;
       k['ControlLeft'] = false;

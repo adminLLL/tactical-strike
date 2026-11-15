@@ -6,6 +6,7 @@
   'use strict';
 
   const M = {
+    version: '1.6.0',            // 主界面右下角 / 更新日志共用；升版本只改这里
     hooks: {},
     selectedMapId: MAPS[0].id,
     settings: {
@@ -22,6 +23,7 @@
         lobby: document.getElementById('screen-lobby'),
         settings: document.getElementById('screen-settings'),
         help: document.getElementById('screen-help'),
+        changelog: document.getElementById('screen-changelog'),
         pause: document.getElementById('screen-pause'),
         victory: document.getElementById('screen-victory'),
         loading: document.getElementById('screen-loading'),
@@ -63,11 +65,16 @@
       this.renderMapGrid();
       this.renderLobbyMapSelect();
       this.applySettingsToUI();
+      // 版本号与更新日志里的「当前版本」都从 M.version 取，避免两处写歪
+      const verEl = document.getElementById('app-version');
+      if (verEl) verEl.textContent = 'ver' + this.version;
+      const clCur = document.getElementById('cl-current-ver');
+      if (clCur) clCur.textContent = 'ver' + this.version;
     },
 
     /* ---------------- 屏幕切换 ---------------- */
     hideAll() {
-      for (const k of ['menu', 'lobby', 'settings', 'help', 'pause', 'loading', 'victory']) {
+      for (const k of ['menu', 'lobby', 'settings', 'help', 'changelog', 'pause', 'loading', 'victory']) {
         if (this.el[k]) this.el[k].classList.add('hidden');
       }
     },
@@ -79,6 +86,7 @@
     showLobby() { this.showScreen('lobby'); },
     showSettings() { this.showScreen('settings'); },
     showHelp() { this.showScreen('help'); },
+    showChangelog() { this.showScreen('changelog'); },
     showLoading() { this.showScreen('loading'); },
     hideLoading() { this.el.loading.classList.add('hidden'); },
     /** 打开武器仓库（from: 'menu' | 'lobby'） */
@@ -419,6 +427,8 @@
           case 'settings-back': this.showScreen(this._settingsFrom || 'menu'); break;
           case 'help': this.showHelp(); break;
           case 'help-back': this.showScreen(this._settingsFrom || 'menu'); break;
+          case 'changelog': this.showChangelog(); break;
+          case 'changelog-back': this.showMenu(); break;
           case 'fullscreen': this.toggleFullscreen(); break;
           case 'lobby-back': if (h.onLobbyBack) h.onLobbyBack(); else this.showMenu(); break;
           case 'open-settings': this._settingsFrom = 'lobby'; this.showSettings(); break;

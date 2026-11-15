@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611152017">
+<link rel="stylesheet" href="styles.css?v=202611152037">
 </head>
 <body>
 <div id="app">
@@ -84,7 +84,6 @@
       <div class="bp-track"><i id="bp-fill"></i></div>
       <div class="bp-hint" id="bp-hint"></div>
     </div>
-    <div id="bomb-drop-hint" class="hidden"></div>
     <div id="respawn-hint" class="hidden">阵亡 · <b id="respawn-sec">5</b> 秒后复活</div>
     <div id="spectate-info" class="hidden"></div>
     <!-- 狙击镜：圆形遮罩 + 中心十字准星（只用 CSS 画，零资源） -->
@@ -200,6 +199,11 @@
         <span class="dot">·</span>
         <span>提示：直接在浏览器打开本文件即可离线运行，无需网络</span>
       </div>
+    </div>
+    <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
+    <div class="menu-version">
+      <span id="app-version">ver1.6.0</span>
+      <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
 
@@ -473,9 +477,83 @@
         <div><b>Esc</b><span>暂停菜单</span></div>
         <div><b>F1</b><span>添加 / 移除 Bot（练习模式）</span></div>
         <div><b>设置</b><span>画质 / 分辨率 / 灵敏度 / 视野 / 音量 / 准星 / 友军伤害</span></div>
-        <div><b>手机</b><span>自动切到虚拟按键：左摇杆移动、右半屏拖动转视角、右下开火，其余按钮见屏幕</span></div>
+        <div><b>手机</b><span>左摇杆移动；空白处第一下拖动转视角，松开后再点（或按住）即射击；右下开火键仍可长按扫射</span></div>
       </div>
       <div class="help-actions"><button class="btn primary" data-act="help-back">返回</button></div>
+    </div>
+  </div>
+
+  <!-- ======================= 更新日志 ======================= -->
+  <div id="screen-changelog" class="screen overlay hidden">
+    <div class="help-inner cl-inner">
+      <h2>更新日志 <span class="cl-count">共 26 次提交 · 6 个功能版本 · 20 次修复与优化</span></h2>
+      <div class="cl-list">
+        <section class="cl-ver cur">
+          <h3><span id="cl-current-ver">ver1.6.0</span> <small>手机端操作改版 · 当前版本</small></h3>
+          <ul>
+            <li>手机虚拟按键整体放大约 20%，摇杆推动半径随底盘同步放大</li>
+            <li>屏幕空白处两段式操作：第一下拖动转视角，松开后再点即射击，不必够右下角开火键</li>
+            <li>C4 掉在地上不再弹提示框，位置只在雷达与世界标记里显示</li>
+            <li>主界面右下角新增版本号与更新日志入口</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.5.3 <small>感知与 HUD 修复</small></h3>
+          <ul>
+            <li>修雷达旋转方向与红点相反、观战时雷达切换到被观战队友视角</li>
+            <li>击杀信息卡移到画面右侧、半透明并去掉全屏黑罩；G 丢枪给出拒绝原因</li>
+            <li>收紧 Bot 感知：去掉决策级透视，开火前复核视线与连续可见时间</li>
+            <li>弹药容量改按改装后的实际值计算（扩容弹匣终于能补满 / 换满），补弹统一入口</li>
+            <li>静态资源统一打版本号，避免浏览器缓存旧 JS / CSS</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.5.0 <small>手机端支持</small></h3>
+          <ul>
+            <li>新增整套虚拟按键：左摇杆、拖动转视角、开火 / 换弹 / 跳 / 蹲 / 使用 / 购买 / 切枪</li>
+            <li>丢枪与拾取、尸体姿态、每回合补满弹药</li>
+            <li>按键尺寸改按屏高换算并做触屏 HUD 重排，修掉「按钮顶出屏幕」</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.4.0 <small>爆破完整流程</small></h3>
+          <ul>
+            <li>胜利结算画面、C4 安放 / 拆除全流程、随机出生点、换边手枪局</li>
+            <li>跨回合保留装备与护甲，修正 C4 安放后 T 方全灭的胜负判定</li>
+            <li>修正切出画面后游戏被浏览器 rAF 停掉的问题</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.3.0 <small>战斗手感</small></h3>
+          <ul>
+            <li>后坐力与命中反馈、狙击镜、弹痕、Tab 计分板、护甲机制</li>
+            <li>修一批问题：无法换弹 / 匕首无效 / 受击无提示 / 手雷与购买异常 / Bot 卡墙 / 透视 / C4</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.2.0 <small>武器仓库</small></h3>
+          <ul>
+            <li>6 位改装系统（枪口 / 枪管 / 握把 / 弹匣 / 瞄具 / 涂装）</li>
+            <li>被击杀时显示击杀者装备的击杀信息卡</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.1.0 <small>地图与模式</small></h3>
+          <ul>
+            <li>Ice World 新地图、团队竞技（TDM）模式、Bot 随机命名、房间人数 2~16</li>
+            <li>修正路点高度错位与导航诊断误报</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver0.1.0 <small>基线</small></h3>
+          <ul>
+            <li>离线网页版 CS 风格 FPS：WebGL2 渲染、地图碰撞、Bot、武器、房间与局域网接口</li>
+            <li>随后补齐交接文档、打包工具与后台浏览器自测</li>
+          </ul>
+        </section>
+      </div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次，故为 ver1.6.0。</div>
+      <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
 
@@ -520,27 +598,27 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611152017"></script>
-<script src="js/util/rng.js?v=202611152017"></script>
-<script src="js/engine/glutil.js?v=202611152017"></script>
-<script src="js/engine/textures.js?v=202611152017"></script>
-<script src="js/engine/renderer.js?v=202611152017"></script>
-<script src="js/engine/nav.js?v=202611152017"></script>
-<script src="js/game/maps.js?v=202611152017"></script>
-<script src="js/game/weapons.js?v=202611152017"></script>
-<script src="js/game/mods.js?v=202611152017"></script>
-<script src="js/game/collision.js?v=202611152017"></script>
-<script src="js/game/entities.js?v=202611152017"></script>
-<script src="js/game/bots.js?v=202611152017"></script>
-<script src="js/game/grenades.js?v=202611152017"></script>
-<script src="js/game/match.js?v=202611152017"></script>
-<script src="js/game/buymenu.js?v=202611152017"></script>
-<script src="js/audio/audio.js?v=202611152017"></script>
-<script src="js/net/transport.js?v=202611152017"></script>
-<script src="js/net/room.js?v=202611152017"></script>
-<script src="js/ui/hud.js?v=202611152017"></script>
-<script src="js/ui/arsenal.js?v=202611152017"></script>
-<script src="js/ui/menu.js?v=202611152017"></script>
-<script src="js/main.js?v=202611152017"></script>
+<script src="js/util/math.js?v=202611152037"></script>
+<script src="js/util/rng.js?v=202611152037"></script>
+<script src="js/engine/glutil.js?v=202611152037"></script>
+<script src="js/engine/textures.js?v=202611152037"></script>
+<script src="js/engine/renderer.js?v=202611152037"></script>
+<script src="js/engine/nav.js?v=202611152037"></script>
+<script src="js/game/maps.js?v=202611152037"></script>
+<script src="js/game/weapons.js?v=202611152037"></script>
+<script src="js/game/mods.js?v=202611152037"></script>
+<script src="js/game/collision.js?v=202611152037"></script>
+<script src="js/game/entities.js?v=202611152037"></script>
+<script src="js/game/bots.js?v=202611152037"></script>
+<script src="js/game/grenades.js?v=202611152037"></script>
+<script src="js/game/match.js?v=202611152037"></script>
+<script src="js/game/buymenu.js?v=202611152037"></script>
+<script src="js/audio/audio.js?v=202611152037"></script>
+<script src="js/net/transport.js?v=202611152037"></script>
+<script src="js/net/room.js?v=202611152037"></script>
+<script src="js/ui/hud.js?v=202611152037"></script>
+<script src="js/ui/arsenal.js?v=202611152037"></script>
+<script src="js/ui/menu.js?v=202611152037"></script>
+<script src="js/main.js?v=202611152037"></script>
 </body>
 </html>

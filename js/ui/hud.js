@@ -36,7 +36,7 @@
         'scope-overlay', 'scoreboard', 'sb-map', 'sb-mode', 'sb-t', 'sb-ct',
         'sb-t-body', 'sb-ct-body', 'sb-t-count', 'sb-ct-count',
         'tm-t', 'tm-ct', 'myt-t', 'myt-ct',
-        'bomb-progress', 'bp-label', 'bp-fill', 'bp-hint', 'bomb-drop-hint'];
+        'bomb-progress', 'bp-label', 'bp-fill', 'bp-hint'];
       for (const id of ids) this.el[id] = document.getElementById(id);
       this.ctx = this.el.radar.getContext('2d');
       this.dpr = Math.min(global.devicePixelRatio || 1, 2);
@@ -105,7 +105,6 @@
       const fill = this.el['bp-fill'];
       const label = this.el['bp-label'];
       const hint = this.el['bp-hint'];
-      const dropHint = this.el['bomb-drop-hint'];
       const PLANT = (global.Match && Match.PLANT_TIME) || 3.2;
       let show = false, pct = 0, text = '', extra = '';
 
@@ -140,17 +139,8 @@
         if (label) label.textContent = text;
         if (hint) hint.textContent = extra;
       }
-
-      if (dropHint) {
-        const dropped = !!(match && match.mode !== 'tdm' &&
-          match.bomb.dropped && !match.bomb.planted && match.bomb.pos);
-        dropHint.classList.toggle('hidden', !dropped);
-        if (dropped) {
-          dropHint.textContent = (local && local.team === 'T')
-            ? 'C4 掉在地上 · 走过去自动拾取'
-            : 'C4 掉在地上';
-        }
-      }
+      // 掉在地上的 C4 不再弹文字提示框：雷达上有脉动菱形、场景里有红光，
+      // 足够了 —— 中间再来一块提示只会挡准星。
     },
 
     /* ---------------- Tab 计分板 ---------------- */

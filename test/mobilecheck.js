@@ -251,6 +251,56 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   console.log('视口 ' + VW + 'x' + VH + ' (inner ' + (layout && layout.vw) + 'x' + (layout && layout.vh) + ')');
   console.log('触屏 UI 已启用: ' + (layout && layout.touchOn));
   const bad = [];
+
+  // ---- 空白区两段式射击：第一下只转视角，松开后再点即开火 ----
+  // 用合成 TouchEvent 走完整 touchstart/touchmove/touchend 链路，
+  // 断言 App.mouseDown（readInput 会把它变成持续开火意图）。
+  await evaluate(`(function(){
+    if (globalThis.BUYMENU && BUYMENU.open && App.closeBuyMenu) App.closeBuyMenu();
+    var m = App.match;
+    if (m && m.local) { m.local.alive = true; m.local.health = 100; }
+    if (App._cancelBlankFire) App._cancelBlankFire();
+    App._blankArmed = false; App.mouseDown = false;
+    return true;
+  })()`);
+  await sleep(350);
+  const sendTouch = (type, id, x, y) => evaluate(`(function(){
+    var el = document.getElementById('touch-look');
+    var t = new Touch({ identifier: ${id}, target: el, clientX: ${x}, clientY: ${y} });
+    var end = '${type}' === 'touchend';
+    el.dispatchEvent(new TouchEvent('${type}', {
+      touches: end ? [] : [t], targetTouches: end ? [] : [t],
+      changedTouches: [t], bubbles: true, cancelable: true }));
+    return App.mouseDown;
+  })()`);
+  const fireState = () => evaluate('App.mouseDown === true');
+
+  // ① 第一下：只转视角，绝不开火
+  await sendTouch('touchstart', 21, 430, 150);
+  await sleep(220);
+  const firstDown = await fireState();
+  await sendTouch('touchend', 21, 430, 150);
+  await sleep(70);
+  // ② 松开后再点：应当击发
+  await sendTouch('touchstart', 22, 430, 150);
+  await sleep(220);
+  const secondDown = await fireState();
+  await sendTouch('touchend', 22, 430, 150);
+  await sleep(70);
+  // ③ 明显拖动：判定为只想转视角，本次不开火
+  await sendTouch('touchstart', 23, 430, 150);
+  await sendTouch('touchmove', 23, 500, 185);
+  await sleep(220);
+  const dragDown = await fireState();
+  await sendTouch('touchend', 23, 500, 185);
+  await evaluate('App.mouseDown = false; if (App._cancelBlankFire) App._cancelBlankFire();');
+
+  const tapOK = firstDown === false && secondDown === true && dragDown === false;
+  console.log('\n--- 空白区两段式射击 ---');
+  console.log('  第一下（视角）不开火: ' + (firstDown === false ? '✓' : '✗ 走火'));
+  console.log('  松开后再点击开火    : ' + (secondDown === true ? '✓' : '✗ 没开火'));
+  console.log('  拖动转视角不开火    : ' + (dragDown === false ? '✓' : '✗ 走火'));
+  if (!tapOK) bad.push('blank-tap-fire');
   if (layout && layout.items) {
     console.log('\n--- 虚拟按键 ---');
     layout.items.forEach(it => {

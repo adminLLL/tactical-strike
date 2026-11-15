@@ -84,6 +84,48 @@ button, input, select { font-family: inherit; color: inherit; }
 .menu-foot { margin-top: 22px; text-align: center; color: #6f7a8a; font-size: 12px; display: flex; gap: 8px; justify-content: center; }
 .menu-foot .dot { opacity: .4; }
 
+/* 主界面右下角：小字号版本号 + 同尺寸「圈？」 */
+.menu-version {
+  position: absolute; right: 18px; bottom: 14px; z-index: 2;
+  display: flex; align-items: center; gap: 8px;
+  color: #6f7a8a; font-size: 12px; letter-spacing: .08em;
+  font-family: Consolas, "SFMono-Regular", monospace;
+}
+.ver-help {
+  width: 1.55em; height: 1.55em; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1px solid rgba(160,178,198,.55);
+  background: rgba(255,255,255,.03); color: #93a3b0;
+  font: inherit; font-size: 12px; line-height: 1; cursor: pointer;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.ver-help:hover, .ver-help:active {
+  color: #f0a04a; border-color: #f0a04a; background: rgba(240,160,74,.12);
+}
+
+/* 更新日志面板（复用 help-inner 的外壳） */
+.cl-inner { width: min(760px, 94vw); }
+.cl-inner h2 { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+.cl-count { font-size: 11px; font-weight: 400; color: #7f8e9b; letter-spacing: .02em; }
+.cl-list {
+  display: grid; gap: 15px; max-height: 60vh; overflow-y: auto; padding-right: 10px;
+  scrollbar-width: thin; scrollbar-color: rgba(240,160,74,.38) transparent;
+}
+.cl-list::-webkit-scrollbar { width: 6px; }
+.cl-list::-webkit-scrollbar-thumb { background: rgba(240,160,74,.38); border-radius: 3px; }
+.cl-ver { border-left: 2px solid rgba(240,160,74,.42); padding-left: 14px; }
+.cl-ver.cur { border-left-color: #f0a04a; }
+.cl-ver h3 {
+  font-size: 13px; color: #dbe7ee; letter-spacing: .06em; margin-bottom: 6px;
+  font-family: Consolas, "SFMono-Regular", monospace; font-weight: 500;
+}
+.cl-ver.cur h3 { color: #f0a04a; }
+.cl-ver h3 small { font-size: 11px; color: #7f8e9b; font-weight: 400; margin-left: 10px; letter-spacing: 0; }
+.cl-ver ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+.cl-ver li { position: relative; padding-left: 13px; font-size: 12px; color: #aab4c2; line-height: 1.6; }
+.cl-ver li::before { content: '·'; position: absolute; left: 2px; color: #f0a04a; }
+.cl-note { margin-top: 16px; font-size: 11px; line-height: 1.7; color: #6b7b88; }
+
 /* ===================== 房间（CF 风格） ===================== */
 .menu-cols-room { grid-template-columns: .85fr 1.35fr .8fr; }
 .menu-note { margin-top: 10px; font-size: 11px; color: #6f7a8a; }
@@ -388,13 +430,6 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
   margin-top: 6px; font-size: 11px; color: #9aa6b4; letter-spacing: .06em;
   text-shadow: 0 2px 6px rgba(0,0,0,.9);
 }
-#bomb-drop-hint {
-  position: absolute; left: 50%; bottom: 176px; transform: translateX(-50%);
-  padding: 4px 14px; border-radius: 5px; font-size: 12px; letter-spacing: .08em;
-  background: rgba(10,14,20,.74); border: 1px solid rgba(240,160,74,.45);
-  color: #ffc078; white-space: nowrap; pointer-events: none;
-}
-
 #respawn-hint { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); font-size: 14px; color: #d8b4b4; text-shadow: 0 2px 8px #000; letter-spacing: .08em; }
 #respawn-hint b { color: #ff7a7a; font-size: 19px; font-weight: 500; }
 
@@ -827,13 +862,14 @@ body.touch-mode .kc-sil { display: none; }
    游戏逻辑本身完全不感知触摸（见 js/main.js 的 initTouch） */
 #touch-ui {
   /* 所有尺寸按「屏高」换算：横屏手机高度只有 320~430px，
-     固定 px 会直接把按钮顶出屏幕。要整体放大/缩小只改这几行。 */
-  --tb-pad: clamp(7px, 1.8vh, 14px);        /* 距屏幕边缘 */
-  --tb-gap: clamp(4px, 1.2vh, 9px);         /* 按键间距 */
-  --tb-btn: clamp(36px, 10.5vh, 52px);      /* 常规按钮直径（≈拇指最小可点尺寸） */
-  --tb-fire: clamp(58px, 18vh, 90px);       /* 开火键 */
-  --tb-stick: clamp(76px, 23vh, 116px);     /* 摇杆底盘 */
-  --tb-top: clamp(32px, 8.4vh, 44px);       /* 顶部小按钮 */
+     固定 px 会直接把按钮顶出屏幕。要整体放大/缩小只改这几行。
+     2026-11-15 按玩家反馈整体放大约 20%（原 36/58/76 → 44/68/94 起步）。 */
+  --tb-pad: clamp(9px, 2.2vh, 17px);        /* 距屏幕边缘 */
+  --tb-gap: clamp(5px, 1.5vh, 11px);        /* 按键间距 */
+  --tb-btn: clamp(44px, 13vh, 64px);        /* 常规按钮直径（≈拇指最小可点尺寸） */
+  --tb-fire: clamp(68px, 20vh, 100px);      /* 开火键 */
+  --tb-stick: clamp(94px, 27vh, 134px);     /* 摇杆底盘 */
+  --tb-top: clamp(38px, 9.6vh, 52px);       /* 顶部小按钮 */
 
   /* fixed 而不是 absolute：#touch-ui 的父级是 body，
      absolute 会以整个文档为基准，页面稍长就会 anchor 到屏幕外 */
@@ -993,7 +1029,6 @@ body.touch-mode #freeze-hint {
   background: rgba(10,14,20,.62); border: 1px solid rgba(240,160,74,.28);
 }
 body.touch-mode #bomb-progress { bottom: 92px; width: 56vw; }
-body.touch-mode #bomb-drop-hint { bottom: 136px; font-size: 11px; }
 body.touch-mode #respawn-hint { top: 38%; font-size: 12px; }
 body.touch-mode #fps-meter { display: none; }
 
@@ -1042,6 +1077,8 @@ body.touch-mode .buy-close { padding: 6px 12px; }
   .help-grid { grid-template-columns: 1fr; }
   .vic-inner { padding: 16px; }
   .settings-inner, .help-inner { width: 96vw; max-height: 92vh; overflow-y: auto; }
+  .menu-version { right: 10px; bottom: 8px; }
+  .cl-list { max-height: 52vh; }
   .modal-inner { width: 92vw; }
 }
 

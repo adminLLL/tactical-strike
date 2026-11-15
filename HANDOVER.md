@@ -941,6 +941,25 @@ npm run pack
     而 `endRound()` 是按 `this.entities` 遍历的 —— 两套遍历口径不一致。
     写测试时要么保持名单一致，要么新建一场干净的比赛来测。
 
+71. **触屏「空白处点击即射击」要延迟判别，不能按下就开火**：`touchstart` 时还不知道
+    玩家是要轻点还是拖动转视角，立刻置 `mouseDown` 会走火。现在延迟 90ms：期间位移
+    >12px 就判为「只想转视角」并取消开火；否则置 `mouseDown=true`（按住连发，
+    之后拖动仍能转视角）。反过来说，<90ms 就抬手的极短轻点 `readInput` 一帧都采不到，
+    必须补 80ms 的按住才打得出一发。进入对局 / 退出 / 开购买菜单时统一走
+    `_cancelBlankFire()` 收掉计时器与按住状态，并重置 `_blankArmed`。
+
+72. **写在 `evaluate()` 模板字符串里的正则会被 Node 先吃掉反斜杠**：
+    `/ver\d+\.\d+\.\d+/` 传进浏览器会变成 `/verd+.d+.d+/`，断言恒假且不报错。
+    要么写 `[0-9]` / `[.]`，要么把文本取回 Node 端再判。这次就踩了这个坑。
+
+73. **版本号要单点维护**：`js/ui/menu.js` 的 `M.version` 在 `init()` 里同时写
+    `#app-version` 和日志面板的 `#cl-current-ver`。新增一个 `screen` 时记得把它加进
+    `Menu.hideAll()` 的名单，否则返回主菜单时那个面板关不掉。
+
+74. **C4 掉落提示框是三处联动**：`index.html` 的 `#bomb-drop-hint`、`styles.css` 的
+    两条规则（含 `body.touch-mode` 那条）、`hud.js` 里 `this.el` 的 id 列表与
+    `updateBomb` 分支，漏一处就会留下 undefined 引用。位置改由雷达 + 世界标记显示。
+
 ---
 
 ## 9. 版本控制状态
