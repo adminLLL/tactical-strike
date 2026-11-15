@@ -30,12 +30,20 @@ function classList() {
   };
 }
 function makeEl(id) {
-  return {
-    id, textContent: '', innerHTML: '', style: {},
+  const el = {
+    id, textContent: '', style: {},
     classList: classList(), parentElement: { classList: classList() },
     querySelector: () => null,
     getContext: () => ({ scale() { } })
   };
+  let html = '';
+  // 真实 DOM 里 innerHTML 会同步影响 textContent，假 DOM 也照做，
+  // 否则装备栏改成 chip 后 textContent 断言会读到空串
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return html; },
+    set(v) { html = String(v); el.textContent = html.replace(/<[^>]*>/g, ''); }
+  });
+  return el;
 }
 const els = {};
 const document = {
@@ -178,6 +186,39 @@ check('低弹药时 #ammo 带 low 类（旧代码漏注册该元素）', els.amm
 setup(mate, { hp: 100, ap: 100, helm: false, money: 0, bomb: false, he: 0, flash: 0, gun: 'ak47', ammo: 30, reserve: 90 });
 HUD.update(0.016, match, local, 60, mate);
 check('弹药充足时 low 类被清掉', !els.ammo.classList.contains('low'));
+
+/* ---------- 8) 装备栏：C4 / 拆弹器小图标 ---------- */
+local.alive = true;
+local.hasBomb = true; local.hasDefuse = true;
+HUD.update(0.016, match, local, 60, local);
+const eqHtml = els['equip-val'].innerHTML;
+const bombChip = eqHtml.slice(eqHtml.indexOf('eq-bomb'), eqHtml.indexOf('eq-bomb') + 600);
+check('携带 C4 时显示炸药包 SVG 小图标',
+  eqHtml.indexOf('eq-bomb') >= 0 && eqHtml.indexOf('<svg') >= 0);
+check('C4 chip 里图标排在字样前面（配合 CSS 竖排 = 图标在上方）',
+  bombChip.indexOf('<i class="eq-ico">') >= 0 &&
+  bombChip.indexOf('<i class="eq-ico">') < bombChip.indexOf('<span>C4</span>'));
+check('带拆弹器时显示小钳子 SVG 图标',
+  eqHtml.indexOf('eq-defuse') >= 0 && eqHtml.indexOf('拆弹器') >= 0);
+const css = fs.readFileSync(path.resolve(__dirname, '..', 'styles.css'), 'utf8');
+check('装备 chip 用 flex-direction: column 竖排',
+  /#bottom-left \.eq-item \{[^}]*flex-direction: column/.test(css));
+local.hasBomb = false; local.hasDefuse = false;
+HUD.update(0.016, match, local, 60, local);
+check('丢掉 C4 / 拆弹器后图标随之消失',
+  els['equip-val'].innerHTML.indexOf('eq-bomb') < 0 &&
+  els['equip-val'].innerHTML.indexOf('eq-defuse') < 0);
+
+/* ---------- 9) C4 俯视视角：伪 viewer 只给雷达用 ---------- */
+match.mode = 'bomb';
+const bombViewer = { pos: [12, 0.2, -8], yaw: 0, team: 'T', name: 'C4', eyePos: () => [12, 1.8, -8] };
+local.alive = false; local.health = 0;
+HUD.update(0.016, match, local, 60, bombViewer, true);
+check('C4 俯视时两角回落到本地玩家，不把伪 viewer 当观战对象',
+  HUD.statsOwner === local && txt('hp-val') === '0' && hidden('stat-owner'));
+check('C4 俯视显示专属提示文案',
+  els['spectate-info'].innerHTML.indexOf('C4 俯视视角') >= 0);
+match.mode = 'tdm'; local.alive = true;
 
 console.log('\n' + (fail === 0 ? '全部通过 ✅' : fail + ' 项失败 ❌'));
 process.exit(fail === 0 ? 0 : 1);

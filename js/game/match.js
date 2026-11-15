@@ -644,6 +644,9 @@
           // 手里只有刀时，远处不许"挥空气"
           e.wish.fire = false;
         }
+        // 手上是 C4 时左键只用于安放，别再走一次开火分支
+        // （Entity.canFire 本来也拒绝 bomb，这里提前掐掉更干净）
+        if (e.wish.fire && w && w.cls === 'bomb') e.wish.fire = false;
         if (e.wish.fire && w && w.cls === 'grenade') {
           // 手雷槽位：鼠标左键直接当投掷（不用非得记住 G 键）
           e.wish.throwGrenade = true;
@@ -668,13 +671,19 @@
       }
       // 投掷物
       this.updateThrowables(e, dt);
-      // 炸弹交互（按住 E 才有进度；松手立刻作废，不能靠"停手"保住进度）
-      if (e.alive && e.wish.use) {
-        this.updateBombInteraction(e, dt);
-      } else {
-        if (this.bomb.defuser === e) { this.bomb.defuser = null; this.bomb.defuseProgress = 0; }
-        if (this.bomb.planter === e) { this.bomb.planter = null; this.bomb.plantProgress = 0; }
-        e.plantingT = 0;
+      // 炸弹交互：T 安放跟「按住左键」、CT 拆弹跟「按住 E」，两者独立。
+      // Bot 没有鼠标，AI 的 wish.use 同时表示安放 / 拆弹意图，保持它原来的行为。
+      const plantHeld = e.alive && (e.wish.plant || (e.isBot && e.wish.use));
+      const defuseHeld = e.alive && e.wish.use;
+      // 松手立刻作废，不能靠「停手」保住进度（两种意图分别清各自的进度）
+      if (!defuseHeld && this.bomb.defuser === e) {
+        this.bomb.defuser = null; this.bomb.defuseProgress = 0;
+      }
+      if (!plantHeld && this.bomb.planter === e) {
+        this.bomb.planter = null; this.bomb.plantProgress = 0; e.plantingT = 0;
+      }
+      if (plantHeld || defuseHeld) {
+        this.updateBombInteraction(e, dt, { plant: plantHeld, defuse: defuseHeld });
       }
     }
 
@@ -719,7 +728,8 @@
     e.wish.crouch = frozen ? false : input.crouch;
     e.wish.walk = frozen ? false : input.walk;
     e.wish.fire = frozen ? false : input.fire;
-    e.wish.use = frozen ? false : input.use;
+    e.wish.use = frozen ? false : input.use;          // CT 拆弹（E）
+    e.wish.plant = frozen ? false : !!input.plant;    // T 安放（鼠标左键）
     e.firePressed = frozen ? false : !!input.firePressed;
     // 视角始终允许转动（CS 的 freeze time 可以转头观察）
     e.yaw = input.yaw; e.pitch = input.pitch;
@@ -1057,10 +1067,16 @@
   };
 
   /* ---------------- 炸弹 ---------------- */
-  Match.prototype.updateBombInteraction = function (e, dt) {
+  /**
+   * intents 可选：{ plant, defuse }。不传时回落到 e.wish.use ——
+   * 兼容 Bot 仿真和直接调用本函数的诊断脚本（它们没有鼠标左键）。
+   */
+  Match.prototype.updateBombInteraction = function (e, dt, intents) {
     if (this.mode === 'tdm') return;   // 团队竞技没有炸弹
-    // 安放：必须把 C4「拿在手上」（武器槽 7）站进包点后按住 E
-    if (e.team === 'T' && e.hasBomb) {
+    const plantHeld = intents ? !!intents.plant : !!e.wish.use;
+    const defuseHeld = intents ? !!intents.defuse : !!e.wish.use;
+    // 安放：必须把 C4「拿在手上」（武器槽 7）站进包点后按住左键
+    if (plantHeld && e.team === 'T' && e.hasBomb) {
       const site = this.siteAt(e.pos);
       const holding = e.slot === 7;
       if (site && e.onGround && holding) {
@@ -1084,7 +1100,7 @@
       }
     }
     // 拆除：CT 靠近 C4 按住 E，带拆弹器进度条走得更快
-    if (this.bomb.planted && e.team === 'CT' && !this.bomb.exploded) {
+    if (defuseHeld && this.bomb.planted && e.team === 'CT' && !this.bomb.exploded) {
       const d = M.v3dist(e.pos, this.bomb.pos);
       if (d < 1.7 && e.onGround) {
         // ⚠️ 拆弹所有权必须唯一。

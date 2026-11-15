@@ -199,7 +199,7 @@ warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合
 | CT | 消灭全部 T / 拆除 C4 / 时间耗尽且炸弹未安放 |
 
 ### 3.3 C4 流程
-- 安放 3.2s（按 E，需站在包点半径内）→ 40s 引爆倒计时（滴答加速音效）
+- 安放 3.2s（按住鼠标左键 / 手机开火键，需站在包点半径内且 C4 拿在手上）→ 40s 引爆倒计时（滴答加速音效）
 - 拆除 10s（有拆弹器 5s）
 - 引爆：`Match.explodeBomb()` —— **13 米内一律炸死**（敌方记安放者人头，自家算自杀），**不受友伤开关影响**
 
@@ -316,7 +316,7 @@ warmup ──startMatch()──► freeze(15s 购买) ──► live(115s 回合
 |---|---|---|
 | 发炸弹 | `nextRound()` | 随机一名 T，避开上一回合的携带者 |
 | 掏出 | `App.selectSlot(7)` | 没有 C4 时按 7 只弹提示 |
-| 安放 | `Match.updateBombInteraction()` | **要求 `e.slot === 7`**，站在包点按住 E，3.2 秒 |
+| 安放 | `Match.updateBombInteraction()` | **要求 `e.slot === 7`**，站在包点按住左键（`e.wish.plant`），3.2 秒；Bot 走 `e.wish.use` |
 | 安放动画 | `Entity._vmPose()` 里读 `plantingT` | 0→1 的进度驱动第一人称下压 |
 | 模型落点 | 同上 | 完成瞬间把 C4 生成在**脚下**（`bomb.pos`） |
 | 掉落 | `Match.onKill()` | 携带者阵亡 → `bomb.dropped = true` + 记下坐标 |
@@ -482,6 +482,7 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | `node test/waypoint-diag.js` | 197 个路点全量高度审计 + Bot 行走仿真 | 「高度问题 0 个 / 实际走不到 0 个」 |
 | `node test/botdiag.js` | Bot 行为质量与模拟性能 | 每图有击杀、回合推进 |
 | `node test/spectate-hud-diag.js` | 观战 HUD：两角数值 / 归属标签是否跟随视角拥有者 | 「全部通过 ✅」 |
+| `node test/plant-input-diag.js` | 安放左键 / 拆弹 E：意图分离、松手中断、Bot 兼容 | 「全部通过 ✅」 |
 | `node test/radar-diag.js` / `node test/pickup-diag.js` | 雷达旋转一致性 / 地上枪状态保真 | 「全部通过 ✅」 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
@@ -827,7 +828,8 @@ npm run pack
     ⚠️ 两处配套：
       ① 经济：炸弹安放后 T 以任何方式获胜都是 $3500（含"全歼 CT"），
          CT 输掉也补偿 $1900 —— 不能只按 reason 文本正则匹配
-      ② 观战：己方全灭时 `spectateMates` 必须回退到**敌方**，
+      ② 观战：己方全灭且**炸弹已安放（T 方）**时改走 `isBombCam()` 的 C4 俯视；
+         其余情况 `spectateMates` 仍回退到**敌方**，
          否则掉进"自由视角"且 `spec.pos` 可能还在地图原点，玩家会以为游戏卡死
     排查坑：诊断脚本里**不要手动给 Bot 设坐标**——
     随便挑的坐标很可能悬空，`onGround=false` 会让拆弹判定永远不通过。
@@ -994,6 +996,28 @@ npm run pack
     先检查它有没有进 `init()` 的 ids。
     测试：`test/spectate-hud-diag.js`（含去掉 viewer 的反向验证）、`browsercheck.js` 真机断言、
     `mobilecheck.js` 手机横屏标签不越界。
+
+79. **安放和拆弹别共用一个 `wish.use`**：把 T 安放从 `E` 改到左键时，
+    若只是简单地把「E 的映射」换成左键，CT 拆弹也会跟着变成左键（需求是仍用 E）。
+    现在 `input.plant`（左键 / 手机开火键）与 `input.use`（E / 手机「使用」）
+    分别写进 `e.wish.plant` / `e.wish.use`；`Match.update` 里各自判持有、各自清进度，
+    松开左键只清 `plantProgress`，不会把别人正在拆的进度抹掉。
+    ⚠️ Bot 没有鼠标：AI 的 `wish.use` 既表示安放也表示拆弹，所以
+    `plantHeld = e.wish.plant || (e.isBot && e.wish.use)`；
+    `updateBombInteraction(e, dt, intents)` **不传 intents 时必须回落到 `e.wish.use`**，
+    否则 `test/smoke.js` 里直接调用本函数的炸弹流程（设置 `t.wish.use = true`）全挂。
+    另外手持 C4 时左键要提前掐掉开火分支（`w.cls === 'bomb'`），别再空跑一次 `fire()`。
+    测试：`test/plant-input-diag.js`、`browsercheck.js` 的安放 / 拆弹真机用例。
+
+80. **C4 俯视别把伪 viewer 喂给两角 HUD**：为了让雷达以炸弹为圆心，
+    `bombCam` 时传给 `HUD.update` 的 viewer 只有 `pos/yaw/team/eyePos`，
+    **没有 `health` / `weapon()`**。若 `updateStats` 照常拿它当观战对象，
+    左下角会显示 NaN、右下角直接抛异常。所以 `HUD.update` 加第 6 参数 `bombCam`：
+    为真时两角回落到 local、观战标签隐藏、`updateSpectate` 换成专属文案；
+    `App.spectateMates()` 同时返回 []（俯视时左右键不切人）。
+    旧用例「T 全灭应回退观战敌方」的期望也要跟着改成「切 C4 俯视」。
+    ⚠️ 装备栏改成 `innerHTML` 的 chip 后，无头测试里手写的 DOM 桩必须让
+    `innerHTML` 同步 `textContent`，否则旧的 textContent 断言永远读到空串。
 
 ---
 

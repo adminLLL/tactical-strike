@@ -345,7 +345,13 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 #bottom-left .armor { color: #8fd6a6; }
 #bottom-left .money { color: #8fd6a6; }
 #bottom-left .helm { color: #8fd6a6; font-size: 12px; }
-#bottom-left .equip { font-size: 11px; font-weight: 500; color: #b6c0cd; letter-spacing: .05em; }
+#bottom-left .equip { display: flex; align-items: flex-end; gap: 9px; font-size: 11px; font-weight: 500; color: #b6c0cd; letter-spacing: .05em; }
+/* 装备 chip：小图标压在字样上方（C4 炸药包 / 拆弹钳），无图标项留空位保持基线一致 */
+#bottom-left .eq-item { display: inline-flex; flex-direction: column; align-items: center; gap: 2px; line-height: 1; white-space: nowrap; }
+#bottom-left .eq-ico { display: block; width: 15px; height: 15px; }
+#bottom-left .eq-ico svg { display: block; width: 100%; height: 100%; }
+#bottom-left .eq-bomb > span { color: #ffb066; }
+#bottom-left .eq-defuse > span { color: #8fc7f5; }
 
 /* 观战时左下 / 右下两块 HUD 的归属标签：悬在数值上方，不占布局也不挡视野 */
 .hud-owner {
@@ -1035,7 +1041,8 @@ body.touch-mode #bottom-left {
   font-size: 13px; gap: 9px; padding-right: 7px;
 }
 body.touch-mode #bottom-left .ico { font-size: 11px; }
-body.touch-mode #bottom-left .equip { font-size: 9px; }
+body.touch-mode #bottom-left .equip { font-size: 9px; gap: 6px; }
+body.touch-mode #bottom-left .eq-ico { width: 12px; height: 12px; }
 body.touch-mode #bottom-right {
   left: 50%; right: auto; bottom: 3px; text-align: left; padding-left: 7px;
 }

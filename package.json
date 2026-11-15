@@ -16,6 +16,7 @@
     "test:radar": "node test/radar-diag.js",
     "test:pickup": "node test/pickup-diag.js",
     "test:spectate": "node test/spectate-hud-diag.js",
+    "test:plant": "node test/plant-input-diag.js",
     "stamp": "node tools/stamp.js",
     "test:net": "node test/wstest.js 8787",
     "test:browser": "node test/browsercheck.js http://127.0.0.1:8787/",
@@ -23,7 +24,7 @@
     "test:browser:watch": "python tools/cursor-guard.py watch 300 node test/browsercheck.js http://127.0.0.1:8787/",
     "pack": "node tools/pack.js",
     "pack:zip": "node tools/pack.js --out ../dist/tactical-strike.zip",
-    "test:all": "node test/smoke.js && node test/navdiag.js && node test/waypoint-diag.js && node test/botdiag.js && node test/botvision-diag.js && node test/botaware-diag.js && node test/pickup-diag.js && node test/radar-diag.js && node test/spectate-hud-diag.js && node test/matchaudit.js 90",
+    "test:all": "node test/smoke.js && node test/navdiag.js && node test/waypoint-diag.js && node test/botdiag.js && node test/botvision-diag.js && node test/botaware-diag.js && node test/pickup-diag.js && node test/radar-diag.js && node test/spectate-hud-diag.js && node test/plant-input-diag.js && node test/matchaudit.js 90",
     "lint": "node tools/syntax-check.js",
     "demo": "node tools/gen-arsenal-demo.js"
   },

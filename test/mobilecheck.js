@@ -412,6 +412,39 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     }
   }
 
+  // ---- 手机横屏装备图标：C4 / 拆弹器小图标不能顶出屏幕 ----
+  const eqFit = await evaluate(`(function(){
+    var e = App.match && App.match.local;
+    if (!e) return JSON.stringify({skip: true});
+    var s = {b: e.hasBomb, d: e.hasDefuse};
+    e.hasBomb = true; e.hasDefuse = true;
+    HUD.updateStats(App.match, e, e);
+    var box = document.getElementById('bottom-left').getBoundingClientRect();
+    var chips = [].slice.call(document.querySelectorAll('#equip-val .eq-item'));
+    var out = {vw: innerWidth, vh: innerHeight,
+      box: [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)],
+      chips: chips.map(function(c){
+        var r = c.getBoundingClientRect();
+        return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)];
+      }),
+      bomb: !!document.querySelector('#equip-val .eq-bomb svg'),
+      defuse: !!document.querySelector('#equip-val .eq-defuse svg')};
+    e.hasBomb = s.b; e.hasDefuse = s.d;
+    HUD.updateStats(App.match, e, e);
+    return JSON.stringify(out);
+  })()`);
+  {
+    const q = typeof eqFit === 'string' ? JSON.parse(eqFit) : eqFit;
+    if (!q.skip) {
+      const fit = q.bomb && q.defuse && q.chips.length >= 2 &&
+        q.box[1] >= 0 && q.chips.every(c => c[0] >= 0 && c[2] <= q.vw && c[1] >= 0 && c[3] <= q.vh);
+      console.log('\n--- 装备图标（手机横屏）---');
+      console.log('  ' + (fit ? '✓' : '✗') + ' chips=' + q.chips.length +
+        ' box=' + q.box.join(',') + ' / ' + q.vw + 'x' + q.vh);
+      if (!fit) bad.push('equip-icons-offscreen');
+    }
+  }
+
   if (rotate && rotate.shown) console.log('\n竖屏提示层: 显示中（' + rotate.w + 'x' + rotate.h + '）');
   console.log('\n截图: ' + OUT);
   console.log('购买菜单截图: ' + outBuy);

@@ -1408,7 +1408,7 @@
       const input = {
         f: 0, r: 0,
         jump: false, crouch: false, walk: false,
-        fire: false, firePressed: false, use: false,
+        fire: false, firePressed: false, use: false, plant: false,
         yaw: e ? e.yaw : this.spec.yaw,
         pitch: e ? e.pitch : this.spec.pitch
       };
@@ -1419,8 +1419,10 @@
       if (k['Space']) input.jump = true;
       if (k['ControlLeft'] || k['ControlRight']) input.crouch = true;
       if (k['ShiftLeft'] || k['ShiftRight']) input.walk = true;
-      if (k['KeyE']) input.use = true;
+      if (k['KeyE']) input.use = true;      // CT 拆弹：仍是按住 E（手机端「使用」键）
       input.fire = this.mouseDown && !BUYMENU.open;
+      // T 安放 C4：按住左键；手机端同一个 mouseDown 由「开火」键 / 空白区点击写入
+      input.plant = input.fire;
       input.firePressed = input.fire && !this.prevMouseDown;
       this.prevMouseDown = input.fire;
       return input;
@@ -1494,6 +1496,13 @@
           pitch: local.pitch + local.recoilPitch + sh.pitch,
           roll: (local.landDip * 0.6) + (local.onGround ? 0 : 0) + sh.roll,
           fov: zoom
+        };
+      } else if (this.isBombCam(m, local)) {
+        // T 已下包且己方全灭：镜头固定在 C4 正上方俯视，等它炸或被拆
+        const bp = m.bomb.pos;
+        cam = {
+          pos: [bp[0], bp[1] + 7.5, bp[2] + 0.55],
+          yaw: 0, pitch: -1.48, roll: 0, fov: Menu.settings.fov
         };
       } else {
         // 观战
@@ -1658,10 +1667,20 @@
       R.render();
 
       // ---- HUD ----
-      // 雷达要跟着"当前看谁"转：活着时是自己，阵亡观战时是被观战的那个队友
+      // 雷达要跟着"当前看谁"转：活着时是自己，阵亡观战时是被观战的那个队友；
+      // C4 俯视时给一个以炸弹为圆心的伪 viewer（两角数值仍回落到本地玩家）
       let viewer = local;
-      if (m && local && !local.alive) viewer = this.findSpectateTarget(m, local) || local;
-      HUD.update(dt, m, local, this.fps, viewer);
+      const bombCam = !!(m && this.isBombCam(m, local));
+      if (bombCam) {
+        const bp = m.bomb.pos;
+        viewer = {
+          pos: bp, yaw: 0, team: local.team, name: 'C4',
+          eyePos: () => [bp[0], bp[1] + 1.6, bp[2]]
+        };
+      } else if (m && local && !local.alive) {
+        viewer = this.findSpectateTarget(m, local) || local;
+      }
+      HUD.update(dt, m, local, this.fps, viewer, bombCam);
       // 闪白效果
       if (local && local.flash > 0) {
         document.body.style.background = 'rgba(255,255,255,' + Math.min(0.95, local.flash * 0.9) + ')';
@@ -1669,9 +1688,23 @@
       }
     },
 
+    /**
+     * T 方已下包 + 自己阵亡 + 己方再无活人 → 不再观战敌方，
+     * 改成把镜头钉在 C4 正上方俯视，等它引爆或被 CT 拆掉。
+     */
+    isBombCam(m, local) {
+      if (!m || !local || m.mode === 'tdm' || local.alive) return false;
+      if (local.team !== 'T') return false;
+      const b = m.bomb;
+      if (!b.planted || !b.pos || b.exploded || b.defused) return false;
+      const mine = m.teams[local.team] || [];
+      return !mine.some(e => e !== local && e.alive);
+    },
+
     /** 阵亡观战：己方存活队友列表（左右键循环切换） */
     spectateMates(m, local) {
       if (!local || !m) return [];
+      if (this.isBombCam(m, local)) return [];   // C4 俯视视角，不观战任何人
       const mine = (m.teams[local.team] || []).filter(e => e.alive && e !== local);
       if (mine.length) return mine;
       // 己方全灭（典型场景：C4 已安放、T 队被打光，回合仍在等炸弹倒计时）：

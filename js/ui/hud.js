@@ -13,6 +13,27 @@
     return desktop;
   }
 
+  /** 左下角装备栏的小图标：C4 炸药包 / 拆弹钳（纯内联 SVG，零资源、跟随阵营配色） */
+  const EQ_ICON = {
+    bomb: '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">' +
+      '<rect x="2" y="5" width="12" height="9" rx="1.5" fill="#242c38" stroke="#ffb066" stroke-width="1"/>' +
+      '<rect x="3.7" y="7" width="5" height="3.2" rx=".5" fill="#ffb066"/>' +
+      '<path d="M10 7.3h2.6M10 8.7h2.6M10 10.1h2.6" stroke="#8fa1b5" stroke-width=".7"/>' +
+      '<path d="M5 5V3.1M8 5V2.5M11 5V3.1" stroke="#ff7a45" stroke-width="1" stroke-linecap="round"/>' +
+      '<circle cx="8" cy="2.3" r="1" fill="#ffd166"/></svg>',
+    defuse: '<svg viewBox="0 0 16 16" xmlns="http://www.w3.org/2000/svg">' +
+      '<path d="M3 13.2 7 6.6M13 13.2 9 6.6" stroke="#8fc7f5" stroke-width="1.7" stroke-linecap="round"/>' +
+      '<path d="M7 6.6 4.7 2.6M9 6.6 11.3 2.6" stroke="#8fc7f5" stroke-width="1.7" stroke-linecap="round"/>' +
+      '<path d="M4.7 2.6 6.4 4.3M11.3 2.6 9.6 4.3" stroke="#dceaf8" stroke-width="1.1" stroke-linecap="round"/>' +
+      '<circle cx="8" cy="6.8" r="1.2" fill="#242c38" stroke="#dceaf8" stroke-width=".8"/>' +
+      '<path d="M2 13.2h2.6M11.4 13.2H14" stroke="#8fc7f5" stroke-width="1.7" stroke-linecap="round"/></svg>'
+  };
+  /** 装备 chip：图标在上、字样在下；无图标的投掷物用空 i 占位保持对齐 */
+  function eqChip(cls, icon, text) {
+    return '<span class="eq-item ' + cls + '"><i class="eq-ico">' + (icon || '') +
+      '</i><span>' + text + '</span></span>';
+  }
+
   const H = {
     el: {},
     map: null,
@@ -55,11 +76,12 @@
     setMap(map) { this.map = map; },
 
     /* ---------------- 主更新 ---------------- */
-    update(dt, match, local, fps, viewer) {
+    update(dt, match, local, fps, viewer, bombCam) {
       if (!match) return;
       // viewer 同时也是左下 / 右下两块 HUD 的数据源：阵亡观战时显示
-      // 「镜头里那个人」的状态与武器弹药，而不是尸体自己的 0 HP
-      this.updateStats(match, local, viewer);
+      // 「镜头里那个人」的状态与武器弹药，而不是尸体自己的 0 HP。
+      // C4 俯视时 viewer 只是「以炸弹为圆心」的伪对象，仅给雷达用，两角回落到自己。
+      this.updateStats(match, local, bombCam ? local : viewer);
       this.updateTimer(match);
       this.updateKillFeed(match);
       // viewer：雷达跟随的视角拥有者（阵亡观战时是被观战的队友）
@@ -78,7 +100,7 @@
       const mates = app && app.spectateMates ? app.spectateMates(match, local) : [];
       const specName = mates.length && app.specIndex < mates.length ? mates[app.specIndex].name : null;
       const specEnemy = !!(app && app.isSpectatingEnemy && app.isSpectatingEnemy(match, local));
-      this.updateSpectate(match, local, specName, specEnemy);
+      this.updateSpectate(match, local, specName, specEnemy, bombCam);
       // 击杀信息卡自动隐藏
       if (this.killCardTimer > 0) {
         this.killCardTimer -= dt;
@@ -126,12 +148,12 @@
           show = true;
           pct = Math.min(1, b.plantProgress / PLANT);
           text = '安放 C4';
-          extra = keyHint('松开 E 会中断', '松手会中断');
+          extra = keyHint('松开左键会中断', '松开「开火」会中断');
         } else if (local.alive && local.hasBomb && match.siteAt && match.siteAt(local.pos)) {
           // 站在包点但还没进入安放状态 → 直接告诉他差哪一步
           show = true; pct = 0; text = '安放 C4';
           extra = local.slot === 7
-            ? keyHint('按住 E 开始安放', '按住「使用」开始安放')
+            ? keyHint('按住左键开始安放', '按住「开火」开始安放')
             : keyHint('先按 7 把 C4 拿在手上', '先用「切枪」把 C4 切到手上');
         }
       }
@@ -218,14 +240,16 @@
       if (cs) cs.classList.toggle('scoped', on);
     },
 
-    /** 爆破模式阵亡：显示当前第一人称观战对象与切换提示 */
-    updateSpectate(match, local, name, isEnemy) {
+    /** 爆破模式阵亡：显示当前观战对象与切换提示（C4 俯视时换成专属文案） */
+    updateSpectate(match, local, name, isEnemy, bombCam) {
       const el = this.el['spectate-info'];
       if (!el) return;
       const show = !!local && !local.alive && match.mode !== 'tdm';
       el.classList.toggle('hidden', !show);
       if (show) {
-        if (name) {
+        if (bombCam) {
+          el.innerHTML = 'C4 俯视视角 · 等待引爆 / 拆除';
+        } else if (name) {
           el.innerHTML = (isEnemy ? '观战 <b>' + name + '</b>（敌方）' : '观战 <b>' + name + '</b>') +
             ' · 左键 / 右键切换视角';
         } else {
@@ -313,14 +337,14 @@
       if (this.el['helm-ico'] && this.el['helm-ico'].style)
         this.el['helm-ico'].style.visibility = e.helmet ? 'visible' : 'hidden';
 
-      // 装备栏
+      // 装备栏：C4 与拆弹器上方各挂一个小图标，其余投掷物用空图标占位对齐
       const eq = [];
-      if (e.hasBomb) eq.push('C4');
-      if (e.hasDefuse) eq.push('拆弹器');
-      if (e.grenades.he) eq.push('HE×' + e.grenades.he);
-      if (e.grenades.smoke) eq.push('烟×' + e.grenades.smoke);
-      if (e.grenades.flash) eq.push('闪×' + e.grenades.flash);
-      if (this.el['equip-val']) this.el['equip-val'].textContent = eq.join(' · ');
+      if (e.hasBomb) eq.push(eqChip('eq-bomb', EQ_ICON.bomb, 'C4'));
+      if (e.hasDefuse) eq.push(eqChip('eq-defuse', EQ_ICON.defuse, '拆弹器'));
+      if (e.grenades.he) eq.push(eqChip('', '', 'HE×' + e.grenades.he));
+      if (e.grenades.smoke) eq.push(eqChip('', '', '烟×' + e.grenades.smoke));
+      if (e.grenades.flash) eq.push(eqChip('', '', '闪×' + e.grenades.flash));
+      if (this.el['equip-val']) this.el['equip-val'].innerHTML = eq.join('');
 
       // 武器与弹药
       const w = e.weapon();
