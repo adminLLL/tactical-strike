@@ -960,6 +960,14 @@ npm run pack
     两条规则（含 `body.touch-mode` 那条）、`hud.js` 里 `this.el` 的 id 列表与
     `updateBomb` 分支，漏一处就会留下 undefined 引用。位置改由雷达 + 世界标记显示。
 
+75. **击杀卡改竖版时别把 SVG 写死高度**：`MODS.gunSVG()` 出来的 viewBox 是
+    `0 0 330 152`（≈2.17:1），且自带 `width/height` 属性。窄卡里要用
+    `width:100%; height:auto` 让它按 viewBox 等比缩放；写死 `height:52px` 会变成
+    一小条横图，看着像被压扁。另外改装件用「·」连成一串在 216px 宽卡里会被
+    挤成断行，改成 `flex-wrap` 的小标签更整齐。
+    卡片升版时 `M.version`、日志统计文本、`browsercheck` 里的统计断言要一起改
+    （断言已放宽成 `/[0-9]+\s*次提交/`，不要再写死 26）。
+
 ---
 
 ## 9. 版本控制状态

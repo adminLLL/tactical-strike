@@ -353,6 +353,34 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       '  y:' + buyBox.t + '~' + buyBox.b + '  ' + buyBox.w + '×' + buyBox.h);
     if (buyBox.off) bad.push('buy-menu');
   } else console.log('\n购买菜单: 打不开（点「购买」无响应）');
+
+  // ---- 手机横屏下的击杀卡：竖向窄版不能超出屏幕（尤其矮屏 320px 机型）----
+  const kc = await evaluate(`(function(){
+    var m = App.match, e = m && m.local;
+    if (!m || !e) return JSON.stringify({ skip: true });
+    var killer = m.entities.find(function(x){ return x !== e && x.alive; }) || e;
+    killer.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: MODS.getLoadout('ak47') };
+    killer.kills = 7; killer.deaths = 3; killer.score = 1240;
+    HUD.showKillCard(killer, m);
+    var c = document.querySelector('.kc-card');
+    if (!c) return JSON.stringify({ skip: true });
+    var r = c.getBoundingClientRect();
+    return JSON.stringify({ w: Math.round(r.width), h: Math.round(r.height),
+      l: Math.round(r.left), rr: Math.round(r.right),
+      t: Math.round(r.top), b: Math.round(r.bottom), vw: innerWidth, vh: innerHeight });
+  })()`);
+  {
+    const k = typeof kc === 'string' ? JSON.parse(kc) : kc;
+    if (!k.skip) {
+      const fit = k.t >= 0 && k.b <= k.vh && k.l >= 0 && k.rr <= k.vw;
+      console.log('\n--- 击杀卡（手机横屏）---');
+      console.log('  ' + (fit ? '✓' : '✗') + ' ' + k.w + '×' + k.h +
+        '  x:' + k.l + '~' + k.rr + '/' + k.vw + '  y:' + k.t + '~' + k.b + '/' + k.vh);
+      if (!fit) bad.push('killcard-offscreen');
+    }
+    await evaluate('HUD.hideKillCard();');
+  }
+
   if (rotate && rotate.shown) console.log('\n竖屏提示层: 显示中（' + rotate.w + 'x' + rotate.h + '）');
   console.log('\n截图: ' + OUT);
   console.log('购买菜单截图: ' + outBuy);

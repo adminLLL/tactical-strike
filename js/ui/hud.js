@@ -254,6 +254,11 @@
           }
         }
       }
+      // 竖向窄卡里改装件改成逐项小标签：用「·」连成一串会被挤成断行，读不清
+      const esc = (s) => String(s).replace(/[<>&"]/g, '');
+      const modsHtml = mods.length
+        ? '<div class="kc-mods">' + mods.map((m) => '<span class="kc-mod">' + esc(m) + '</span>').join('') + '</div>'
+        : '<div class="kc-mods none">原厂配置</div>';
       el.innerHTML =
         '<div class="kc-card">' +
         '<div class="kc-head">你被 <b>' + name + '</b> 击杀</div>' +
@@ -261,7 +266,7 @@
         '<div class="kc-sil">' + svg + '</div>' +
         '<div class="kc-info">' +
         '<div class="kc-wname">' + wname + '</div>' +
-        (mods.length ? '<div class="kc-mods">' + mods.join(' · ') + '</div>' : '<div class="kc-mods none">原厂配置</div>') +
+        modsHtml +
         '<ul class="kc-stats">' +
         '<li><span>击杀</span><b>' + kills + '</b></li>' +
         '<li><span>死亡</span><b>' + deaths + '</b></li>' +

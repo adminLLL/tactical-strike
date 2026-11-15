@@ -1059,11 +1059,27 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       var mm = cs.backgroundImage.match(/rgba?\\(([^)]+)\\)/);
       if (mm) { var parts = mm[1].split(','); if (parts.length === 4) bgA = parseFloat(parts[3]); }
     }
+    // 改装件小标签不能贴边裁切：每个都要完整落在卡片内
+    var modsFit = true;
+    var chips = document.querySelectorAll('.kc-mod');
+    if (cr) {
+      for (var i = 0; i < chips.length; i++) {
+        var mr = chips[i].getBoundingClientRect();
+        if (mr.right > cr.right - 2 || mr.left < cr.left + 2) { modsFit = false; break; }
+      }
+    }
     return JSON.stringify({
       shown: !ov.classList.contains('hidden'),
       sil: !!document.querySelector('.kc-sil svg'),
       stats: document.querySelectorAll('.kc-stats li').length,
       mods: (document.querySelector('.kc-mods')||{}).textContent,
+      modsFit: modsFit, chips: chips.length,
+      // 竖向窄版：卡片高度必须大于宽度，且宽度收窄到不超过屏宽 1/3
+      cardW: cr ? Math.round(cr.width) : -1,
+      cardH: cr ? Math.round(cr.height) : -1,
+      cardTop: cr ? Math.round(cr.top) : -1,
+      cardBottom: cr ? Math.round(cr.bottom) : -1,
+      vh: innerHeight,
       // 位置：卡片右边缘应贴近屏幕右侧，且水平中心明显在右半屏
       cardCenterX: cr ? Math.round((cr.left + cr.right) / 2) : -1,
       vw: innerWidth,
@@ -1080,6 +1096,15 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       'center=' + k.cardCenterX + '/' + k.vw);
     chk('击杀卡半透明（背景 alpha < 0.95）', k.bgAlpha < 0.95, 'alpha=' + k.bgAlpha);
     chk('击杀卡不再铺满屏的黑罩', /rgba\(0, 0, 0, 0\)|transparent/.test(k.veilBg), k.veilBg);
+    chk('击杀卡为竖向窄版（高 > 宽 且宽 ≤ 屏宽 1/3）',
+      k.cardH > k.cardW && k.cardW <= k.vw / 3 + 1,
+      k.cardW + '×' + k.cardH + ' / vw=' + k.vw);
+    chk('竖向卡片完整落在屏幕内', k.cardTop >= 0 && k.cardBottom <= k.vh,
+      'top=' + k.cardTop + ' bottom=' + k.cardBottom + ' / vh=' + k.vh);
+    chk('四项数据与枪械剪影仍在', k.stats === 4 && k.sil === true,
+      'stats=' + k.stats + ' sil=' + k.sil);
+    chk('改装件标签完整落在卡片内（不贴边裁切）', k.modsFit === true && k.chips > 0,
+      'chips=' + k.chips + ' fit=' + k.modsFit);
   }
   const shotKC = await cmd('Page.captureScreenshot', { format: 'png' });
   if (shotKC.result && shotKC.result.data) {
@@ -1179,7 +1204,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   chk('点圈问号能打开更新日志', c.shown === true);
   chk('日志列出全部功能版本（' + c.vers + ' 段 ≥7）', c.vers >= 7);
   chk('日志标注当前版本（' + c.cur + '）', c.hasCur === true);
-  chk('日志含提交统计（' + String(c.stat || '').slice(0, 24) + '）', /26\s*次提交/.test(c.stat || ''));
+  chk('日志含提交统计（' + String(c.stat || '').slice(0, 24) + '）', /[0-9]+\s*次提交/.test(c.stat || ''));
   await evaluate(`(function(){ var b=document.querySelector('[data-act="changelog-back"]'); if(b) b.click(); return true; })()`);
   await sleep(260);
   chk('返回后回到主菜单', await evaluate(`!document.getElementById('screen-menu').classList.contains('hidden') && document.getElementById('screen-changelog').classList.contains('hidden')`));

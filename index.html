@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611152037">
+<link rel="stylesheet" href="styles.css?v=202611152053">
 </head>
 <body>
 <div id="app">
@@ -202,7 +202,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.6.0</span>
+      <span id="app-version">ver1.6.1</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -486,10 +486,18 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 26 次提交 · 6 个功能版本 · 20 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 27 次提交 · 6 个功能版本 · 21 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.6.0</span> <small>手机端操作改版 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.6.1</span> <small>击杀信息卡竖版重排 · 当前版本</small></h3>
+          <ul>
+            <li>击杀信息卡改为竖向窄版（216px 宽），让出更多战场视野</li>
+            <li>枪械剪影放大铺满卡片、改装件改成逐项小标签，四项数据排成 2×2</li>
+            <li>手机端同步压缩卡片尺寸，避免横屏下超出屏幕</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.6.0 <small>手机端操作改版</small></h3>
           <ul>
             <li>手机虚拟按键整体放大约 20%，摇杆推动半径随底盘同步放大</li>
             <li>屏幕空白处两段式操作：第一下拖动转视角，松开后再点即射击，不必够右下角开火键</li>
@@ -552,7 +560,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次，故为 ver1.6.0。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 6 个功能批次的第 1 次修订，故为 ver1.6.1。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -598,27 +606,27 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611152037"></script>
-<script src="js/util/rng.js?v=202611152037"></script>
-<script src="js/engine/glutil.js?v=202611152037"></script>
-<script src="js/engine/textures.js?v=202611152037"></script>
-<script src="js/engine/renderer.js?v=202611152037"></script>
-<script src="js/engine/nav.js?v=202611152037"></script>
-<script src="js/game/maps.js?v=202611152037"></script>
-<script src="js/game/weapons.js?v=202611152037"></script>
-<script src="js/game/mods.js?v=202611152037"></script>
-<script src="js/game/collision.js?v=202611152037"></script>
-<script src="js/game/entities.js?v=202611152037"></script>
-<script src="js/game/bots.js?v=202611152037"></script>
-<script src="js/game/grenades.js?v=202611152037"></script>
-<script src="js/game/match.js?v=202611152037"></script>
-<script src="js/game/buymenu.js?v=202611152037"></script>
-<script src="js/audio/audio.js?v=202611152037"></script>
-<script src="js/net/transport.js?v=202611152037"></script>
-<script src="js/net/room.js?v=202611152037"></script>
-<script src="js/ui/hud.js?v=202611152037"></script>
-<script src="js/ui/arsenal.js?v=202611152037"></script>
-<script src="js/ui/menu.js?v=202611152037"></script>
-<script src="js/main.js?v=202611152037"></script>
+<script src="js/util/math.js?v=202611152053"></script>
+<script src="js/util/rng.js?v=202611152053"></script>
+<script src="js/engine/glutil.js?v=202611152053"></script>
+<script src="js/engine/textures.js?v=202611152053"></script>
+<script src="js/engine/renderer.js?v=202611152053"></script>
+<script src="js/engine/nav.js?v=202611152053"></script>
+<script src="js/game/maps.js?v=202611152053"></script>
+<script src="js/game/weapons.js?v=202611152053"></script>
+<script src="js/game/mods.js?v=202611152053"></script>
+<script src="js/game/collision.js?v=202611152053"></script>
+<script src="js/game/entities.js?v=202611152053"></script>
+<script src="js/game/bots.js?v=202611152053"></script>
+<script src="js/game/grenades.js?v=202611152053"></script>
+<script src="js/game/match.js?v=202611152053"></script>
+<script src="js/game/buymenu.js?v=202611152053"></script>
+<script src="js/audio/audio.js?v=202611152053"></script>
+<script src="js/net/transport.js?v=202611152053"></script>
+<script src="js/net/room.js?v=202611152053"></script>
+<script src="js/ui/hud.js?v=202611152053"></script>
+<script src="js/ui/arsenal.js?v=202611152053"></script>
+<script src="js/ui/menu.js?v=202611152053"></script>
+<script src="js/main.js?v=202611152053"></script>
 </body>
 </html>
