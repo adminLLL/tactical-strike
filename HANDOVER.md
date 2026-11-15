@@ -485,6 +485,7 @@ node test/browsercheck.js http://127.0.0.1:8787/
 | `node test/plant-input-diag.js` | 安放左键 / 拆弹 E：意图分离、松手中断、Bot 兼容 | 「全部通过 ✅」 |
 | `node test/tracer-body-diag.js` | 白色曳光随机性 / 观战归属 + 活人碰撞、尸体不挡路（39 项，含反向验证） | 「全部通过 ✅」 |
 | `node test/ai-intel-diag.js` | 区域安全度矩阵 / 队内情报共享 / 枪声吸引 / 换区巡逻 / C4 撤离（65 项，含反向验证 + 主循环实跑） | 「全部通过 ✅」 |
+| `node test/grenade-diag.js` | HE 球形伤害 / 不分敌我 / 爆炸动画 / 建模清理 + Bot 三种投掷物 + C4 掉落物与安放锁定（53 项，含旧行为反向验证） | 「全部通过 ✅」 |
 | `node test/radar-diag.js` / `node test/pickup-diag.js` | 雷达旋转一致性 / 地上枪状态保真 | 「全部通过 ✅」 |
 | `node test/wstest.js 8787` | WebSocket 中继转发（需先起服务器） | 全部通过 |
 | `node test/browsercheck.js http://127.0.0.1:8787/` | 真实 Edge 无头端到端 + 截图 | 0 控制台报错 |
@@ -1075,6 +1076,34 @@ npm run pack
     → 继续拆」的例外；同时用 `bombAreaSafety('CT', 9) >= 0.56` 保证
     「周边安全度较高」才撤，T 正在交火时矩阵会被压低、CT 不会跑。
     爆炸半径统一用 `Match.BOMB_BLAST_RADIUS`（撤离判定与 `explodeBomb()` 共用）。
+87. **HE 手雷「没有伤害」的真因不是没爆炸**：`GRENADES.explode()` 走
+    `Match.applyDamage()`，被 `friendlyFire=false` 的友军过滤整条挡掉（自己 / 队友 0 伤害），
+    加上 `(1-d/R)²` 衰减在 5m 处只剩 11 点，玩家体感就是没伤害。修法：
+    给 `applyDamage` 加第 6 参数 `opts.blast` 跳过友军开关、衰减改 `1-(d/R)²`、
+    距离基准从脚底换成躯干中心（+0.9m）、范围内保底 1 点，并传武器对象而不是字符串 `'he'`
+    （旧写法会让击杀信息栏显示 `undefined`）。⚠️ `matchaudit.js` 的伤害 hook 也要跳过
+    `opts.blast`，否则隔墙爆炸会被误报成「透视伤害」。另外 Bot 开始投烟雾后，
+    `COL.visible()` 会因 `smokeBlocker` 返回 false，但子弹走的 `COL.raycast` 不检查烟雾
+    —— 穿烟命中是正常交火，审计必须用「临时摘掉 smokeBlocker 的纯几何视线」判定，
+    否则 `test:all` 会概率性报 1~4 次假「透视伤害」（实测 6 连跑才定位到）。
+88. **爆炸建模必须当帧删**：`G.update()` 里只设 `g.dead=true`、等下一帧开头才 splice，
+    爆炸那一帧 `G.draw()` 仍会画出这颗雷。改成爆炸分支里立刻 `G.list.splice(i,1)`，
+    `draw()` 再加 `dead` 兜底。另外特效的 `life` 必须与 `match.js` 回收用的
+    `fx.life || 0.35` 一致（旧版渲染按 0.4 算淡出、逻辑 0.35 就删了，尾巴被切掉）。
+89. **Bot 投掷力度别拍脑袋**：`GRENADES.throw()` 的 `velY = dir[1]*power + 2.2`，
+    power 同时放大初速和滞空时间，落点是超线性的。实测 pitch=0.2 时
+    power 8/12/18/21 → 落点 7.9/11.0/18.6/23.0m，拟合 `power ≈ 0.86×距离 + 1.2`；
+    早期按 `距离×1.75` 估算把 12m 的雷丢到 23m 外，真机用例「敌人没掉血」就是这么来的。
+    同理，安放锁移动必须在 `e.update()`（真正按 wish 移动）**之前**做：
+    `updateBombInteraction()` 在循环末尾才跑，那时位置早变了，而且本地玩家 wish
+    每帧由 `applyLocalInput` 重写，事后清零根本没用。
+90. **已安放的 C4 不是掉落物**：安放成功只设了 `planted=true` / `bomb.pos`，
+    没显式清 `dropped`；更明显的是所有 CT Bot 在 `bombPlanted` 分支里都把
+    objective 设成 C4 脚下，整队一窝蜂挤到爆心，观感就是「被掉落物吸过去」，
+    倒计时一到集体被炸死。修法：`Match.isDroppedBomb()` 做单一判定（安放 /
+    携带 / 爆炸一律 false）、安放时清 `dropped` 与 `carrier`、
+    `BotController.chooseDefuser()` 只派一名拆弹手（带钳优先、正在拆的续任），
+    其余 CT 留在原位警戒。
 
 ---
 

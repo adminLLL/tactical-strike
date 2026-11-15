@@ -6,7 +6,7 @@
   'use strict';
 
   const M = {
-    version: '1.6.6',            // 主界面右下角 / 更新日志共用；升版本只改这里
+    version: '1.6.7',            // 主界面右下角 / 更新日志共用；升版本只改这里
     hooks: {},
     selectedMapId: MAPS[0].id,
     settings: {

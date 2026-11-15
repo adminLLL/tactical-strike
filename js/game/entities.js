@@ -90,7 +90,10 @@
     // 控制器写入的意图
     // plant：T 安放 C4 的意图（本地玩家 = 按住左键；Bot = AI 的 use）
     // use  ：CT 拆弹的意图（本地玩家 = 按住 E；Bot = AI 的 use）
-    this.wish = { f: 0, r: 0, jump: false, crouch: false, walk: false, fire: false, reload: false, use: false, plant: false, throwGrenade: false };
+    // throwType / throwDir / throwPower：Bot 的投掷意图（玩家留空，走"当前槽位 + 准心方向"）
+    this.wish = { f: 0, r: 0, jump: false, crouch: false, walk: false, fire: false, reload: false,
+      use: false, plant: false, throwGrenade: false,
+      throwType: null, throwDir: null, throwPower: null };
     this.firePressed = false;
     this.aimAt = null;         // Bot 目标
     this.desiredYaw = null;

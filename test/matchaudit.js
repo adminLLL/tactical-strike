@@ -74,16 +74,28 @@ m.fire = function (e) {
 };
 
 /* ---- 2) 伤害审计 ---- */
+/* 纯几何视线：COL.visible() 里第一句就是 smokeBlocker，而烟雾**挡视线但不挡子弹**。
+   Bot 会投烟雾之后，穿烟命中是正常交火，若仍用 COL.visible 会被误报成「穿墙伤害」。
+   这里临时摘掉烟雾判定，只查墙体；隔墙命中依旧会被抓到。 */
+function geomVisible(a, b) {
+  const saved = COL.smokeBlocker;
+  COL.smokeBlocker = null;
+  const ok = COL.visible(a, b);
+  COL.smokeBlocker = saved;
+  return ok;
+}
 const origDmg = m.applyDamage.bind(m);
-m.applyDamage = function (target, dmg, part, attacker, weapon) {
+m.applyDamage = function (target, dmg, part, attacker, weapon, opts) {
   let blind = false;
-  if (attacker && attacker !== target && attacker.alive && target.alive) {
-    if (attacker.team !== target.team && !COL.visible(attacker.eyePos(), target.eyePos())) {
+  // 爆炸是球形范围伤害，爆心在别处、与投掷者视线无关，不属于「透视开火」。
+  // 高爆手雷对范围内所有人（含墙后）一视同仁，这是明确的设计行为。
+  if (!(opts && opts.blast) && attacker && attacker !== target && attacker.alive && target.alive) {
+    if (attacker.team !== target.team && !geomVisible(attacker.eyePos(), target.eyePos())) {
       blind = true;
     }
   }
   const before = target.health;
-  const r = origDmg(target, dmg, part, attacker, weapon);
+  const r = origDmg(target, dmg, part, attacker, weapon, opts);
   if (blind && target.health < before) {
     dmgCount++;
     if (violations.dmgBlind.length < 12) {
@@ -92,7 +104,9 @@ m.applyDamage = function (target, dmg, part, attacker, weapon) {
         who: attacker.name,
         at: target.name,
         dmg: +(before - target.health).toFixed(1),
-        dist: +ctx.M.v3dist(attacker.pos, target.pos).toFixed(2)
+        dist: +ctx.M.v3dist(attacker.pos, target.pos).toFixed(2),
+        weapon: weapon && (weapon.id || weapon.short || String(weapon)) || '?',
+        blast: !!(opts && opts.blast)
       });
     } else violations.dmgBlind.push(null);
   } else if (target.health < before) dmgCount++;
@@ -143,7 +157,8 @@ if (fireBlind) {
 if (dmgBlind) {
   console.log('\n  透视伤害样例:');
   violations.dmgBlind.filter(Boolean).slice(0, 6).forEach(v =>
-    console.log('    t=' + v.t + 's  ' + v.who + ' → ' + v.at + '  ' + v.dmg + ' 伤害  ' + v.dist + 'm'));
+    console.log('    t=' + v.t + 's  ' + v.who + ' → ' + v.at + '  ' + v.dmg + ' 伤害  ' + v.dist +
+      'm  [武器 ' + (v.weapon || '?') + (v.blast ? ' / blast' : '') + ']'));
 }
 
 console.log('\n' + (fireBlind === 0 && dmgBlind === 0

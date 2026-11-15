@@ -14,6 +14,16 @@
     hard:   { react: 0.26, err: 0.028, turn: 9.0, aggro: 0.88, hearing: 44, skillTime: 0.95 }
   };
 
+  /** C4 是否「掉在地上可拾取」：安放后 / 有人携带 / 已爆炸一律不算。
+   *  兼容诊断脚本里的简化 match 桩（没有 isDroppedBomb 方法）。 */
+  function bombDropped(m) {
+    if (!m || !m.bomb) return false;
+    if (m.isDroppedBomb) return m.isDroppedBomb();
+    const b = m.bomb;
+    return m.mode !== 'tdm' && !!b.dropped && !b.planted &&
+      !b.carrier && !b.exploded && !!b.pos;
+  }
+
   function BotController(entity, match, opts) {
     opts = opts || {};
     this.e = entity;
@@ -69,6 +79,12 @@
     this.intelReportTimer = 0;   // 目击敌人上报节流
     this.investigatePos = null;  // 枪声查探点
     this.evacGoal = null;        // C4 撤离点
+    // ---- 投掷物战术 ----
+    this.nadeTimer = 1.5 + Math.random() * 2.5;  // 开局错峰，别全队同一秒一起丢
+    this.nadeAvoidUntil = -99;                   // HE 出手后短暂别往爆心冲
+    this.nadeAvoidPos = null;
+    this.lastNadeType = null;
+    this.nadePlan = null;                        // 最近一次投掷决策（调试 / 断言用）
     // A* 边权：低安全度 / 高环境危险的格子更「贵」，Bot 自然绕开
     this.pathCost = (a, b) => {
       const mm = this.match;
@@ -116,6 +132,7 @@
     }
     this.perceive(dt, ctx);
     this.decide(dt, ctx);
+    this.tryGrenade(dt, ctx);   // 投掷物决策（不动 slot，不打断开火）
     this.navigate(dt, ctx);
     this.aimAndShoot(dt, ctx);
   };
@@ -269,9 +286,18 @@
     if (m.bombPlanted) {
       if (e.team === 'CT') {
         const bp = m.bombPos;
+        if (!bp) { this.state = 'hold'; this.objective = null; return; }
         if (M.v3dist(e.pos, bp) < 1.7) { this.state = 'defuse'; e.wish.use = true; return; }
-        this.state = 'defuse_move';
-        this.objective = [bp[0], 0, bp[2]];
+        // ⚠️ 旧版所有 CT 都把 objective 设成 C4 脚下，整队一窝蜂挤到爆心，
+        //    观感就像「把已安放的 C4 当成了掉落物去捡」，而且倒计时一到全被炸死。
+        //    现在只派一名拆弹手过去，其余 CT 留在原位警戒（撤离由 shouldEvacuateBomb 管）。
+        if (this.chooseDefuser(m, ctx) === e) {
+          this.state = 'defuse_move';
+          this.objective = [bp[0], 0, bp[2]];
+        } else {
+          this.state = 'hold';
+          this.objective = [e.pos[0], 0, e.pos[2]];
+        }
         return;
       }
       this.state = 'hold';
@@ -313,8 +339,8 @@
     }
 
     // ---- 炸弹掉在地上：离得最近的 T 去捡（其余人继续原来的任务）----
-    if (m.mode !== 'tdm' && m.bomb && m.bomb.dropped && m.bomb.pos &&
-        e.team === 'T' && !e.hasBomb) {
+    // 只有「真的掉在地上且未安放」才算掉落物；CT 永远不参与拾取
+    if (bombDropped(m) && e.team === 'T' && !e.hasBomb) {
       const bp = m.bomb.pos;
       let nearest = null, nd = Infinity;
       for (const mate of m.teams.T) {
@@ -376,6 +402,122 @@
     this.areaDwell += dt;
   };
 
+  /** C4 已安放：从 Bot 里挑唯一一个拆弹手（带钳优先、距离次之、正在拆的人续任）。
+   *  本地玩家不受 AI 调度，除非他已经在拆了 —— 否则 Bot 全体让位、
+   *  玩家又没去，包就永远拆不掉。 */
+  BotController.prototype.chooseDefuser = function (m, ctx) {
+    const bp = m.bombPos;
+    if (!bp) return null;
+    const list = (m.teams && m.teams.CT) ||
+      ((ctx && ctx.entities) ? ctx.entities.filter(x => x.team === 'CT') : []);
+    const cur = m.bomb && m.bomb.defuser;
+    let best = null, bs = -Infinity;
+    for (const mate of list) {
+      if (!mate.alive || mate.team !== 'CT') continue;
+      if (mate.isLocal && cur !== mate) continue;
+      const d = Math.hypot(mate.pos[0] - bp[0], mate.pos[2] - bp[2]);
+      const s = (mate.hasDefuse ? 40 : 0) - d * 0.6 + (cur === mate ? 30 : 0);
+      if (s > bs) { bs = s; best = mate; }
+    }
+    return best;
+  };
+
+  /* ---------------- 投掷物 ---------------- */
+  /**
+   * 投掷目标点只能来自「亲眼看见」或「队内共享的事件快照」。
+   * ⚠️ 绝不遍历 ctx.entities 拿墙后敌人的实时坐标 —— 那就是决策级透视，
+   *    之前几轮刚把 Bot 感知收紧过，投掷决策必须遵守同一条边界。
+   */
+  BotController.prototype.grenadeTargetPoint = function (m) {
+    if (this.target && this.targetVisible && this.target.alive) {
+      return [this.target.pos[0], this.target.pos[1] || 0, this.target.pos[2]];
+    }
+    const it = m && m.teamIntel ? m.teamIntel(this.e.team) : null;
+    if (it && it.bestGunfire) {
+      const gf = it.bestGunfire(this.e.pos, m.time);
+      if (gf && gf.pos && gf.score >= 0.16 && m.time - gf.t < 5) {
+        return [gf.pos[0], 0, gf.pos[2]];
+      }
+    }
+    if (this.lastSoundPos && m.time - this.lastSoundTime < 5) {
+      return [this.lastSoundPos[0], 0, this.lastSoundPos[2]];
+    }
+    return null;
+  };
+
+  /**
+   * 投掷物效用决策：HE 打中远距敌人 / 隔墙交火点，闪光配合前压，
+   * 烟雾掩护拆弹、进攻包点与残血撤退。
+   * 只写 wish.throwType / throwDir / throwPower，不切槽位，避免打断开火与安放。
+   */
+  BotController.prototype.tryGrenade = function (dt, ctx) {
+    const e = this.e, m = this.match;
+    this.nadeTimer -= dt;
+    this.nadePlan = null;
+    if (!e.alive || !m || e.grenadeCooldown > 0 || this.nadeTimer > 0) return false;
+    if (m.phase && m.phase !== 'live') return false;
+    if (this.state === 'idle' || this.state === 'planting' ||
+        this.state === 'defuse' || this.state === 'evacuate') return false;
+    if (this.escapeTimer > 0) return false;
+
+    const stock = e.grenades || {};
+    const tp = this.grenadeTargetPoint(m);
+    // 没有敌情也可以封烟的经典场景：去拆弹 / T 进攻包点 / 残血撤退
+    const wantCoverSmoke = ((this.state === 'defuse_move') ||
+      (this.state === 'to_site' && e.team === 'T' && m.mode !== 'tdm') ||
+      (e.health < 38 && !!this.target)) && (stock.smoke || 0) > 0;
+    if (!tp && !wantCoverSmoke) return false;
+
+    const aim = tp || (this.state === 'defuse_move' && m.bombPos) || this.objective ||
+      [e.pos[0] + Math.sin(e.yaw) * 12, 0, e.pos[2] - Math.cos(e.yaw) * 12];
+    const dx = aim[0] - e.pos[0], dz = aim[2] - e.pos[2];
+    const dist = Math.hypot(dx, dz);
+    if (dist < 1 || dist > 34) return false;
+    const visible = !!(this.target && this.targetVisible);
+    const cand = [];
+
+    // ① 高爆：中远距离；爆心离自己 ≥ 9.5m（半径 7.5m）且不能压在队友头上
+    if ((stock.he || 0) > 0 && tp && dist >= 9.5 && dist <= 26) {
+      let mateNear = false;
+      for (const mate of ((m.teams && m.teams[e.team]) || [])) {
+        if (!mate.alive || mate === e) continue;
+        if (Math.hypot(mate.pos[0] - aim[0], mate.pos[2] - aim[2]) < 7.5) { mateNear = true; break; }
+      }
+      if (!mateNear) cand.push({ type: 'he', score: 3.2 + (visible ? 0.6 : 1.0) + (dist > 14 ? 0.4 : 0) });
+    }
+    // ② 闪光：中距离有明确敌情，投完准备前压
+    if ((stock.flash || 0) > 0 && tp && dist >= 7 && dist <= 22) {
+      cand.push({ type: 'flash', score: 2.4 + (visible ? 0.7 : 0) + (this.state === 'to_site' ? 0.5 : 0) });
+    }
+    // ③ 烟雾：掩护 / 远距离被压制
+    if ((stock.smoke || 0) > 0 && (wantCoverSmoke || (visible && dist >= 14 && dist <= 30))) {
+      cand.push({ type: 'smoke', score: wantCoverSmoke ? 4.0 : 1.8 });
+    }
+    if (!cand.length) return false;
+    cand.sort((a, b) => b.score - a.score);
+    const pick = cand[0];
+    if (pick.score < 1.8) return false;
+
+    // 略微上抛的抛物线。⚠️ GRENADES.throw 的 velY 也乘 power，
+    // 所以落点不是线性的：实测 pitch=0.2 时 power 8/12/18/21 → 落点 7.9/11.0/18.6/23.0m，
+    // 拟合 power ≈ 0.86×距离 + 1.2（早期按 dist×1.75 估算，12m 的雷飞到 23m 外，炸不到人）。
+    const pitch = 0.20, cp = Math.cos(pitch);
+    const dir = [dx / dist * cp, Math.sin(pitch), dz / dist * cp];
+    const power = Math.max(8, Math.min(30, 0.86 * dist + 1.2));
+    e.wish.throwGrenade = true;
+    e.wish.throwType = pick.type;
+    e.wish.throwDir = dir;
+    e.wish.throwPower = power;
+    this.nadeTimer = 7 + Math.random() * 4;
+    this.lastNadeType = pick.type;
+    this.nadePlan = { type: pick.type, dist: dist, pos: [aim[0], 0, aim[2]], score: pick.score };
+    if (pick.type === 'he') {
+      this.nadeAvoidUntil = m.time + 3.2;
+      this.nadeAvoidPos = [aim[0], 0, aim[2]];
+    }
+    return true;
+  };
+
   /** 硬任务期间不许被枪声拉走：下包 / 拆包 / 守包 / 带包 / 捡包 */
   BotController.prototype.criticalTask = function (m) {
     const e = this.e;
@@ -385,7 +527,7 @@
     if (e.hasBomb) return true;
     if (m.mode !== 'tdm' && m.bomb) {
       if (m.bomb.planted) return true;
-      if (m.bomb.dropped && m.bomb.pos &&
+      if (bombDropped(m) &&
           Math.hypot(e.pos[0] - m.bomb.pos[0], e.pos[2] - m.bomb.pos[2]) < 12) return true;
     }
     return false;
@@ -428,7 +570,7 @@
     }
     if (m.mode !== 'tdm' && m.bomb) {
       if (m.bomb.planted || e.hasBomb) return false;
-      if (m.bomb.dropped && m.bomb.pos &&
+      if (bombDropped(m) &&
           Math.hypot(e.pos[0] - m.bomb.pos[0], e.pos[2] - m.bomb.pos[2]) < 18) return false;
     }
     return true;
@@ -752,6 +894,12 @@
       // 枪口顶着墙（准心对了但子弹会打在墙上）→ 先退开半步拉开角度，
       // 而不是原地对着墙持续扫射
       if (this.muzzleBlocked > 0.4) { forwardAmt = -0.85; strafe *= 1.5; }
+    }
+
+    // 刚丢出 HE：爆炸不分敌我，别自己冲进爆心（3.2 秒内往后拉）
+    if (this.nadeAvoidUntil > this.match.time && this.nadeAvoidPos) {
+      const bd = Math.hypot(e.pos[0] - this.nadeAvoidPos[0], e.pos[2] - this.nadeAvoidPos[2]);
+      if (bd < 9) forwardAmt = -0.55;
     }
 
     // 撤退覆盖：直接朝掩体点走，覆盖掉交火时的前后/横向

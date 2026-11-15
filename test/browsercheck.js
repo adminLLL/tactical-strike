@@ -2204,6 +2204,172 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
       q.tickInUpdate === true && q.decideHasIntel === true && q.navCost === true);
   }
 
+  // ---- 本轮：HE 球形伤害 / 爆炸建模消失 / Bot 投掷 / C4 两个 bug ----
+  const nadeDmg = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, {maxRounds:16}); m.setMap(map);
+    m.phase='live'; m.phaseTimer=999;
+    function E(team,name,x,y,z){ var e=new Entity({name:name,team:team,x:x,y:y||0,z:z});
+      m.entities.push(e); m.teams[team].push(e); return e; }
+    var o=E('T','O',0,0,0), a=E('CT','A',1,0,0), b=E('CT','B',3,0,0);
+    var c=E('CT','C',5,0,0), d=E('CT','D',7,0,0);
+    var mate=E('T','M',2,0,0), far=E('CT','F',9,0,0);
+    var high=E('CT','H',5,6,0);
+    GRENADES.reset();
+    var ctx={entities:m.entities,match:m,local:null,audio:null,effects:m.effects};
+    GRENADES.explode({type:'he',owner:o,pos:[0,0.12,0],dead:false},ctx);
+    function dmg(e){ return 100-e.health; }
+    var out={
+      enemy:dmg(a), self:dmg(o), mate:dmg(mate), far:far.health,
+      edge:dmg(d), high:high.health,
+      mono: dmg(a)>dmg(b) && dmg(b)>dmg(c) && dmg(c)>dmg(d) && dmg(d)>=1,
+      fxLife:(m.effects[0]&&m.effects[0].life)||0,
+      fxRadius:(m.effects[0]&&m.effects[0].radius)||0
+    };
+    var g=GRENADES.throw(o,'he',o.eyePos(),[1,0,0],10); g.fuse=0.001;
+    out.before=GRENADES.list.length;
+    GRENADES.update(1/60,ctx);
+    out.after=GRENADES.list.length; out.dead=!!g.dead;
+    return JSON.stringify(out);
+  })()`);
+  console.log('  HE 球形伤害真机: ' + nadeDmg);
+  {
+    const q = typeof nadeDmg === 'string' ? JSON.parse(nadeDmg) : nadeDmg;
+    chk('[真机] HE 对敌人 / 自己 / 队友都造成伤害（不分敌我）',
+      q.enemy > 0 && q.self > 0 && q.mate > 0, 'enemy=' + q.enemy + ' self=' + q.self + ' mate=' + q.mate);
+    chk('[真机] 越靠近圆心伤害越高、边缘仍有伤害、圈外无伤',
+      q.mono === true && q.edge >= 1 && q.far === 100, 'edge=' + q.edge);
+    chk('[真机] 判定是球形（高空目标超出球半径不受伤）', q.high === 100);
+    chk('[真机] 爆炸特效带 0.85s 动画时长与伤害半径',
+      q.fxLife >= 0.8 && q.fxRadius > 0, 'life=' + q.fxLife + ' R=' + q.fxRadius);
+    chk('[真机] 爆炸当帧手雷建模立刻消失',
+      q.before === 1 && q.after === 0 && q.dead === true);
+  }
+
+  const nadeAI = await evaluate(`(function(){
+    var map = MAPS.get('dust_rush');
+    function fresh(){ var m=new Match(map,{maxRounds:16}); m.setMap(map);
+      m.phase='live'; m.phaseTimer=999; return m; }
+    var zero={f:0,r:0,jump:false,crouch:false,walk:false,fire:false,
+      firePressed:false,use:false,plant:false,yaw:0,pitch:0};
+    var out={};
+
+    // ① Bot 自己决策投 HE，主循环里真的炸到人
+    var m2=fresh(); GRENADES.reset();
+    var bot=m2.addBot('T','投弹手'); bot.pos=[0,0,0]; bot.yaw=0;
+    var target=new Entity({name:'靶',team:'CT',x:0,y:0,z:-12});
+    m2.entities.push(target); m2.teams.CT.push(target);
+    bot.grenades={he:1,smoke:0,flash:0};
+    bot.bot.state='hold'; bot.bot.target=target; bot.bot.targetVisible=true;
+    bot.bot.nadeTimer=0;
+    var ctx2={entities:m2.entities,match:m2,local:null,audio:null};
+    out.decided=bot.bot.tryGrenade(1/60,ctx2);
+    out.throwType=bot.wish.throwType;
+    out.power=bot.wish.throwPower;
+    bot.bot.aimAndShoot=function(){};
+    for(var i=0;i<60*4;i++) m2.update(1/60,zero);
+    out.targetHp=target.health; out.left=bot.grenades.he; out.list=GRENADES.list.length;
+
+    // ② 不透视：无情报不投，有共享枪声快照才投
+    var m5=fresh();
+    var b5=m5.addBot('T','无情报'); b5.pos=[0,0,0];
+    var e5=new Entity({name:'E',team:'CT',x:0,y:0,z:-12});
+    m5.entities.push(e5); m5.teams.CT.push(e5);
+    b5.grenades={he:1,smoke:0,flash:0};
+    b5.bot.state='hold'; b5.bot.target=null; b5.bot.targetVisible=false;
+    b5.bot.lastSoundPos=null; b5.bot.lastSoundTime=-99;
+    b5.bot.nadeTimer=0; m5.teamIntel('T').reports.length=0;
+    var ctx5={entities:m5.entities,match:m5,local:null,audio:null};
+    out.noIntel=!b5.bot.tryGrenade(1/60,ctx5);
+    m5.reportIntel('T',{kind:'gunfire',pos:[0,0,-14],t:m5.time,src:'CT',shots:4});
+    b5.bot.nadeTimer=0;
+    out.withIntel=b5.bot.tryGrenade(1/60,ctx5);
+    out.intelType=b5.wish.throwType;
+
+    // ③ 安放后 C4 不再是掉落物 + 按住左键安放时不能移动
+    var site=map.sites[0].pos;
+    var m3=fresh();
+    var local=m3.addLocal('T','本地');
+    local.pos=[site[0],0,site[2]];
+    var ctDummy=new Entity({name:'CT',team:'CT',x:site[0]+45,y:0,z:site[2]});
+    m3.entities.push(ctDummy); m3.teams.CT.push(ctDummy);
+    m3.setBombCarrier(local,true); local.slot=7;
+    m3.bomb.dropped=true; m3.bomb.pos=[site[0]+1,0.2,site[2]+1];
+    var p0=local.pos.slice();
+    var inp=Object.assign({},zero,{plant:true,f:1,r:1});
+    for(var j=0;j<60*3.6;j++) m3.update(1/60,inp);
+    out.planted=m3.bomb.planted; out.dropped=m3.bomb.dropped;
+    out.isDropped=m3.isDroppedBomb();
+    out.moved=Math.hypot(local.pos[0]-p0[0],local.pos[2]-p0[2]);
+
+    // ④ 已安放 C4：只派一名 CT 去拆，其余不被吸过去
+    var m4=fresh();
+    var c1=m4.addBot('CT','C1'); c1.pos=[site[0]+5,0,site[2]];
+    var c2=m4.addBot('CT','C2'); c2.pos=[site[0]+9,0,site[2]];
+    var c3=m4.addBot('CT','C3'); c3.pos=[site[0]+13,0,site[2]];
+    m4.bomb.planted=true; m4.bomb.dropped=false;
+    m4.bomb.pos=[site[0],0.1,site[2]]; m4.bomb.timer=40;
+    var ctx4={entities:m4.entities,match:m4,local:null};
+    [c1,c2,c3].forEach(function(b){ b.bot.decide(1/60,ctx4); });
+    out.ctMovers=[c1,c2,c3].filter(function(b){return b.bot.state==='defuse_move';}).length;
+    out.ctStates=[c1,c2,c3].map(function(b){return b.bot.state;}).join('/');
+    return JSON.stringify(out);
+  })()`);
+  console.log('  Bot 投掷 / C4 真机: ' + nadeAI);
+  {
+    const q = typeof nadeAI === 'string' ? JSON.parse(nadeAI) : nadeAI;
+    chk('[真机] Bot 决策投 HE 且主循环里炸到敌人',
+      q.decided === true && q.throwType === 'he' && q.targetHp < 100 && q.left === 0,
+      'hp=' + q.targetHp + ' power=' + String(q.power).slice(0, 5));
+    chk('[真机] Bot 投掷不透视：无共享情报不投、有枪声快照才投',
+      q.noIntel === true && q.withIntel === true && q.intelType === 'he');
+    chk('[真机] 已安放 C4 的 dropped 被清掉，isDroppedBomb 为 false',
+      q.planted === true && q.dropped === false && q.isDropped === false);
+    chk('[真机] 按住左键安放 C4 时人物定住', q.moved < 0.05, 'moved=' + q.moved);
+    chk('[真机] C4 已安放时只派一名 CT 去拆（其余不再被吸到爆心）',
+      q.ctMovers === 1, q.ctStates);
+  }
+
+  // 爆炸动画是否真的绘制上屏（hook 渲染层统计一帧提交的 sprite）
+  const animDraw = await evaluate(`(function(){
+    var m=App.match, saved=m.effects.slice();
+    var pos=[m.local.pos[0], 1.0, m.local.pos[2]];
+    function sample(t){
+      m.effects.length=0;
+      m.effects.push({type:'explosion',pos:pos.slice(),t:t,life:0.85,
+        radius:7.5,big:false,seed:1});
+      var n=0,sum=0,o=Renderer.addSprite;
+      Renderer.addSprite=function(p,s){ n++; sum+=(s||0); return o.apply(this,arguments); };
+      try { App.render(1/60); } catch(err) { }
+      Renderer.addSprite=o;
+      return {n:n,sum:sum};
+    }
+    m.effects.length=0;
+    var base=sample(-1);              // 先量基线：其它 sprite 的数量
+    m.effects.length=0;
+    var noFx=(function(){
+      var n=0,o=Renderer.addSprite;
+      Renderer.addSprite=function(){n++;return o.apply(this,arguments);};
+      try { App.render(1/60); } catch(err) { }
+      Renderer.addSprite=o; return n;
+    })();
+    var early=sample(0.02), late=sample(0.70);
+    m.effects.length=0;
+    for(var i=0;i<saved.length;i++) m.effects.push(saved[i]);
+    return JSON.stringify({noFx:noFx, early:early.n, late:late.n,
+      earlySum:early.sum, lateSum:late.sum});
+  })()`);
+  console.log('  爆炸动画实际绘制: ' + animDraw);
+  {
+    const q = typeof animDraw === 'string' ? JSON.parse(animDraw) : animDraw;
+    chk('[真机] 一次爆炸在多帧里提交大量 sprite（火球/冲击波/烟柱/碎片）',
+      q.early - q.noFx >= 25 && q.late - q.noFx >= 25,
+      'early=' + (q.early - q.noFx) + ' late=' + (q.late - q.noFx));
+    chk('[真机] 动画随时间演化（不同时刻画面不是同一张静态图）',
+      Math.abs(q.earlySum - q.lateSum) > 1,
+      'sum ' + q.earlySum.toFixed(1) + ' → ' + q.lateSum.toFixed(1));
+  }
+
   // 开镜视觉截图
   await sleep(500);
   const scopeShot = await cmd('Page.captureScreenshot', { format: 'png' });

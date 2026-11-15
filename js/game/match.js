@@ -1007,6 +1007,18 @@
       } else if (e.bot) {
         e.bot.update(dt, ctx);
       }
+      // ---- 按住左键安放 C4 时定住，不能边走边下包 ----
+      // ⚠️ 必须在 e.update()（真正按 wish 移动）之前锁：
+      //    updateBombInteraction 在循环末尾才跑，那时位置已经变了。
+      //    本地玩家的 wish 每帧由 applyLocalInput 重新写入，事后清也没用。
+      const plantHeld = e.alive && (e.wish.plant || (e.isBot && e.wish.use));
+      const defuseHeld = e.alive && e.wish.use;
+      const plantingNow = plantHeld && e.team === 'T' && e.hasBomb && e.slot === 7 &&
+        e.onGround && this.mode !== 'tdm' && !!this.siteAt(e.pos);
+      if (plantingNow || (this.bomb.planter === e && this.bomb.plantProgress > 0)) {
+        e.wish.f = 0; e.wish.r = 0; e.wish.jump = false; e.wish.walk = false;
+        e.vel[0] = 0; e.vel[2] = 0;
+      }
       e.update(dt, ctx);
       // ⚠️ 换弹完成的判定在 Entity.update 内部（finishReload），
       //    这里不要重复检测 —— 早期版本在这里检测会与 handleAutoReload 抢跑，
@@ -1056,8 +1068,7 @@
       this.updateThrowables(e, dt);
       // 炸弹交互：T 安放跟「按住左键」、CT 拆弹跟「按住 E」，两者独立。
       // Bot 没有鼠标，AI 的 wish.use 同时表示安放 / 拆弹意图，保持它原来的行为。
-      const plantHeld = e.alive && (e.wish.plant || (e.isBot && e.wish.use));
-      const defuseHeld = e.alive && e.wish.use;
+      // plantHeld / defuseHeld 已在循环开头算好（安放锁移动要用）。
       // 松手立刻作废，不能靠「停手」保住进度（两种意图分别清各自的进度）
       if (!defuseHeld && this.bomb.defuser === e) {
         this.bomb.defuser = null; this.bomb.defuseProgress = 0;
@@ -1431,14 +1442,21 @@
     return best;
   };
 
-  Match.prototype.applyDamage = function (target, dmg, part, attacker, weapon) {
+  /**
+   * @param opts.blast 爆炸伤害：无视 friendlyFire 开关，对范围内所有人（含队友、自己）生效。
+   *                   枪械 / 近战 / C4 不传，行为与以前完全一致。
+   */
+  Match.prototype.applyDamage = function (target, dmg, part, attacker, weapon, opts) {
     if (!target.alive) return;
-    if (!this.friendlyFire && attacker && attacker.team === target.team) return;  // 关闭友军伤害
+    const blast = !!(opts && opts.blast);
+    if (!blast && !this.friendlyFire && attacker && attacker.team === target.team) return;  // 关闭友军伤害
     const before = target.health;
+    const friendlyKill = attacker && attacker !== target && attacker.team === target.team;
     target.applyDamage(dmg, part, attacker, this);
     const dealt = before - target.health;
     if (attacker && attacker !== target) {
-      attacker.score += Math.round(dealt);
+      // 炸死队友不给分不给钱（否则开着手雷能刷经济），但击杀信息照常显示
+      if (!friendlyKill) attacker.score += Math.round(dealt);
       // 命中反馈：每次打中都要有 hitmarker（打不杀人也要有），否则玩家不知道有没有打中
       this.emit('hit', {
         attacker: attacker, target: target, part: part,
@@ -1460,8 +1478,8 @@
       kind: 'death', pos: [victim.pos[0], victim.pos[1] || 0, victim.pos[2]],
       t: this.time, src: attacker ? attacker.team : null
     });
-    // 击杀奖励
-    if (attacker && attacker !== victim) {
+    // 击杀奖励（炸死队友 / 友军伤害误杀不计，避免刷钱刷击杀数）
+    if (attacker && attacker !== victim && attacker.team !== victim.team) {
       const reward = w ? WEAPONS.killReward(w) : 300;
       this.addMoney(attacker, reward);
       attacker.kills++;
@@ -1517,26 +1535,39 @@
     if (!e.alive) return;
     if (e.wish.throwGrenade && e.grenadeCooldown <= 0) {
       const names = { 4: 'he', 5: 'smoke', 6: 'flash' };
-      // 优先投当前切到的手雷（4/5/6），否则回退到第一颗有存货的
-      let type = 0;
-      if (e.slot >= 4 && e.slot <= 6 && (e.grenades[names[e.slot]] || 0) > 0) type = e.slot;
-      else type = e.grenadeSlot();
-      if (type) {
-        const wname = names[type];
-        if (e.grenades[wname] > 0) {
-          e.grenades[wname]--;
-          const dir = this.aimDir(e);
-          GRENADES.throw(e, wname, e.eyePos(), dir, 18);
-          e.grenadeCooldown = 0.75;
-          // 投掷动画（后收 → 前送 → 出手）
-          e.throwAnimTotal = 0.5;
-          e.throwAnim = e.throwAnimTotal;
-          this.emit('sfx', { name: 'throw' });
-        }
+      const byName = { he: 4, smoke: 5, flash: 6 };
+      // Bot 会指定投哪一颗 / 往哪投 / 用多大力（不切槽位，避免打断开火）
+      const want = e.wish.throwType;
+      let wname = null;
+      if (want && byName[want] && (e.grenades[want] || 0) > 0) {
+        wname = want;
+      } else {
+        // 玩家：优先投当前切到的手雷（4/5/6），否则回退到第一颗有存货的
+        let type = 0;
+        if (e.slot >= 4 && e.slot <= 6 && (e.grenades[names[e.slot]] || 0) > 0) type = e.slot;
+        else type = e.grenadeSlot();
+        if (type) wname = names[type];
+      }
+      if (wname && (e.grenades[wname] || 0) > 0) {
+        e.grenades[wname]--;
+        const dir = e.wish.throwDir || this.aimDir(e);
+        const power = (e.wish.throwPower === undefined || e.wish.throwPower === null)
+          ? 18 : e.wish.throwPower;
+        GRENADES.throw(e, wname, e.eyePos(), dir, power);
+        e.grenadeCooldown = 0.75;
+        // 投掷动画（后收 → 前送 → 出手）
+        e.throwAnimTotal = 0.5;
+        e.throwAnim = e.throwAnimTotal;
+        this.emit('sfx', { name: 'throw' });
+        // 这一颗投完就没了 → 自动切回主武器，别一直举着不存在的手雷
+        if ((e.grenades[wname] || 0) <= 0 && e.slot >= 4 && e.slot <= 6) e.selectBestWeapon();
       }
       // ⚠️ 无论投没投成功都要清意图：否则没存货时 wish 会一直是 true，
       //    之后一买到手雷就立刻自动飞出去
       e.wish.throwGrenade = false;
+      e.wish.throwType = null;
+      e.wish.throwDir = null;
+      e.wish.throwPower = null;
     }
   };
 
@@ -1563,6 +1594,11 @@
           const px = e.pos[0], py = e.pos[1] + 0.1, pz = e.pos[2];
           this.setBombCarrier(e, false);
           this.bomb.planted = true;
+          // ⚠️ 安放后这颗 C4 就不再是「掉在地上可拾取的道具」了。
+          //    bomb.pos 现在指向安放点，若 dropped 残留 true，Bot 的掉落物
+          //    判定会把整队人吸到 C4 脚下（看起来像围着掉落物打转）。
+          this.bomb.dropped = false;
+          this.bomb.carrier = null;
           this.bomb.pos = [px, py, pz];          // C4 模型生成在玩家脚下
           this.bomb.timer = BOMB_FUSE;
           this.emit('banner', {
@@ -1699,13 +1735,20 @@
     if (this.bomb.carrier === e) this.bomb.carrier = null;
   };
 
+  /** 「这颗 C4 是掉在地上、可以走过去捡的道具」——安放后 / 有人携带 / 已爆炸都不算。
+   *  Bot 决策和拾取逻辑共用这一处判定，避免各写一套把已安放的 C4 当成掉落物。 */
+  Match.prototype.isDroppedBomb = function () {
+    const b = this.bomb;
+    return this.mode !== 'tdm' && !!b && !!b.dropped && !b.planted &&
+      !b.carrier && !b.exploded && !!b.pos;
+  };
+
   /**
    * 掉在地上的 C4：T 走过去自动捡起（CS 里 C4 是踩上去就拿走的，不用按键）。
    */
   Match.prototype.updateBombDrop = function () {
-    if (this.mode === 'tdm') return;
+    if (!this.isDroppedBomb()) return;
     const b = this.bomb;
-    if (!b.dropped || b.planted || !b.pos) return;
     for (const e of this.teams.T) {
       if (!e.alive || e.hasBomb) continue;
       const d = Math.hypot(e.pos[0] - b.pos[0], e.pos[2] - b.pos[2]);
@@ -2009,7 +2052,13 @@
     const cap = WEAPONS.GRENADE_CAP || { he: 1, smoke: 1, flash: 2, total: 4 };
     const gTotal = () => (e.grenades.he || 0) + (e.grenades.smoke || 0) + (e.grenades.flash || 0);
     const canTake = (t) => (e.grenades[t] || 0) < (cap[t] || 1) && gTotal() < (cap.total || 4);
-    if (moneyOf() >= 600 && canTake('he')) { buy('he'); buy('smoke'); }
+    // 三种都补上：HE 炸人、闪光配合前压、烟雾掩护拆弹 / 进攻包点。
+    // 以前只买 HE + 烟雾，Bot 手里永远没有闪光弹；门槛也从"一次性攒够 900"
+    // 改成按单件价格判断，否则中等经济时 Bot 一颗雷都不买。
+    if (canTake('flash') && moneyOf() >= 200) buy('flash');
+    if (canTake('flash') && moneyOf() >= 200) buy('flash');
+    if (canTake('he') && moneyOf() >= 300) buy('he');
+    if (canTake('smoke') && moneyOf() >= 300) buy('smoke');
     // 买完统一切到最有利的武器（主武器 > 手枪 > 刀）
     e.selectBestWeapon();
   };

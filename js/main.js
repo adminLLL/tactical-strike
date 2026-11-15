@@ -1600,12 +1600,51 @@
         } else if (fx.type === 'blood') {
           R.addSprite(fx.pos, 0.22, 'blood', [1, 1, 1, Math.max(0, 1 - fx.t / 0.4)]);
         } else if (fx.type === 'explosion') {
-          const life = fx.life || 0.4;
-          const k = Math.max(0, 1 - fx.t / life);
-          const s = (fx.big ? 1.4 : 0.6) + fx.t * (fx.big ? 7 : 5);
-          R.addSprite(fx.pos, s, 'flash', [1, 0.86, 0.52, k]);
-          R.addSprite(fx.pos, s * 1.5, 'glow', [1, 0.45, 0.15, k * 0.85]);
-          R.addSprite(fx.pos, s * 0.7, 'glow', [1, 0.95, 0.7, k]);
+          // ---- 爆炸动画：初闪 → 火球膨胀 → 冲击波环扩散 → 烟柱与碎片飞散 ----
+          // 旧版只是三个同步放大的圆盘，看不出"炸开"的过程；现在按 t/life
+          // 分段演化，且手雷建模在爆炸当帧已从 GRENADES.list 移除。
+          const life = fx.life || 0.85;
+          const u = Math.min(1, Math.max(0, fx.t / life));
+          const k = 1 - u;
+          const sc = fx.big ? 1.55 : 1;                 // C4 比手雷大
+          const R0 = (fx.radius || (fx.big ? 9 : 7.5)) * sc;
+          const seed = fx.seed || 0;
+          const p = fx.pos;
+          const grow = 1 - Math.pow(1 - Math.min(1, u / 0.55), 2);   // 前 55% 快速膨胀
+          const fade1 = Math.pow(k, 1.4), fade2 = k * k;
+
+          // ① 起爆瞬间的白光（只有前 18% 可见）
+          if (u < 0.18) {
+            const f = 1 - u / 0.18;
+            R.addSprite(p, sc * (0.9 + 5.5 * u), 'flash', [1, 1, 0.92, f]);
+          }
+          // ② 三层火球：白核 → 橙焰 → 暗红外晕，随时间胀大再淡出
+          R.addSprite(p, sc * (0.55 + 2.1 * grow), 'flash', [1, 0.96, 0.78, fade1 * 0.95]);
+          R.addSprite(p, sc * (0.85 + 3.3 * grow), 'glow', [1, 0.55, 0.16, fade1 * 0.85]);
+          R.addSprite(p, sc * (1.2 + 4.9 * grow), 'glow', [0.92, 0.26, 0.08, fade2 * 0.55]);
+          // ③ 冲击波：12 个光点围成的圆环，半径按缓出曲线扩散到伤害半径
+          const ring = R0 * (0.10 + 0.90 * (1 - k * k));
+          for (let i = 0; i < 12; i++) {
+            const a = seed + i * (Math.PI * 2 / 12);
+            R.addSprite([p[0] + Math.cos(a) * ring, p[1] + 0.22 + u * 0.35, p[2] + Math.sin(a) * ring],
+              sc * (0.30 + 0.95 * u), 'glow', [1, 0.72, 0.30, fade2 * 0.60]);
+          }
+          // ④ 上升烟柱：错层向上飘，先显后散
+          for (let i = 0; i < 6; i++) {
+            const a = seed + i * 1.7;
+            const rise = u * (1.9 + (i % 3) * 0.7);
+            R.addSprite([p[0] + Math.cos(a) * (0.25 + u * 1.1), p[1] + 0.4 + rise,
+              p[2] + Math.sin(a) * (0.25 + u * 1.1)],
+              sc * (0.65 + 1.7 * u), 'smoke', [0.42, 0.38, 0.34, 0.42 * (1 - u) * Math.min(1, u * 6)]);
+          }
+          // ⑤ 碎片火花：向外飞出并受重力下坠
+          for (let i = 0; i < 8; i++) {
+            const a = seed + i * (Math.PI * 2 / 8) + 0.3;
+            const rr = R0 * 0.72 * u;
+            const yy = 1.35 * u - 3.1 * u * u;
+            R.addSprite([p[0] + Math.cos(a) * rr, p[1] + 0.3 + yy, p[2] + Math.sin(a) * rr],
+              0.11 + 0.16 * k, 'glow', [1, 0.82, 0.35, Math.pow(k, 1.5) * 0.95]);
+          }
         } else if (fx.type === 'flash') {
           R.addSprite(fx.pos, 1.2, 'flash', [1, 1, 1, Math.max(0, 1 - fx.t / 0.5)]);
         }

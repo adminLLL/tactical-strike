@@ -69,7 +69,10 @@
       }
       if (g.fuse <= 0) {
         G.explode(g, ctx);
+        // ⚠️ 爆炸当帧就把建模从列表里摘掉，不要留到下一帧：
+        //    G.draw() 会遍历 G.list，多留一帧玩家就会看到"炸完了雷还躺在地上"。
         g.dead = true;
+        G.list.splice(i, 1);
       }
     }
 
@@ -86,16 +89,30 @@
     if (!w) return;
     if (g.type === 'he') {
       if (ctx && ctx.audio) ctx.audio.explosion(g.pos);
+      // ---- 球形伤害范围：以爆心为球心，半径 w.radius，越靠近圆心伤害越高 ----
+      // ⚠️ 旧版用「脚底到爆心」的 3D 距离 + (1-d/R)² 衰减：
+      //    ① 爆心在空中时脚底距离被高估；② 平方衰减太陡，5m 外只剩几点伤害，
+      //    玩家体感就是「高爆手雷没有伤害」；③ 走 applyDamage 被 friendlyFire
+      //    开关挡掉，队友和自己完全不掉血。
+      // 现在：躯干中心算 3D 距离、1-(d/R)² 平滑衰减、范围内至少 1 点伤害，
+      // 且无视敌我（爆炸不看阵营，也不看 friendlyFire 设置）。
+      const R = w.radius || 7.5;
       for (const e of ctx.entities) {
         if (!e.alive) continue;
-        const d = M.v3dist(e.pos, g.pos);
-        if (d > w.radius) continue;
-        const falloff = 1 - d / w.radius;
-        let dmg = w.damage * falloff * falloff;
+        const center = [e.pos[0], e.pos[1] + 0.9, e.pos[2]];   // 躯干中心
+        const d = M.v3dist(center, g.pos);
+        if (d > R) continue;
+        const t = d / R;
+        let dmg = (w.damage || 98) * (1 - t * t);
         if (e.armor > 0) dmg *= 0.55;
-        if (ctx.match) ctx.match.applyDamage(e, Math.round(dmg), 'chest', g.owner, 'he');
+        dmg = Math.max(1, Math.round(dmg));
+        // blast 标记：跳过 applyDamage 里的友军伤害开关，对范围内所有人一视同仁
+        if (ctx.match) ctx.match.applyDamage(e, dmg, 'chest', g.owner, w, { blast: true });
       }
-      if (ctx.effects) ctx.effects.push({ type: 'explosion', pos: g.pos.slice(), t: 0 });
+      if (ctx.effects) ctx.effects.push({
+        type: 'explosion', pos: g.pos.slice(), t: 0,
+        life: 0.85, radius: R, big: false, seed: Math.random() * 6.283
+      });
     } else if (g.type === 'smoke') {
       G.smokes.push({ pos: [g.pos[0], Math.max(g.pos[1], 0.9), g.pos[2]], radius: w.radius, ttl: w.duration, max: w.duration, seed: Math.random() * 10 });
       if (ctx.audio) ctx.audio.smoke(g.pos);
@@ -147,6 +164,7 @@
   G.draw = function (R) {
     const m = M.mat4();
     for (const g of G.list) {
+      if (g.dead) continue;              // 已爆炸的雷不再有建模
       M.mat4compose(m, g.pos, g.spin, g.spin * 0.6, 0, 0.13, 0.16, 0.13);
       R.addInstance(m, 'gun_polymer', [0.45, 0.55, 0.42, 1]);
     }
