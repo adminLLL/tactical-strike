@@ -225,6 +225,23 @@
   };
 
   /** 重置实体到出生点（保留金钱 / 护甲 / 手雷，武器重置为默认手枪） */
+  /**
+   * 把某个实体所有枪的弹匣 + 备弹补满。
+   * 容量取「实际属性」（有改装就是派生值），所以装了扩容弹匣的枪也能补到 45 发，
+   * 而不是按原厂 30 补 —— 后者会让玩家觉得"子弹根本没补满"。
+   */
+  Match.prototype.fillAmmo = function (e) {
+    if (!e || !e.weapons) return;
+    for (const s of [1, 2, 3]) {
+      const st = e.weapons[s];
+      if (!st) continue;
+      const def = e.weaponDef ? e.weaponDef(st) : WEAPONS.get(st.id);
+      if (!def || !def.mag) continue;             // 刀（mag=0）跳过
+      st.ammo = def.mag;
+      st.reserve = def.reserve;
+    }
+  };
+
   Match.prototype.resetEntityForTDM = function (e) {
     const team = e.team;
     const spawns = this.map.spawns[team];
@@ -249,6 +266,7 @@
     const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
     if (dp) { e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null }; e.slot = 2; }
     else e.slot = 3;
+    this.fillAmmo(e);      // 复活也补满（手枪按改装后的容量给）
   };
 
   /** 阵亡超过复活时间后重新出生 */
@@ -345,14 +363,7 @@
         }
         // 每回合开局把弹药补满（弹匣 + 备弹）。
         // 上回合把子弹打光、这回合只能拿空枪上场的体验太差；钱和枪照旧跨回合保留。
-        for (const s of [1, 2, 3]) {
-          const st = e.weapons[s];
-          if (!st) continue;
-          const w = WEAPONS.get(st.id);
-          if (!w || !w.mag) continue;
-          st.ammo = w.mag;
-          st.reserve = w.reserve;
-        }
+        this.fillAmmo(e);
         // 存活：武器 / 剩余护甲 / 头盔 / 拆弹器 / 手雷全部带到下一回合
         e.keepLoadout = false;
         // 补发装备后立刻切到最有利的武器（此处 Bot 至少该拿手枪，不该停在匕首）
@@ -1381,6 +1392,8 @@
       const slot = w.slot;
       if (e.weapons[slot]) e.weapons[slot].reserve += w.reserve;
       else e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
+      // 新枪按"实际容量"给满（改装过的扩容弹匣也算进去）
+      this.fillAmmo(e);
       if (slot === 1 || slot === 2) e.slot = slot;
       return true;
     };

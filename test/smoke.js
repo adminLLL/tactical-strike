@@ -1328,6 +1328,23 @@ console.log('\n=== 10. 局域网接口 ===');
     check('存活玩家每回合主武器弹药补满', !!st && st.ammo === 30 && st.reserve === 90,
       st && (st.ammo + '/' + st.reserve));
 
+    // --- 装过扩容弹匣的枪：要补到"实际容量"（30 → 45），而不是原厂 30 ---
+    a.weapons[1] = { id: 'ak47', ammo: 0, reserve: 0, mods: { magazine: 'mag_ext' } };
+    a.keepLoadout = true;
+    m.nextRound();
+    const ext = a.weapons[1];
+    const extDef = a.weaponDef(ext);
+    check('扩容弹匣的枪补满到实际容量（45）',
+      !!ext && extDef.mag === 45 && ext.ammo === 45, ext ? (ext.ammo + ' / cap=' + extDef.mag) : '无枪');
+    // 换弹上限也必须用派生容量，否则 30 就被判"已满"，扩容永远装不满
+    a.slot = 1;                       // ⚠️ 必须切到这把枪上，否则 finishReload 作用在别的槽
+    ext.ammo = 10;
+    const canReload = a.reload();
+    a.reloading = 1; a.finishReload();
+    check('扩容弹匣能继续换弹到 45（不再被原厂 30 卡住）',
+      canReload === true && ext.ammo === 45, ext.ammo);
+    a.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90 };
+
     // --- 匕首 / C4 不给丢 ---
     check('匕首不能丢到地上', m.dropWeapon(a, 3) === false);
     m.setBombCarrier(a, true);

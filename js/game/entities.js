@@ -156,15 +156,21 @@
     this.slot = this.weapons[1] ? 1 : (this.weapons[2] ? 2 : 3);
   };
 
+  /** 某个武器槽的"实际属性"：有改装就用派生值（弹匣容量等），否则原厂 */
+  Entity.prototype.weaponDef = function (st) {
+    if (!st) return null;
+    const base = WEAPONS.get(st.id);
+    if (!base) return null;
+    if (!st.mods || !global.MODS) return base;
+    if (!st._derived) st._derived = MODS.applyMods(base, st.mods);
+    return st._derived;
+  };
+
   Entity.prototype.weapon = function () {
     const s = this.weapons[this.slot];
     if (!s) return WEAPONS.get('knife');
-    const base = WEAPONS.get(s.id);
-    if (!base) return WEAPONS.get('knife');
-    // 改装枪：按仓库配置派生属性（结果缓存，改配置时由 refreshLoadout 清掉）
-    if (!s.mods || !global.MODS) return base;
-    if (!s._derived) s._derived = MODS.applyMods(base, s.mods);
-    return s._derived;
+    const def = this.weaponDef(s);
+    return def || WEAPONS.get('knife');
   };
   Entity.prototype.weaponState = function () { return this.weapons[this.slot] || null; };
 
@@ -357,7 +363,9 @@
   Entity.prototype.reload = function () {
     const st = this.weaponState();
     if (!st) return false;
-    const w = WEAPONS.get(st.id);
+    // 用"实际属性"：装了扩容弹匣的枪，弹匣上限是派生值（45），
+    // 否则原厂 30 就判定"已满"，扩容弹匣永远装不满
+    const w = this.weaponDef(st);
     if (!w || !w.mag) return false;
     if (this.reloading > 0) return false;
     if (st.ammo >= w.mag || st.reserve <= 0) return false;
@@ -369,7 +377,7 @@
   Entity.prototype.finishReload = function () {
     const st = this.weaponState();
     if (!st) return;
-    const w = WEAPONS.get(st.id);
+    const w = this.weaponDef(st);
     if (!w) return;
     const need = w.mag - st.ammo;
     const take = Math.min(need, st.reserve);

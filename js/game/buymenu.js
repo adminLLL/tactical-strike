@@ -323,6 +323,8 @@
             }
           }
           e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
+          // 刚买的枪按"实际容量"给满（改装过就是派生弹匣容量）
+          if (this.match && this.match.fillAmmo) this.match.fillAmmo(e);
           e.slot = slot;
           e.reloading = 0;
           e.deployTimer = 0.35;

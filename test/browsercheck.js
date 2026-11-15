@@ -503,6 +503,47 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   console.log('  本地 CT 拆弹结果: ' + defuseDone);
   await evaluate("App.keys['KeyE']=false; (window.__pausedBots||[]).forEach(function(x){ x.isBot = true; }); window.__pausedBots = null;");
 
+  // 回合补弹：打空 → 结束回合 → 新回合必须满弹。
+  // ⚠️ 在页面里单独建一场干净比赛来测：如果直接拿正在跑的那局，
+  //    结算阶段（5.5 秒）Bot 还会开火，玩家一死 keepLoadout 就变 false，
+  //    下回合自然是手枪，会把补弹有没有生效的结论带偏。
+  const ammoTest = await evaluate(`(function(){
+    var saved = App.match, savedState = App.state;
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, { maxRounds: 16 });
+    m.setMap(map);
+    var e = m.addLocal('T', '补弹测试');
+    var foe = m.addBot('CT', '靶子');
+    foe.isBot = false;                        // 不跑 AI，就不会有人开枪
+    m.startMatch();
+    m.phase = 'live'; m.phaseTimer = 60;
+
+    e.weapons[1] = { id: 'ak47', ammo: 2, reserve: 4, mods: null };
+    e.slot = 1; e.keepLoadout = true; e.alive = true; e.health = 100;
+    var before = e.weapons[1].ammo + '/' + e.weapons[1].reserve;
+
+    m.endRound('CT', '补弹测试');
+    // 手动推进（不依赖 rAF），直到进入下一回合
+    var input = { f:0, r:0, jump:false, crouch:false, walk:false, fire:false, firePressed:false, use:false, yaw:0, pitch:0 };
+    for (var i = 0; i < 900 && m.round < 2; i++) m.update(1/60, input);
+
+    var st = e.weapons[1];
+    var res = {
+      before: before,
+      round: m.round, phase: m.phase,
+      ammo: st ? (st.ammo + '/' + st.reserve) : '-',
+      slot1: st ? st.id : '-'
+    };
+    App.match = saved; App.state = savedState;
+    return res;
+  })()`);
+  console.log('  回合补弹: ' + JSON.stringify(ammoTest));
+  {
+    const a = typeof ammoTest === 'string' ? JSON.parse(ammoTest) : ammoTest;
+    chk('新回合弹药补满（2/4 → 30/90）', a.ammo === '30/90', a.ammo);
+    chk('新回合主武器仍带在身上', a.slot1 === 'ak47', a.slot1);
+  }
+
   // C4 手持模型：把炸弹塞回手里 → 第一人称应当能画出 C4（截图人工核对）
   const c4Hand = await evaluate(`(function(){
     var m = App.match;

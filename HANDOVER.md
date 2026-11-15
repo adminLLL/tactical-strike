@@ -930,6 +930,16 @@ npm run pack
     玩家更新后可能还在跑旧 JS/CSS（症状是"新功能没生效"、"改了没变化"）。
     发布前跑 `node tools/stamp.js`，它会给 index.html 里 styles.css 与 js/**.js
     统一加上 `?v=YYYYMMDDHHmm`。`server/relay.js` 已经会剥掉查询串，不受影响。
+69. **弹药相关的容量必须用「派生的实际属性」**：`MODS.applyMods()` 会给改装枪算出
+    新的 `mag`（扩容弹匣 ×1.5 → AK 45 发），但早期 `reload()` / `finishReload()` /
+    每回合补弹都写死 `WEAPONS.get(id).mag`（原厂 30）。结果：装过扩容弹匣的枪
+    永远补不满，而且 `reload()` 在 30 发时就判定"已满"，扩容等于纯装饰。
+    现在统一走 `Entity.weaponDef(st)`（有改装返回派生值）与 `Match.fillAmmo(e)`
+    （回合开始 / TDM 复活 / 买枪 / 捡枪后都调它）。
+70. **`nextRound()` 是按 `this.teams[T/CT]` 名单遍历的**：实体若不在名单里
+    （测试里手动改 `e.team` 却没同步数组就会这样），就永远轮不到补弹 / 补装备，
+    而 `endRound()` 是按 `this.entities` 遍历的 —— 两套遍历口径不一致。
+    写测试时要么保持名单一致，要么新建一场干净的比赛来测。
 
 ---
 
