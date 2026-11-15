@@ -1401,6 +1401,68 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     chk('队友走过地上的枪自动捡起', p.after === 0 && p.mateGun === 'ak47');
   }
 
+  // 5c) 阵亡掉枪落在尸体旁边（不被尸体盖住），且弹药 / 改装原样保留
+  const deathDrop = await evaluate(`(function(){
+   try {
+    var saved = App.match, savedState = App.state;
+    var map = MAPS.get('dust_rush');
+    var m = new Match(map, {mode:'bomb', maxRounds:16});
+    m.setMap(map);
+    var victim = m.addLocal('T','死者');
+    var mate = m.addBot('T','拾荒者');
+    var foe = m.addBot('CT','杀手');
+    m.startMatch();
+    App.match = m; App.state = 'playing';
+    m.groundItems.length = 0;
+
+    // 找一个真人能站住的位置（别把尸体硬塞进墙里）
+    var spots = [[3,4],[-6,2],[8,-7],[-12,-9],[15,12],[0,8]];
+    var sp = spots.filter(function(s){ return m.spotFree(s[0], s[1]); })[0];
+    if (!sp) return { error: 'no-free-spawn' };
+    victim.pos[0] = sp[0]; victim.pos[1] = 0; victim.pos[2] = sp[1];
+    victim.yaw = 0.7;
+    victim.alive = true; victim.health = 100;
+    victim.weapons[1] = { id:'ak47', ammo:7, reserve:23, mods:{ magazine:'mag_ext' } };
+    victim.slot = 1;
+
+    m.applyDamage(victim, 200, 'chest', foe, 'ak47');
+    var it = m.groundItems[0];
+    if (!it) return { error: 'no-drop' };
+    var d = Math.hypot(it.pos[0] - victim.pos[0], it.pos[2] - victim.pos[2]);
+    var ground = { dist: +d.toFixed(3), free: m.spotFree(it.pos[0], it.pos[2]),
+                   ammo: it.ammo, reserve: it.reserve,
+                   mod: it.mods && it.mods.magazine };
+
+    // 队友走过去捡起来
+    mate.alive = true; mate.weapons[1] = undefined;
+    mate.pos[0] = it.pos[0]; mate.pos[1] = 0; mate.pos[2] = it.pos[2];
+    m.updateGroundItems(1/60);
+    var st = mate.weapons[1];
+    var picked = st ? { ammo: st.ammo, reserve: st.reserve,
+                        mod: st.mods && st.mods.magazine,
+                        fromGround: st.fromGround,
+                        cap: mate.weaponDef(st).mag } : null;
+    App.match = saved; App.state = savedState;
+    return JSON.stringify({ ground: ground, picked: picked });
+   } catch (err) { return JSON.stringify({ error: String(err && err.message),
+     stack: String(err && err.stack).slice(0,160) }); }
+  })()`);
+  console.log('  阵亡落枪 / 状态保留: ' + deathDrop);
+  {
+    const d = typeof deathDrop === 'string' ? JSON.parse(deathDrop) : deathDrop;
+    const g = d.ground || {}, p = d.picked || {};
+    chk('阵亡落枪点在尸体轮廓外且仍在拾取半径内',
+      g.dist >= 0.9 && g.dist <= 1.15, 'dist=' + g.dist);
+    chk('阵亡落点没卡在墙里', g.free === true, 'free=' + g.free);
+    chk('落地弹药与改装保持死者手中状态',
+      g.ammo === 7 && g.reserve === 23 && g.mod === 'mag_ext',
+      g.ammo + '/' + g.reserve + ' ' + g.mod);
+    chk('拾取后弹药 / 改装 / 扩容容量仍是落地状态',
+      p.ammo === 7 && p.reserve === 23 && p.mod === 'mag_ext' &&
+      p.cap === 45 && p.fromGround === true,
+      JSON.stringify(p));
+  }
+
   // 6) 观战切换 / 防透视 / Bot 武器选择
   const botExtra = await evaluate(`(function(){
     var map = MAPS.get('dust_rush');

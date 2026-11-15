@@ -969,16 +969,8 @@
     /** 仓库里改了配置 → 同步到手上已经持有该武器的实体 */
     refreshLoadout(weaponId) {
       const m = this.match;
-      if (!m || !global.MODS) return;
-      const lo = MODS.getLoadout(weaponId);
-      for (const e of m.entities) {
-        for (const k in e.weapons) {
-          if (e.weapons[k].id === weaponId) {
-            e.weapons[k].mods = Object.assign({}, lo);
-            delete e.weapons[k]._derived;
-          }
-        }
-      }
+      if (!m || !global.MODS || !m.refreshLoadout) return;
+      m.refreshLoadout(weaponId, MODS.getLoadout(weaponId));
     },
 
     toggleBot() {

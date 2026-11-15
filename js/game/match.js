@@ -242,6 +242,22 @@
     }
   };
 
+  /**
+   * 玩家在武器仓库里改了某把枪的配置 → 同步到场上「属于他自己」的那些枪。
+   * 从地上捡来的枪带 fromGround 标记，改装属于落地那一刻，必须跳过；
+   * 否则一改仓库，刚捡到的别人那把满配 AK 就被洗成自己的配置。
+   */
+  Match.prototype.refreshLoadout = function (weaponId, lo) {
+    for (const e of this.entities) {
+      for (const k in e.weapons) {
+        const st = e.weapons[k];
+        if (!st || st.fromGround || st.id !== weaponId) continue;
+        st.mods = Object.assign({}, lo || {});
+        delete st._derived;
+      }
+    }
+  };
+
   Match.prototype.resetEntityForTDM = function (e) {
     const team = e.team;
     const spawns = this.map.spawns[team];
@@ -981,8 +997,9 @@
       }
     }
     victim.deaths++;
-    // 手里的主武器掉在地上（不该凭空消失），匕首 / 投掷物不丢
-    if (victim.weapons[1]) this.dropWeapon(victim, 1);
+    // 手里的主武器掉在地上（不该凭空消失），匕首 / 投掷物不丢。
+    // 落在尸体侧边，不然躺平的身体正好把枪盖住，谁也看不见
+    if (victim.weapons[1]) this.dropWeapon(victim, 1, { besideCorpse: true });
     // 掉落武器
     victim.weapons = {};
     victim.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
@@ -1222,24 +1239,68 @@
   /* ---------------- 地上的枪：丢弃 / 拾取 ---------------- */
 
   /**
+   * 阵亡掉枪的落点：尸体模型沿前后约 ±0.65m、左右 ±0.48m（见 Entity.drawCorpse），
+   * 枪身长 0.72m（半长 0.36）。中心至少离尸体 0.84m 才不会被压在躯干下面。
+   * 取 1.02m：既在尸体轮廓外，又仍在 1.15m 的自动拾取半径内（站尸体旁就能捡）。
+   * 优先挑身体侧边，被墙/箱子占了就换方向，全被围死才退回原位附近。
+   */
+  Match.prototype.corpseDropPos = function (e) {
+    const yaw = e.yaw || 0;
+    const fx = Math.sin(yaw), fz = -Math.cos(yaw);      // 前
+    const rx = Math.cos(yaw), rz = Math.sin(yaw);       // 右
+    const R = 1.02;
+    const side = Math.random() < 0.5 ? -1 : 1;
+    const cand = [
+      [side, 0], [-side, 0],
+      [side * 0.8, 0.6], [-side * 0.8, 0.6],
+      [side * 0.8, -0.6], [-side * 0.8, -0.6],
+      [0, 1], [0, -1]
+    ];
+    for (const c of cand) {
+      const x = e.pos[0] + rx * c[0] * R + fx * c[1] * R;
+      const z = e.pos[2] + rz * c[0] * R + fz * c[1] * R;
+      if (this.spotFree(x, z)) return [x, e.pos[1] + 0.10, z];
+    }
+    // 八个方向都撞墙（贴着墙角倒下）→ 绕一圈再找空位，半径仍守住「不压尸体」
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      for (const r of [0.94, 1.06, 1.12]) {
+        const x = e.pos[0] + Math.cos(a) * r;
+        const z = e.pos[2] + Math.sin(a) * r;
+        if (this.spotFree(x, z)) return [x, e.pos[1] + 0.10, z];
+      }
+    }
+    return [e.pos[0] + rx * side * 0.9, e.pos[1] + 0.10, e.pos[2] + rz * side * 0.9];
+  };
+
+  /**
    * 把某个槽位的枪丢到地上。匕首 / 投掷物 / C4 不给丢。
    * 不检查 alive：被击杀时也要能把手里的主武器掉出来（那时 alive 已经是 false 了）。
+   * opts.besideCorpse：阵亡掉落时把枪挪到尸体旁边，别被尸体模型盖住。
    */
-  Match.prototype.dropWeapon = function (e, slot) {
+  Match.prototype.dropWeapon = function (e, slot, opts) {
     if (!e || !e.weapons) return false;
     const st = e.weapons[slot];
     if (!st) return false;
     const w = WEAPONS.get(st.id);
     if (!w) return false;
     if (w.cls === 'melee' || w.cls === 'grenade' || w.cls === 'bomb') return false;
+    opts = opts || {};
+
+    const pos = opts.besideCorpse
+      ? this.corpseDropPos(e)
+      : [e.pos[0], e.pos[1] + 0.10, e.pos[2]];
 
     this.groundItems.push({
       id: st.id,
       ammo: st.ammo || 0,
       reserve: st.reserve || 0,
-      mods: st.mods || null,
-      pos: [e.pos[0], e.pos[1] + 0.10, e.pos[2]],
-      yaw: e.yaw,
+      // ⚠️ 必须拷贝：直接引用 st.mods 的话，之后任何一处（改装仓库刷新、
+      // 另一把同款枪）改动这个对象，地上这把枪的改装会跟着变，捡起来就不是落地时的配置了
+      mods: st.mods ? Object.assign({}, st.mods) : null,
+      pos: pos,
+      // 阵亡掉落时横过来放：枪身长边与「尸体→枪」的偏移方向垂直，更不容易被盖住
+      yaw: opts.besideCorpse ? (e.yaw || 0) + Math.PI / 2 : e.yaw,
       age: 0,
       ownerId: e.id        // 本人要先走开才能再捡回来（见 updateGroundItems）
     });
@@ -1290,13 +1351,26 @@
         if (slot !== 1 && slot !== 2) continue;
         if (e.weapons[slot]) continue;      // 该槽位已经有枪，不做自动替换
 
-        e.weapons[slot] = { id: it.id, ammo: it.ammo, reserve: it.reserve, mods: it.mods };
+        // 弹药与改装都按「落地那一刻」原样带走：不补满、不套拾取者的仓库配置。
+        // fromGround 让 App.refreshLoadout() 跳过这把枪，局内改装自己的仓库时
+        // 不会把别人这把枪的改装洗掉。
+        e.weapons[slot] = {
+          id: it.id, ammo: it.ammo, reserve: it.reserve,
+          mods: it.mods ? Object.assign({}, it.mods) : null,
+          fromGround: true
+        };
         if (e.isBot) e.selectBestWeapon();
         else if (e.slot === 3) e.switchSlot(slot);
         items.splice(i, 1);
         taken = true;
         if (e.isLocal) {
-          this.emit('banner', { title: '拾取了 ' + w.name, sub: '备用弹已带上', dur: 1.5, color: '#8fd6a6' });
+          const modCount = it.mods ? Object.keys(it.mods).filter(k => it.mods[k]).length : 0;
+          this.emit('banner', {
+            title: '拾取了 ' + w.name,
+            sub: it.ammo + ' / ' + it.reserve + ' 发 · ' +
+              (modCount ? '保留 ' + modCount + ' 件改装' : '原厂配置'),
+            dur: 1.5, color: '#8fd6a6'
+          });
           if (this.audio && this.audio.play) this.audio.play('ui');
         }
         break;
