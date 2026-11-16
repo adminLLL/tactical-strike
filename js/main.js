@@ -12,6 +12,8 @@
   const TOUCH_SENS_MUL = 2.2;
 
   const App = {
+    // 天气粒子（雪 / 沙 / 落叶 / 尘埃）。跟随相机循环利用，不随场景释放。
+    weather: { type: null, parts: [], t: 0 },
     state: 'menu',            // menu | lobby | playing | paused | victory
     match: null,
     room: null,
@@ -743,11 +745,124 @@
       }, 180);
     },
 
+    /* ============================================================
+       天气覆盖层（canvas 2D）
+       ------------------------------------------------------------
+       为什么不用 WebGL sprite：试过 R.addSprite 的路径，粒子确实进了
+       spriteBatch（count 对得上），但无论怎么调尺寸、颜色、深度测试都
+       不上屏。与其继续赌渲染管线，不如在 HUD 下面铺一层 2D canvas：
+       完全独立、必然可见、性能可控，雪 / 沙 / 落叶在视觉上也更自然
+       （可以画线段和椭圆，比方块贴图更像粒子）。
+       ============================================================ */
+    initWeather(map) {
+      const w = this.weather;
+      const type = (map && map.weather) || null;
+      w.type = type;
+      w.parts.length = 0;
+      w.t = 0;
+      w.cv = document.getElementById('fx-overlay');
+      w.ctx = w.cv ? w.cv.getContext('2d') : null;
+      if (!w.cv || !w.ctx) return;
+      this.resizeFx(true);
+      if (!type) { w.ctx.clearRect(0, 0, w.cv.width, w.cv.height); return; }
+      const q = Menu.settings && Menu.settings.quality;
+      const n = type === 'snow' ? (q === 'low' ? 110 : 220)
+        : type === 'sand' ? (q === 'low' ? 80 : 160)
+          : type === 'leaf' ? (q === 'low' ? 55 : 110)
+            : (q === 'low' ? 60 : 130);
+      for (let i = 0; i < n; i++) w.parts.push(this.spawnWeather());
+    },
+
+    resizeFx(force) {
+      const w = this.weather;
+      if (!w.cv) return;
+      const dpr = Math.min(2, global.devicePixelRatio || 1);
+      const cw = Math.max(1, Math.floor(w.cv.clientWidth * dpr));
+      const ch = Math.max(1, Math.floor(w.cv.clientHeight * dpr));
+      if (force || w.cv.width !== cw || w.cv.height !== ch) {
+        w.cv.width = cw; w.cv.height = ch;
+        w.dpr = dpr;
+      }
+    },
+
+    spawnWeather() {
+      return {
+        x: Math.random(), y: Math.random(),
+        r: 0.5 + Math.random() * 1.7,
+        sp: 0.45 + Math.random() * 1.35,
+        ph: Math.random() * 6.283,
+        sw: 0.4 + Math.random() * 1.6,
+        a: 0.30 + Math.random() * 0.55,
+        rot: Math.random() * 6.283
+      };
+    },
+
+    drawWeather(dt) {
+      const w = this.weather;
+      if (!w.ctx || !w.cv) return;
+      this.resizeFx(false);
+      const ctx = w.ctx, cv = w.cv;
+      if (!w.type) return;
+      const W = cv.width, H = cv.height;
+      const dpr = w.dpr || 1;
+      w.t += dt;
+      const t = w.t;
+      const type = w.type;
+      ctx.clearRect(0, 0, W, H);
+      ctx.lineCap = 'round';
+
+      // 屏幕归一化速度（每秒占屏幕的比例）
+      const vy = type === 'snow' ? 0.11 : type === 'sand' ? 0.035 : type === 'leaf' ? 0.075 : 0.045;
+      const vx = type === 'sand' ? 0.32 : type === 'snow' ? 0.02 : 0.05;
+
+      for (let i = 0; i < w.parts.length; i++) {
+        const p = w.parts[i];
+        p.y += vy * p.sp * dt;
+        p.x += (vx * p.sp + Math.sin(t * 1.1 + p.ph) * 0.012 * p.sw) * dt;
+        p.rot += dt * 1.4 * p.sw;
+        if (p.y > 1.02) { p.y -= 1.04; p.x = Math.random(); }
+        if (p.x > 1.02) p.x -= 1.04;
+        else if (p.x < -0.02) p.x += 1.04;
+
+        const sx = p.x * W, sy = p.y * H;
+        const r = p.r * dpr;
+
+        if (type === 'snow') {
+          ctx.globalAlpha = p.a * 0.95;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(sx, sy, r, 0, 6.283); ctx.fill();
+        } else if (type === 'sand') {
+          ctx.globalAlpha = p.a * 0.75;
+          ctx.strokeStyle = '#d8c08a';
+          ctx.lineWidth = Math.max(1, r * 0.9);
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx - r * 9, sy + r * 1.2);
+          ctx.stroke();
+        } else if (type === 'leaf') {
+          ctx.globalAlpha = p.a * 0.9;
+          ctx.fillStyle = i % 3 === 0 ? '#7d9c46' : (i % 3 === 1 ? '#5c7f38' : '#93a85a');
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.rotate(p.rot);
+          ctx.beginPath(); ctx.ellipse(0, 0, r * 2.2, r * 1.0, 0, 0, 6.283); ctx.fill();
+          ctx.restore();
+        } else {
+          // 工业尘埃：暖灰、更淡更小，别在暗背景下被看成雪花
+          ctx.globalAlpha = p.a * 0.22;
+          ctx.fillStyle = '#b6a894';
+          ctx.beginPath(); ctx.arc(sx, sy, r * 0.8, 0, 6.283); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+    },
+
     onSetting(key, v) {
       switch (key) {
         case 'quality': Renderer.setQuality(v); break;
         case 'res': Renderer.setRenderScale(v / 100); break;
         case 'vol': if (global.Audio) Audio.setVolume(v / 100); break;
+        case 'bgmVol': if (global.Audio && Audio.setBgmVolume) Audio.setBgmVolume(v / 100); break;
         case 'cross': HUD.setCrosshairSize(v); break;
         case 'ff':
           // 友军伤害开关实时生效
@@ -980,8 +1095,17 @@
 
       m.setMap(map);
       HUD.setMap(map);
+      this.initWeather(map);
       BUYMENU.setContext(local, m);
       m.startMatch();
+
+      // 背景音乐：每张地图一个主题（desert / jungle / canal / ice），
+      // 由 BGM 模块现场合成，不依赖任何音频文件。
+      if (global.Audio && Audio.startBgm) {
+        Audio.resume();
+        Audio.setBgmVolume((Menu.settings.bgmVol === undefined ? 55 : Menu.settings.bgmVol) / 100);
+        Audio.startBgm(map.bgm || 'desert');
+      }
 
       // 练习模式：热身
       if (!room && Menu.settings.warmupOnly) {
@@ -1066,7 +1190,10 @@
       Menu.showPause(false);
       if (document.exitPointerLock) document.exitPointerLock();
       Menu.showVictory(result, VICTORY_AUTO_SEC);
-      if (global.Audio) Audio.play('ui');
+      if (global.Audio) {
+        Audio.play('ui');
+        if (Audio.stopBgm) Audio.stopBgm();
+      }
     },
 
     /** 结算倒计时（只由 victory 状态下的主循环推进，不用定时器，免得反复进场累积） */
@@ -1750,6 +1877,7 @@
       }
 
       R.render();
+      this.drawWeather(dt);
 
       // ---- HUD ----
       // 雷达要跟着"当前看谁"转：活着时是自己，阵亡观战时是被观战的那个队友；

@@ -7,6 +7,7 @@
 
   const A = {
     ctx: null, master: null, enabled: true, volume: 0.7,
+    bgmVolume: 0.55,          // 背景音乐音量，独立于音效总音量
     listener: [0, 0, 0], maxDist: 55,
 
     init() {
@@ -34,6 +35,27 @@
 
     resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
     setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = v; },
+
+    /* ---------------- 背景音乐（委托给 BGM 模块） ---------------- */
+    /**
+     * 按地图主题播放背景音乐。
+     * 主题 id 与地图 theme 字段一致：desert / jungle / canal / ice。
+     * ⚠️ 浏览器要求「用户手势后才能出声」，所以这里只是建链 + 排程，
+     *    真正 resume() 由首次点击 / 按键触发（见 main.js 的 unlockAudio）。
+     */
+    startBgm(theme) {
+      if (!this.enabled) return false;
+      if (!this.ctx) this.init();
+      if (!this.ctx || !global.BGM) return false;
+      global.BGM.ensure(this.ctx, this.master);
+      global.BGM.setVolume(this.bgmVolume);
+      return global.BGM.play(theme);
+    },
+    stopBgm() { if (global.BGM) global.BGM.stop(); },
+    setBgmVolume(v) {
+      this.bgmVolume = Math.max(0, Math.min(1, v));
+      if (global.BGM) global.BGM.setVolume(this.bgmVolume);
+    },
 
     /* ---------------- 基础构件 ---------------- */
     noise(dur, gain, filterType, freq, q, dest) {

@@ -120,6 +120,224 @@
       });
     },
     ceiling(ctx) { grain(ctx, [122, 118, 112], 26, 16, 41); },
+
+    /* ===== 荒漠 / 伊斯兰建筑 ===== */
+    // 伊斯兰几何花纹砖：八角星 + 菱形，米黄底 + 青绿与暗金勾边
+    islam_tile(ctx) {
+      grain(ctx, [206, 180, 138], 22, 26, 211);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(52,116,116,0.55)'; ctx.lineWidth = 3;
+      const step = SIZE / 4;
+      for (let gy = 0; gy < 4; gy++) {
+        for (let gx = 0; gx < 4; gx++) {
+          const cx = gx * step + step / 2, cy = gy * step + step / 2;
+          const R = step * 0.42;
+          // 八角星：两个错开 45° 的方块
+          for (const rot of [0, Math.PI / 4]) {
+            ctx.beginPath();
+            for (let k = 0; k < 4; k++) {
+              const a = rot + k * Math.PI / 2;
+              const x = cx + Math.cos(a) * R, y = cy + Math.sin(a) * R;
+              k ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+            }
+            ctx.closePath(); ctx.stroke();
+          }
+          // 中心点
+          ctx.fillStyle = 'rgba(170,126,56,0.55)';
+          ctx.beginPath(); ctx.arc(cx, cy, step * 0.07, 0, 7); ctx.fill();
+        }
+      }
+      ctx.restore();
+    },
+    // 风蚀沙丘：柔和的斜向明暗 + 风纹
+    dune_sand(ctx) {
+      grain(ctx, [196, 168, 118], 26, 34, 223, 4);
+      ctx.save();
+      for (let i = 0; i < 26; i++) {
+        const y = (i / 26) * SIZE + (RND.hash2(i, 3, 229) - 0.5) * 8;
+        ctx.strokeStyle = 'rgba(150,124,82,' + (0.05 + RND.hash2(i, 7, 231) * 0.10) + ')';
+        ctx.lineWidth = 1 + RND.hash2(i, 9, 233) * 2.4;
+        ctx.beginPath();
+        for (let x = 0; x <= SIZE; x += 8) {
+          const yy = y + Math.sin(x * 0.05 + i) * 3.2;
+          x ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+    // 浅色大理石（清真寺地面 / 台基）
+    marble(ctx) {
+      grain(ctx, [214, 210, 200], 12, 20, 239);
+      ctx.save();
+      const r = RND.make(241);
+      for (let i = 0; i < 14; i++) {
+        ctx.strokeStyle = 'rgba(150,146,138,' + (0.10 + r() * 0.14) + ')';
+        ctx.lineWidth = 0.8 + r() * 1.6;
+        ctx.beginPath();
+        let x = r() * SIZE, y = r() * SIZE;
+        ctx.moveTo(x, y);
+        for (let k = 0; k < 6; k++) { x += (r() - 0.5) * 70; y += (r() - 0.3) * 60; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+    // 金色穹顶：竖向棱线 + 高光，让半球看起来有金属光泽
+    gold_dome(ctx) {
+      grain(ctx, [176, 136, 58], 16, 12, 251);
+      ctx.save();
+      for (let x = 0; x < SIZE; x += 16) {
+        const a = 0.10 + 0.16 * Math.abs(Math.sin(x * 0.12));
+        ctx.fillStyle = 'rgba(255,226,150,' + a + ')';
+        ctx.fillRect(x, 0, 6, SIZE);
+      }
+      const g = ctx.createLinearGradient(0, 0, 0, SIZE);
+      g.addColorStop(0, 'rgba(255,240,190,0.35)');
+      g.addColorStop(0.5, 'rgba(120,86,26,0.18)');
+      g.addColorStop(1, 'rgba(255,232,170,0.22)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, SIZE, SIZE);
+      ctx.restore();
+    },
+
+    /* ===== 雨林 ===== */
+    // 树皮：深棕 + 纵向沟裂
+    bark(ctx) {
+      grain(ctx, [96, 76, 54], 30, 14, 263);
+      ctx.save();
+      const r = RND.make(269);
+      for (let i = 0; i < 34; i++) {
+        const x = (i / 34) * SIZE + r() * 5;
+        ctx.strokeStyle = 'rgba(38,28,18,' + (0.22 + r() * 0.35) + ')';
+        ctx.lineWidth = 1 + r() * 3.2;
+        ctx.beginPath();
+        let y = 0, xx = x;
+        ctx.moveTo(xx, y);
+        while (y < SIZE) { y += 12 + r() * 18; xx += (r() - 0.5) * 5; ctx.lineTo(xx, y); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+    // 树叶层：深浅不一的绿色斑块，用作树冠
+    leaf(ctx) {
+      grain(ctx, [54, 92, 48], 34, 10, 271);
+      ctx.save();
+      const r = RND.make(277);
+      for (let i = 0; i < 40; i++) {
+        const x = r() * SIZE, y = r() * SIZE, rad = 10 + r() * 22;
+        ctx.fillStyle = r() < 0.5
+          ? 'rgba(28,64,30,' + (0.25 + r() * 0.3) + ')'
+          : 'rgba(110,150,64,' + (0.18 + r() * 0.25) + ')';
+        ctx.beginPath(); ctx.ellipse(x, y, rad, rad * 0.62, r() * 3, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    },
+    // 藤蔓：垂直的绿色细条
+    vine(ctx) {
+      grain(ctx, [44, 66, 34], 22, 9, 281);
+      ctx.save();
+      const r = RND.make(283);
+      for (let i = 0; i < 14; i++) {
+        const x = (i / 14) * SIZE + r() * 8;
+        ctx.strokeStyle = 'rgba(96,140,62,' + (0.35 + r() * 0.35) + ')';
+        ctx.lineWidth = 2 + r() * 3.5;
+        ctx.beginPath();
+        let y = -4, xx = x;
+        ctx.moveTo(xx, y);
+        while (y < SIZE + 4) { y += 14; xx += Math.sin(y * 0.09 + i) * 6; ctx.lineTo(xx, y); }
+        ctx.stroke();
+      }
+      ctx.restore();
+    },
+    // 雨林地面：腐叶土 + 苔藓斑
+    moss_floor(ctx) {
+      grain(ctx, [64, 54, 38], 30, 12, 293, 4);
+      ctx.save();
+      const r = RND.make(307);
+      for (let i = 0; i < 30; i++) {
+        ctx.fillStyle = 'rgba(58,92,44,' + (0.15 + r() * 0.28) + ')';
+        ctx.beginPath(); ctx.arc(r() * SIZE, r() * SIZE, 8 + r() * 20, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    },
+
+    /* ===== 运河货场：工业 ===== */
+    // 金属格栅（走道 / 检修平台）
+    grate(ctx) {
+      grain(ctx, [104, 108, 114], 14, 6, 311);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(40,44,48,0.85)'; ctx.lineWidth = 5;
+      for (let i = 0; i <= SIZE; i += 32) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, SIZE); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(SIZE, i); ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(150,156,164,0.35)'; ctx.lineWidth = 1.5;
+      for (let i = 0; i <= SIZE; i += 32) {
+        ctx.beginPath(); ctx.moveTo(i + 4, 0); ctx.lineTo(i + 4, SIZE); ctx.stroke();
+      }
+      ctx.restore();
+    },
+    // 通风管铁皮：横向接缝 + 铆钉
+    duct(ctx) {
+      grain(ctx, [146, 150, 156], 12, 5, 317);
+      ctx.save();
+      ctx.fillStyle = 'rgba(88,92,98,0.55)';
+      for (let y = 0; y < SIZE; y += 64) {
+        ctx.fillRect(0, y, SIZE, 5);
+        ctx.fillStyle = 'rgba(190,196,204,0.35)';
+        ctx.fillRect(0, y + 5, SIZE, 2);
+        ctx.fillStyle = 'rgba(88,92,98,0.55)';
+      }
+      ctx.fillStyle = 'rgba(120,126,132,0.9)';
+      for (let y = 16; y < SIZE; y += 64) {
+        for (let x = 18; x < SIZE; x += 52) {
+          ctx.beginPath(); ctx.arc(x, y, 3, 0, 7); ctx.fill();
+        }
+      }
+      ctx.restore();
+    },
+    // 脚手架钢管：橙黄防锈漆 + 磨损
+    scaffold(ctx) {
+      grain(ctx, [178, 132, 48], 20, 8, 331);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(120,84,26,0.5)'; ctx.lineWidth = 2;
+      for (let y = 0; y < SIZE; y += 48) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(SIZE, y); ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(80,58,18,0.35)';
+      const r = RND.make(337);
+      for (let i = 0; i < 24; i++) ctx.fillRect(r() * SIZE, r() * SIZE, 4 + r() * 10, 3);
+      ctx.restore();
+    },
+
+    /* ===== 冰封 ===== */
+    snow(ctx) {
+      grain(ctx, [226, 232, 240], 14, 16, 347, 4);
+      ctx.save();
+      const r = RND.make(349);
+      for (let i = 0; i < 60; i++) {
+        ctx.fillStyle = 'rgba(196,214,236,' + (0.15 + r() * 0.25) + ')';
+        ctx.beginPath(); ctx.arc(r() * SIZE, r() * SIZE, 6 + r() * 18, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    },
+    ice_wall(ctx) {
+      grain(ctx, [150, 184, 208], 20, 18, 353);
+      ctx.save();
+      const r = RND.make(359);
+      ctx.strokeStyle = 'rgba(236,248,255,0.55)'; ctx.lineWidth = 1.5;
+      for (let i = 0; i < 18; i++) {
+        ctx.beginPath();
+        let x = r() * SIZE, y = r() * SIZE;
+        ctx.moveTo(x, y);
+        for (let k = 0; k < 4; k++) { x += (r() - 0.5) * 90; y += (r() - 0.5) * 90; ctx.lineTo(x, y); }
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgba(120,164,196,0.22)';
+      for (let i = 0; i < 10; i++) {
+        ctx.beginPath(); ctx.ellipse(r() * SIZE, r() * SIZE, 14 + r() * 26, 8 + r() * 16, r() * 3, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    },
     concrete(ctx) {
       grain(ctx, [140, 141, 143], 34, 26, 53);
       const r = RND.make(59); ctx.save(); ctx.strokeStyle = 'rgba(60,60,64,0.5)'; ctx.lineWidth = 1;

@@ -1,6 +1,6 @@
 {
   "name": "tactical-strike",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "离线网页版 CS 风格战术竞技 FPS —— TACTICAL STRIKE（零依赖，纯前端 + 零依赖中继服务器）",
   "private": true,
   "scripts": {

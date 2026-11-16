@@ -5,13 +5,15 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611162113">
+<link rel="stylesheet" href="styles.css?v=202611162147">
 </head>
 <body>
 <div id="app">
   <canvas id="gl"></canvas>
 
   <!-- ======================= HUD ======================= -->
+  <!-- 天气覆盖层：canvas 2D 画雪花 / 沙尘 / 落叶，独立于 WebGL 管线 -->
+  <canvas id="fx-overlay"></canvas>
   <div id="hud" class="hidden">
     <div id="crosshair">
       <div class="ch-dot"></div>
@@ -204,7 +206,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.7.0</span>
+      <span id="app-version">ver1.8.0</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -428,6 +430,9 @@
         <label class="field">主音量 <output id="out-vol">70</output>
           <input type="range" id="set-vol" min="0" max="100" step="5" value="70">
         </label>
+        <label class="field">背景音乐 <output id="out-bgm">55</output>
+          <input type="range" id="set-bgm" min="0" max="100" step="5" value="55">
+        </label>
         <label class="field">准星大小 <output id="out-cross">4</output>
           <input type="range" id="set-cross" min="0" max="14" step="1" value="4">
         </label>
@@ -488,10 +493,22 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 35 次提交 · 7 个功能版本 · 33 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 36 次提交 · 8 个功能版本 · 36 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.7.0</span> <small>射线穿墙根因 · Bot 蹭墙修复 · 远距射击纪律 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.8.0</span> <small>四图主题重做 · 程序化 BGM · 音乐音量 · 当前版本</small></h3>
+          <ul>
+            <li><b>荒漠据点</b>：加入伊斯兰建筑群——四角宣礼塔、A/B 包点的金色穹顶小殿、尖拱门、八角星几何花纹砖；外墙之外堆起干谷岩壁，地面铺风蚀沙丘；天空换成沙黄色、雾里带尘土，配合扬沙粒子，整张图是「沙暴里的据点」</li>
+            <li><b>雨林要塞</b>（原「绿洲要塞」重做）：墙换成巨树树皮，包点覆苔藓与落叶，八棵带板根与三层树冠的巨树、六道从高处垂下的藤蔓帘、三根倒伏巨木当掩体；光照改成透过树冠的绿黄散射光，浓湿雾，落叶持续飘落</li>
+            <li><b>运河货场</b>：改为真正的三层垂直地图——一圈「回」字形二层钢格栅天桥（宽 3m，带脚手架护栏与支撑柱）+ 东南角三层观测台，两部 9 级钢梯上下，中央货场头顶架着通风管；Bot 守点时有概率主动爬上高架</li>
+            <li><b>冰封禁区</b>：外墙与隔墙改半透明冰墙，墙顶垂下冰柱，地面铺雪丘，高台覆积雪，包点是压实的冰面；天空冷蓝、雪雾弥漫，雪花持续飘落</li>
+            <li><b>四套程序化背景音乐</b>（纯 WebAudio 合成，无音频文件）：荒漠是 Maqam Hijaz 音阶的拨弦 + 手鼓 Dum/Tak + 持续低音；雨林是虫鸣、鸟叫与潮湿底噪；运河是低频机械轰鸣、金属敲击与远处汽笛；冰封是呼啸风声与偶发冰裂。用绝对时间提前排程，切到后台也不会卡拍</li>
+            <li><b>设置新增「背景音乐」独立音量</b>（与主音量分开），默认 55%；换图自动切换曲目，结算时淡出</li>
+            <li>技术修复：路点高度吸附不再把高空路点拉回地面（垂直地图必需）；导航连线改为双向判定；四张图 100% 连通、路点 328 个零问题</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.7.0 <small>射线穿墙根因 · Bot 蹭墙修复 · 远距射击纪律 · 当前版本</small></h3>
           <ul>
             <li>修复一个影响全局的碰撞射线 bug：射线检测在「终点所在的 4m 网格」里从未查询碰撞体，等于那一段里的墙全部隐形。这是「Bot 隔着墙锁定你」「子弹打穿贴脸的墙」的真正根因——实测 4000 条随机射线里有 8.8% 漏检了本应命中的墙</li>
             <li>顺带修复地图加载后的第一条视线永远通畅（空间哈希的版本戳初值与标记数组全 0 撞车，导致第一次查询把所有碰撞体当成「已处理」跳过）</li>
@@ -644,7 +661,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 7 个功能批次（碰撞射线与 Bot 寻路），故为 ver1.7.0。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 8 个功能批次（四图主题与背景音乐），故为 ver1.8.0。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -690,28 +707,29 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611162113"></script>
-<script src="js/util/rng.js?v=202611162113"></script>
-<script src="js/util/device.js?v=202611162113"></script>
-<script src="js/engine/glutil.js?v=202611162113"></script>
-<script src="js/engine/textures.js?v=202611162113"></script>
-<script src="js/engine/renderer.js?v=202611162113"></script>
-<script src="js/engine/nav.js?v=202611162113"></script>
-<script src="js/game/maps.js?v=202611162113"></script>
-<script src="js/game/weapons.js?v=202611162113"></script>
-<script src="js/game/mods.js?v=202611162113"></script>
-<script src="js/game/collision.js?v=202611162113"></script>
-<script src="js/game/entities.js?v=202611162113"></script>
-<script src="js/game/bots.js?v=202611162113"></script>
-<script src="js/game/grenades.js?v=202611162113"></script>
-<script src="js/game/match.js?v=202611162113"></script>
-<script src="js/game/buymenu.js?v=202611162113"></script>
-<script src="js/audio/audio.js?v=202611162113"></script>
-<script src="js/net/transport.js?v=202611162113"></script>
-<script src="js/net/room.js?v=202611162113"></script>
-<script src="js/ui/hud.js?v=202611162113"></script>
-<script src="js/ui/arsenal.js?v=202611162113"></script>
-<script src="js/ui/menu.js?v=202611162113"></script>
-<script src="js/main.js?v=202611162113"></script>
+<script src="js/util/math.js?v=202611162147"></script>
+<script src="js/util/rng.js?v=202611162147"></script>
+<script src="js/util/device.js?v=202611162147"></script>
+<script src="js/engine/glutil.js?v=202611162147"></script>
+<script src="js/engine/textures.js?v=202611162147"></script>
+<script src="js/engine/renderer.js?v=202611162147"></script>
+<script src="js/engine/nav.js?v=202611162147"></script>
+<script src="js/game/maps.js?v=202611162147"></script>
+<script src="js/game/weapons.js?v=202611162147"></script>
+<script src="js/game/mods.js?v=202611162147"></script>
+<script src="js/game/collision.js?v=202611162147"></script>
+<script src="js/game/entities.js?v=202611162147"></script>
+<script src="js/game/bots.js?v=202611162147"></script>
+<script src="js/game/grenades.js?v=202611162147"></script>
+<script src="js/game/match.js?v=202611162147"></script>
+<script src="js/game/buymenu.js?v=202611162147"></script>
+<script src="js/audio/audio.js?v=202611162147"></script>
+<script src="js/audio/bgm.js?v=202611162147"></script>
+<script src="js/net/transport.js?v=202611162147"></script>
+<script src="js/net/room.js?v=202611162147"></script>
+<script src="js/ui/hud.js?v=202611162147"></script>
+<script src="js/ui/arsenal.js?v=202611162147"></script>
+<script src="js/ui/menu.js?v=202611162147"></script>
+<script src="js/main.js?v=202611162147"></script>
 </body>
 </html>

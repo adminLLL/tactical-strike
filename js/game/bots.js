@@ -463,7 +463,12 @@
       // ⚠️ 旧版 T 的 objective 直接等于 bombPos，整队朝已安放的 C4 聚集，
       //    观感就是「匪徒被 C4 吸过去」，倒计时一到还会被自己的 C4 一起炸死。
       this.state = 'hold';
-      this.objective = this.bombGuardPoint(m);
+      {
+        const gp = this.bombGuardPoint(m);
+        // 垂直地图（运河的二层钢廊 / 三层观测台）：守点时有一定概率上高架。
+        // 不这么做的话，A* 永远只在地面走，二层就只是给玩家看的布景。
+        this.objective = this.preferHighGround(gp) || gp;
+      }
       return;
     }
 
@@ -1138,6 +1143,36 @@
         if (hits.length) w.jump = true;
       }
     }
+  };
+
+  /**
+   * 守点时是否要走高处。
+   * 每 5~9 秒重新掷一次，避免 objective 每帧抖动导致 Bot 在楼梯上来回摇摆。
+   * 只在「高架离守点不远（≤16m）且高出 2m 以上」时才考虑。
+   */
+  BotController.prototype.preferHighGround = function (base) {
+    const m = this.match;
+    if (!base) return null;
+    if (this._hgUntil == null || m.time > this._hgUntil) {
+      // 周期必须够长：上二层要绕到楼梯再爬 9 级，5 秒根本走不到，
+      // 目标就会被重掷掉（实测 150 秒里从没上过二层）。
+      this._hgUntil = m.time + 14 + Math.random() * 6;
+      this._hgGoal = Math.random() < 0.35 ? this.findHighGround(base) : null;
+    }
+    return this._hgGoal;
+  };
+
+  BotController.prototype.findHighGround = function (base) {
+    if (!global.NAV || !NAV.nodes || !NAV.nodes.length) return null;
+    let best = null, bd = Infinity;
+    for (const n of NAV.nodes) {
+      if (n.p[1] < base[1] + 2.0) continue;        // 至少高 2m 才算「二层」
+      const d = Math.hypot(n.p[0] - base[0], n.p[2] - base[2]);
+      if (d > 24 || d >= bd) continue;
+      bd = d;
+      best = n.p;
+    }
+    return best ? [best[0], best[1], best[2]] : null;
   };
 
   /** 世界向量 -> 实体局部(前, 右) */

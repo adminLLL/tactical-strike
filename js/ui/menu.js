@@ -10,11 +10,11 @@
     //    更新日志的「当前版本」两个节点都改写成 'ver' + version。
     //    index.html 里那两处静态文本只是没跑 JS 时的兜底，两边必须一起改，
     //    否则页面会显示成「静态写的新版本 + 运行时覆盖的旧版本」两份版本号。
-    version: '1.7.0',
+    version: '1.8.0',
     hooks: {},
     selectedMapId: MAPS[0].id,
     settings: {
-      quality: 'medium', res: 100, sens: 100, fov: 90, vol: 70,
+      quality: 'medium', res: 100, sens: 100, fov: 90, vol: 70, bgmVol: 55,
       cross: 4, invert: false, fastSwitch: true, ff: false,
       botDifficulty: 'normal',     // 全局默认 Bot 难度（快速开始 / 新建房间都用它）
       inputMode: 'auto'            // 操作方式：auto（自动识别）| touch（虚拟按键）| mouse（键鼠）
@@ -480,6 +480,7 @@
       bind('set-sens', 'sens', 'range', 'out-sens');
       bind('set-fov', 'fov', 'range', 'out-fov');
       bind('set-vol', 'vol', 'range', 'out-vol');
+      bind('set-bgm', 'bgmVol', 'range', 'out-bgm');
       bind('set-cross', 'cross', 'range', 'out-cross');
       bind('set-ff', 'ff', 'bool');
       bind('set-invert', 'invert', 'bool');
@@ -549,12 +550,14 @@
       const chk = (id, v) => { const e = document.getElementById(id); if (e) e.checked = !!v; };
       set('set-quality', s.quality); set('set-res', s.res); set('set-sens', s.sens);
       set('set-fov', s.fov); set('set-vol', s.vol); set('set-cross', s.cross);
+      set('set-bgm', s.bgmVol === undefined ? 55 : s.bgmVol);
       chk('set-ff', s.ff); chk('set-invert', s.invert); chk('set-toggle', s.fastSwitch);
       set('set-botdiff', s.botDifficulty || 'normal');
       set('set-inputmode', s.inputMode || 'auto');
       const out = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
       out('out-res', s.res + '%'); out('out-sens', (s.sens / 100).toFixed(2));
       out('out-fov', s.fov); out('out-vol', s.vol); out('out-cross', s.cross);
+      out('out-bgm', s.bgmVol === undefined ? 55 : s.bgmVol);
     },
 
     saveSettings() {

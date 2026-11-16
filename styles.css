@@ -265,6 +265,10 @@ input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 .load-text { margin-top: 12px; font-size: 12px; color: #8d99aa; letter-spacing: .1em; }
 
 /* ===================== HUD ===================== */
+#fx-overlay {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  z-index: 9; pointer-events: none; display: block;
+}
 #hud { position: absolute; inset: 0; z-index: 10; pointer-events: none; font-family: Consolas, "Courier New", monospace; }
 
 #crosshair { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }

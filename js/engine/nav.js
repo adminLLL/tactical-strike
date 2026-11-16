@@ -135,8 +135,10 @@
         const a = k * Math.PI / 4;
         const x = p[0] + Math.cos(a) * r;
         const z = p[2] + Math.sin(a) * r;
-        const y = NAV.groundYAt(x, z, p[1]);
-        const q = [x, y, z];
+        // ⚠️ 高度必须沿用路点自己的 y，不能用 groundYAt 重新采样：
+        //    垂直地图（运河二层 y=3.6）上贴着护栏的路点会被判非法，
+        //    一旦按地面重采样就会把整层路点拉回 y=0，二层直接废掉。
+        const q = [x, p[1], z];
         if (standable(q)) {
           if (out) {
             out.moved++;
