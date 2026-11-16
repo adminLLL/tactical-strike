@@ -786,9 +786,14 @@
     },
 
     spawnWeather() {
+      const c = this.camPos || [0, 2, 0];
+      const R2 = 22;
       return {
-        x: Math.random(), y: Math.random(),
-        r: 0.5 + Math.random() * 1.7,
+        // 世界坐标（不是屏幕坐标）—— 转视角时粒子留在原地，才有「空气里有东西」的感觉
+        x: c[0] + (Math.random() - 0.5) * R2 * 2,
+        y: c[1] - 6 + Math.random() * 22,
+        z: c[2] + (Math.random() - 0.5) * R2 * 2,
+        size: 0.05 + Math.random() * 0.11,   // 世界尺寸（米）
         sp: 0.45 + Math.random() * 1.35,
         ph: Math.random() * 6.283,
         sw: 0.4 + Math.random() * 1.6,
@@ -797,61 +802,94 @@
       };
     },
 
+    /**
+     * 天气粒子（世界空间 + 透视投影）
+     *
+     * ⚠️ 必须用世界坐标再投影，不能直接画屏幕坐标：
+     *    屏幕空间里粒子位置是 (0~1, 0~1) 的屏幕比例，玩家一转头粒子跟着画面平移，
+     *    看上去像「贴在镜头玻璃上的脏点」，完全没有空间感（用户实际反馈就是这个）。
+     *    现在每颗粒子有世界坐标，用 Renderer 的 viewProj 做一次投影，转视角时
+     *    粒子在世界中固定、屏幕上自然滑过，近大远小也交给透视。
+     */
     drawWeather(dt) {
       const w = this.weather;
       if (!w.ctx || !w.cv) return;
       this.resizeFx(false);
       const ctx = w.ctx, cv = w.cv;
       if (!w.type) return;
+      const R = global.Renderer;
+      if (!R || !R.viewProj || !R.camPos) return;
+      const m = R.viewProj;
+      const c = R.camPos;
       const W = cv.width, H = cv.height;
-      const dpr = w.dpr || 1;
+      const focal = H * 0.5;           // fov≈90° → tan(45°)=1，屏幕焦距就是半屏高
+      const R2 = 22;
       w.t += dt;
       const t = w.t;
       const type = w.type;
       ctx.clearRect(0, 0, W, H);
       ctx.lineCap = 'round';
 
-      // 屏幕归一化速度（每秒占屏幕的比例）
-      const vy = type === 'snow' ? 0.11 : type === 'sand' ? 0.035 : type === 'leaf' ? 0.075 : 0.045;
-      const vx = type === 'sand' ? 0.32 : type === 'snow' ? 0.02 : 0.05;
+      const fall = type === 'snow' ? 1.6 : type === 'sand' ? 0.35 : type === 'leaf' ? 0.9 : 0.5;
+      const windX = type === 'sand' ? 6.0 : type === 'snow' ? 0.35 : 0.6;
 
       for (let i = 0; i < w.parts.length; i++) {
         const p = w.parts[i];
-        p.y += vy * p.sp * dt;
-        p.x += (vx * p.sp + Math.sin(t * 1.1 + p.ph) * 0.012 * p.sw) * dt;
+        p.y -= fall * p.sp * dt;
+        p.x += (Math.sin(t * 1.1 + p.ph) * 0.7 + windX) * dt;
+        p.z += Math.cos(t * 0.85 + p.ph * 1.7) * 0.5 * dt;
         p.rot += dt * 1.4 * p.sw;
-        if (p.y > 1.02) { p.y -= 1.04; p.x = Math.random(); }
-        if (p.x > 1.02) p.x -= 1.04;
-        else if (p.x < -0.02) p.x += 1.04;
 
-        const sx = p.x * W, sy = p.y * H;
-        const r = p.r * dpr;
+        // 以相机为中心回卷（超出范围就从对面补回来）
+        if (p.x - c[0] > R2) p.x -= R2 * 2;
+        else if (p.x - c[0] < -R2) p.x += R2 * 2;
+        if (p.z - c[2] > R2) p.z -= R2 * 2;
+        else if (p.z - c[2] < -R2) p.z += R2 * 2;
+        if (p.y < c[1] - 7) {
+          p.y = c[1] + 15;
+          p.x = c[0] + (Math.random() - 0.5) * R2 * 2;
+          p.z = c[2] + (Math.random() - 0.5) * R2 * 2;
+        } else if (p.y > c[1] + 16) {
+          p.y = c[1] - 6;
+        }
+
+        // 投影到裁剪空间（列主序 mat4）
+        const cw = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15];
+        if (cw <= 0.15) continue;                       // 相机背后
+        const cx = m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12];
+        const cy = m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13];
+        const sx = (cx / cw * 0.5 + 0.5) * W;
+        const sy = (0.5 - cy / cw * 0.5) * H;
+        if (sx < -60 || sx > W + 60 || sy < -60 || sy > H + 60) continue;
+
+        const rpx = Math.max(0.6, p.size * focal / cw);
+        // 远处粒子淡出，避免密集时糊成一片
+        const distFade = Math.min(1, 26 / cw);
 
         if (type === 'snow') {
-          ctx.globalAlpha = p.a * 0.95;
+          ctx.globalAlpha = p.a * 0.95 * distFade;
           ctx.fillStyle = '#ffffff';
-          ctx.beginPath(); ctx.arc(sx, sy, r, 0, 6.283); ctx.fill();
+          ctx.beginPath(); ctx.arc(sx, sy, rpx, 0, 6.283); ctx.fill();
         } else if (type === 'sand') {
-          ctx.globalAlpha = p.a * 0.75;
+          ctx.globalAlpha = p.a * 0.7 * distFade;
           ctx.strokeStyle = '#d8c08a';
-          ctx.lineWidth = Math.max(1, r * 0.9);
+          ctx.lineWidth = Math.max(1, rpx * 0.9);
           ctx.beginPath();
           ctx.moveTo(sx, sy);
-          ctx.lineTo(sx - r * 9, sy + r * 1.2);
+          ctx.lineTo(sx - rpx * 7, sy + rpx * 1.1);
           ctx.stroke();
         } else if (type === 'leaf') {
-          ctx.globalAlpha = p.a * 0.9;
+          ctx.globalAlpha = p.a * 0.9 * distFade;
           ctx.fillStyle = i % 3 === 0 ? '#7d9c46' : (i % 3 === 1 ? '#5c7f38' : '#93a85a');
           ctx.save();
           ctx.translate(sx, sy);
           ctx.rotate(p.rot);
-          ctx.beginPath(); ctx.ellipse(0, 0, r * 2.2, r * 1.0, 0, 0, 6.283); ctx.fill();
+          ctx.beginPath(); ctx.ellipse(0, 0, rpx * 2.0, rpx * 0.9, 0, 0, 6.283); ctx.fill();
           ctx.restore();
         } else {
-          // 工业尘埃：暖灰、更淡更小，别在暗背景下被看成雪花
-          ctx.globalAlpha = p.a * 0.22;
+          ctx.globalAlpha = p.a * 0.22 * distFade;
           ctx.fillStyle = '#b6a894';
-          ctx.beginPath(); ctx.arc(sx, sy, r * 0.8, 0, 6.283); ctx.fill();
+          ctx.beginPath(); ctx.arc(sx, sy, rpx * 0.8, 0, 6.283); ctx.fill();
         }
       }
       ctx.globalAlpha = 1;
@@ -1151,6 +1189,9 @@
     quitToMenu() {
       this.state = 'menu';
       this.match = null;
+      // 退出地图必须停 BGM：之前只在「比赛自然结束」时停，从暂停菜单退出
+      // 或者回房间都会让上一张图的中东鼓点一直响在主菜单上。
+      if (global.Audio && Audio.stopBgm) Audio.stopBgm();
       this.victoryLeft = null;
       this.acc = 0;
       this.stopBgDriver();
@@ -1226,6 +1267,7 @@
       Menu.showPause(false);
       if (document.exitPointerLock) document.exitPointerLock();
 
+      if (global.Audio && Audio.stopBgm) Audio.stopBgm();
       if (this.room) {
         const me = this.room.players.find(p => p.id === this.room.localId);
         if (me) me.ready = true;         // 回房间后默认已准备，可以直接再开一局
@@ -1676,6 +1718,7 @@
         }
       }
       this.cameraPos = cam.pos;
+      this.camPos = cam.pos;
       if (global.Audio) Audio.setListener(cam.pos);
 
       R.setCamera(cam);

@@ -230,8 +230,10 @@ console.log('\n=== 3b. Bot 交火（确定性）===');
   const a = m.addBot('T', '甲');
   const b = m.addBot('CT', '乙');
   // 中路开阔处正对彼此（避开中央高台）
-  a.pos = [-5, 0, 6]; a.yaw = 0;
-  b.pos = [-5, 0, -6];
+  // ⚠️ 位置必须在「中间没有遮挡」的开阔处：荒漠据点中路加了 S 形错位墙，
+  //    原来放在 (-5, ±6) 正好被 z=2 那道墙隔开，两个 Bot 互相看不见。
+  a.pos = [13, 0, 6]; a.yaw = 0;
+  b.pos = [13, 0, -6];
   for (const e of [a, b]) {
     e.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90 };
     e.slot = 1; e.deployTimer = 0; e.fireTimer = 0;
