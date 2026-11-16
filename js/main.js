@@ -116,6 +116,23 @@
 
       document.addEventListener('keydown', (e) => {
         const k = e.code;
+        // ---- 输入方式自动纠偏 ----
+        // 判定可能出错（比如把触摸笔记本当成手机）。如果当前是触屏模式，
+        // 而玩家真的按下了物理键盘（虚拟按键是直接写 this.keys，不触发 keydown），
+        // 那说明他在用键鼠 —— 立刻切回键鼠，别让他被一套虚拟摇杆困住。
+        // 只作用于本次会话，不覆盖用户的「操作方式」设置。
+        // 不限制 state：在菜单里按一下键同样能说明「这是电脑」
+        if (this.mobile && !this._kbAutoSwitched) {
+          const tag = e.target && e.target.tagName;
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
+            this._kbAutoSwitched = true;
+            this._forceMouse = true;
+            this.applyInputMode();
+            if (global.HUD && HUD.banner) {
+              HUD.banner('已切换为键鼠操作', '检测到键盘输入 · 可在设置里改「操作方式」', '#6cb6f0', 2.6);
+            }
+          }
+        }
         // ---- 浏览器快捷键防护 ----
         // 游戏里按 Ctrl+W/A/S/D 会触发浏览器的关闭标签、保存网页等动作，
         // 玩家正操作时很容易误触（尤其 Ctrl 蹲 + WASD 一起按）。
@@ -311,28 +328,34 @@
        所以 Match / Entity 完全不知道自己在被触摸操作。
        ============================================================ */
 
-    /** 判定是否触屏设备（URL 参数可强制覆盖：?touch=1 / ?touch=0，方便桌面调试） */
+    /** 判定是否触屏设备（URL 参数可强制覆盖：?touch=1 / ?touch=0，方便桌面调试与自动化测试）
+     *
+     *  ⚠️ 判定逻辑在 js/util/device.js（纯函数，可单测）。
+     *     旧版写的是 `hasTouch && (coarse || small)` ——
+     *     「窗口小」在桌面是常态（笔记本 1366×768、1080p 开窗都 < 900），
+     *     再叠加「设备有触摸屏」（Windows 触摸本很常见），
+     *     就会把电脑误判成手机，一进游戏就是一套虚拟摇杆。
+     *     现在只认「触摸是不是主输入方式」：UA 是手机/平板，或 主指针 coarse + 不能悬停。
+     */
     detectTouchDevice() {
       try {
         const q = new URLSearchParams((global.location && global.location.search) || '');
         if (q.get('touch') === '1') return true;
         if (q.get('touch') === '0') return false;
       } catch (err) { /* 极老浏览器没有 URLSearchParams，忽略 */ }
-      const nav = global.navigator || {};
-      const hasTouch = ('ontouchstart' in global) || (nav.maxTouchPoints || 0) > 0;
-      const coarse = !!(global.matchMedia && global.matchMedia('(pointer: coarse)').matches);
-      const small = Math.min(global.innerWidth || 9999, global.innerHeight || 9999) <= 900;
-      // 必须"有触摸能力"，并且「指针是粗的 或 屏幕小」——
-      // 否则带触摸屏的笔记本会被误判成手机
-      return !!(hasTouch && (coarse || small));
+      if (global.Device && global.Device.detect) return global.Device.detect(global);
+      // device.js 没加载时保守按桌面处理（宁可用键鼠，也不要给电脑塞一套摇杆）
+      return false;
     },
 
     /** 按「设置 → 操作方式」决定是否启用触屏模式，切换后立即生效 */
     applyInputMode() {
       const mode = (global.Menu && Menu.settings && Menu.settings.inputMode) || 'auto';
-      const want = mode === 'touch' ? true
-        : mode === 'mouse' ? false
-          : this.detectTouchDevice();
+      // _forceMouse：本次会话检测到真实键盘 → 强制键鼠（不改用户设置，下次打开仍按 auto 判定）
+      const want = this._forceMouse ? false
+        : mode === 'touch' ? true
+          : mode === 'mouse' ? false
+            : this.detectTouchDevice();
       this.mobile = want;
       // body 上打一个标记：HUD 的触屏重排（血量/弹药挪到屏幕下方居中、
       // 雷达缩小、横幅压扁）全部由 CSS 的 body.touch-mode 接管

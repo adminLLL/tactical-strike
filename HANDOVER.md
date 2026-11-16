@@ -1150,6 +1150,23 @@ npm run pack
     「击杀卡」从靠右变成居中 —— 桌面断言集体失败，但产品行为其实是对的。
     修法：桌面端测试显式加 URL 参数 `?touch=0`（`App.detectTouchDevice()` 支持强制覆盖）。
 
+99. **触屏判定绝不能拿「屏幕小」当判据**：旧代码是
+    `hasTouch && (coarse || Math.min(innerWidth, innerHeight) <= 900)`，
+    两个条件叠加就必然误判：
+    - 桌面窗口高度 < 900 是常态（1080p 开窗 ~900、笔记本 1366×768 更小）
+    - Windows 触摸本 `maxTouchPoints > 0`，部分桌面浏览器 `ontouchstart` 甚至恒为 true
+    → 电脑上打开却进了「手机操作模式」，一屏虚拟摇杆，几乎没法玩。
+    正确判据（`js/util/device.js`）按优先级：
+      ① UA 是手机/平板 → 触屏
+      ② **`any-pointer: fine`（设备上存在鼠标/触控板/笔）→ 键鼠**
+         （这条专治「触摸本把主指针识别成手指」：只要接了鼠标/有触控板就判键鼠）
+      ③ `pointer: coarse` + `hover: none` → 触屏
+      ④ 其余 → 键鼠
+    ⚠️ 无头浏览器会报 `coarse + noHover + anyFine:false`（它确实没有鼠标），
+       所以判定为触屏是「技术上正确」的 —— 桌面自动化测试要继续用 `?touch=0`。
+    配套：运行时兜底 —— 触屏模式下按下物理键盘就自动切键鼠（虚拟按键是直接写
+    `this.keys`，不触发 keydown，所以 keydown 只可能来自真实键盘）。
+
 
 ---
 

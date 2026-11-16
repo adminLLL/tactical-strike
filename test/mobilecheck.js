@@ -402,7 +402,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   })()`);
   {
     const s = typeof specTags === 'string' ? JSON.parse(specTags) : specTags;
-    if (!s.skip) {
+    if (!s) {
+      // 浏览器首次启动慢时页内 evaluate 可能返回 undefined，
+      // 这里给明确失败项而不是直接抛 TypeError 崩掉整个脚本
+      console.log('\n--- 观战标签（手机横屏）---');
+      console.log('  ✗ 页面数据未返回（浏览器可能还没就绪）');
+      bad.push('spectate-owner-tags:no-data');
+    } else if (!s.skip) {
       const fit = s.tags.every(t => !t.hidden && t.l >= 0 && t.r <= s.vw &&
         t.t >= 0 && t.b <= s.vh && t.text === '观战 · ' + s.name);
       console.log('\n--- 观战标签（手机横屏）---');

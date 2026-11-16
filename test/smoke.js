@@ -78,6 +78,7 @@ window.window = window;
 const FILES = [
   'js/util/math.js',
   'js/util/rng.js',
+  'js/util/device.js',
   'js/game/collision.js',
   'js/engine/nav.js',
   'js/game/maps.js',
@@ -109,7 +110,7 @@ function check(name, cond, extra) {
   else { failures++; console.log('  ✗ ' + name + (extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); }
 }
 
-const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS, MODS, BotController, BOT_ROLES } = window;
+const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS, MODS, BotController, BOT_ROLES, Device } = window;
 const dt = 1 / 60;
 
 console.log('\n=== 1. 地图与碰撞 ===');
@@ -1402,8 +1403,40 @@ console.log('\n=== 10. 局域网接口 ===');
     check('尸体不再持有主武器', !v.weapons[1]);
   }
 
+  // ---- 输入设备判定 ----
+  console.log('\n=== 18. 输入设备判定（电脑不该进手机模式）===');
+  {
+    const winAsk = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
+    const uiPhone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1';
+    check('device.js 可用', !!(Device && Device.isTouch));
+    // 关键回归：触摸本 + 小窗口 + 有触控板 → 必须键鼠
+    check('触摸笔记本（有触控板、窗口小）判为键鼠',
+      Device.isTouch({
+        userAgent: winAsk, maxTouchPoints: 10, coarse: true, noHover: true,
+        anyFine: true, width: 1366, height: 657
+      }) === false);
+    check('触摸本 + 主指针 fine 判为键鼠',
+      Device.isTouch({
+        userAgent: winAsk, maxTouchPoints: 10, coarse: false, noHover: false,
+        anyFine: true, width: 1280, height: 700
+      }) === false);
+    check('桌面极小窗口（无触摸信息）判为键鼠',
+      Device.isTouch({ userAgent: winAsk, width: 600, height: 400, anyFine: true }) === false);
+    check('iPhone 判为触屏',
+      Device.isTouch({
+        userAgent: uiPhone, maxTouchPoints: 5, coarse: true, noHover: true,
+        anyFine: false, width: 390, height: 664
+      }) === true);
+    check('Windows 平板模式（无鼠标）判为触屏',
+      Device.isTouch({
+        userAgent: winAsk, maxTouchPoints: 10, coarse: true, noHover: true,
+        anyFine: false, width: 1280, height: 800
+      }) === true);
+    check('空环境兜底为键鼠', Device.isTouch({}) === false);
+  }
+
   // ---- Bot 角色系统 ----
-  console.log('\n=== 18. Bot 角色分工 ===');
+  console.log('\n=== 19. Bot 角色分工 ===');
   {
     // 配比分配：T 60/20/20，CT 40/40/20，且任何人数都分得完
     const t5 = BotController.allocateRoles('T', 5);
