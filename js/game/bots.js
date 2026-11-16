@@ -1337,6 +1337,17 @@
     const dist = M.v3dist(e.pos, this.target.pos);
     const angErr = Math.abs(M.wrapAngle(desiredYaw - e.yaw));
     if (angErr > 0.14) return;                         // 准心还没对过去
+    // 远距离射击纪律：22m 外只打点射。
+    // 实测（test/bot-wall-diag.js）Bot 在 25m 左右开火时 yaw 偏差中位 1.4°、
+    // P90 4°，在目标处已是 1~2m 的落点误差 —— 连发时几乎整梭子都飞到墙
+    // 上，玩家看到的就是「站在那儿对着墙扫射」。改成 3 发一组既保留压制感，
+    // 又不会把弹道铺满整面墙。
+    const farShot = dist > 22;
+    if (farShot && this.burstCount >= 3) {
+      this.burstCount = 0;
+      this.burstPause = 0.55 + Math.random() * 0.45;
+      return;
+    }
 
     const eye = e.eyePos();
     const teye = this.target.eyePos();
@@ -1350,7 +1361,9 @@
     const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
     const fwd = e.forward();
     const dot = (dir[0] * fwd[0] + dir[1] * fwd[1] + dir[2] * fwd[2]) / len;
-    if (dot < 0.995) return;                          // 目标不在准心附近
+    // 距离越远，准心必须对得越正（近距离给人类似的容错）
+    const dotMin = dist > 24 ? 0.9988 : (dist > 14 ? 0.997 : 0.995);
+    if (dot < dotMin) return;                         // 目标不在准心附近
     // 开火前复核枪口正前方：若近距离就是墙，绝不开枪
     // （COL.visible 只查 eye→eye 一条线，贴着墙角时仍可能朝墙倾泻子弹）
     const muzzle = [eye[0] + fwd[0] * 0.5, eye[1] + fwd[1] * 0.5, eye[2] + fwd[2] * 0.5];

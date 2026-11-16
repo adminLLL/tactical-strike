@@ -9,16 +9,162 @@
   let nodes = [];   // {p:[x,y,z], links:[idx]}
   let mapRef = null;
 
+  // 与 entities.js 的 PHYS.stepHeight（0.46）对齐，留 2cm 容差
+  const STEP_TOL = 0.48;
+
+  /**
+   * 某点「可站立面」的高度：从 fromY 附近向上的窗口里找最高顶面。
+   * ⚠️ 必须排除「顶面明显高于窗口」的盒子（墙）：墙的底面也在窗口里，
+   *    只用 overlap 的相交测试会把 5m 高的墙顶当成可站立面，于是任何一条
+   *    擦过墙垛的边都会被判成「上台阶」而误删，整张路点图会被切碎。
+   */
+  NAV.groundYAt = function (x, z, fromY) {
+    const hits = [];
+    const r = 0.06;
+    const lo = fromY - 0.40, hi = fromY + 1.40;
+    COL.overlap([x - r, lo, z - r], [x + r, hi, z + r], hits);
+    let top = -Infinity;
+    for (const b of hits) {
+      if (b.max[1] > hi) continue;        // 高墙 / 柱子：不算可站立面
+      if (b.max[1] > top) top = b.max[1];
+    }
+    return top === -Infinity ? 0 : top;
+  };
+
+  /**
+   * 这条边能不能「走过去」。
+   * ⚠️ 只看 eye 高度（+1.5m）的视线是不够的：
+   *    荒漠据点中路有一座 1.0m 高的平台，1.5m 的视线正好从平台上方掠过，
+   *    于是路点图把「穿平台」连成了一条边。Bot 沿这条边直走，撞在平台
+   *    垂直侧壁上 —— 玩家看到的就是「Bot 一直在蹭墙」。
+   *    跳跃高度只有 0.85m，1.0m 平台跳不上去，必须绕台阶。
+   *    这里沿边每 0.3m 采样一次地面高度（采样间距必须小于最窄踏面 0.5m），
+   *    连续两个采样点都比起点高出台阶高度，才判定这条边被挡住。
+   *    只高一个采样点的是「擦着障碍边角飞过」的测量尖峰，不算堵。
+   */
+  function walkable(a, b) {
+    const dx = b[0] - a[0], dz = b[2] - a[2];
+    const d = Math.hypot(dx, dz);
+    if (d < 0.01) return true;
+    const n = Math.max(1, Math.ceil(d / 0.3));
+    const baseY = a[1];
+    let prevY = baseY, highRun = 0;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n;
+      // 一律以起点高度为搜索基准：用 prevY 会被尖峰污染，后续采样窗口整体错位
+      const g = NAV.groundYAt(a[0] + dx * t, a[2] + dz * t, baseY);
+      if (g - prevY > STEP_TOL) highRun++;
+      else if (g - baseY > STEP_TOL && highRun > 0) highRun++;
+      else highRun = 0;
+      if (highRun >= 2) return false;
+      prevY = g;
+    }
+    return true;
+  }
+
+  /**
+   * 连通性保底。
+   *
+   * walkable 是**有方向**的（平台→地面可以走下来，地面→平台上不去），
+   * 而路点图是无向图；再加上部分地图的路点本来就稀疏（平台上只有几个点、
+   * 出口又被箱子挡住），严格判据会把整张图切成好几块，Bot 于是「哪都去不了」。
+   *
+   * 处理：以最大连通分量为骨干，把其余分量的点按「最近的、视线通畅的骨干点」
+   * 接回去。这等于承认「这段路地图上没给足路点，先用最宽松的判据兜住」，
+   * 并不会把被切断的穿平台边重新接上（那条边本来就有大把替代路径）。
+   */
+  function ensureConnected() {
+    const n = nodes.length;
+    if (n === 0) return;
+    for (let round = 0; round < 8; round++) {
+      const comp = new Int32Array(n).fill(-1);
+      let c = 0;
+      for (let i = 0; i < n; i++) {
+        if (comp[i] >= 0) continue;
+        const q = [i]; comp[i] = c;
+        while (q.length) {
+          const k = q.pop();
+          for (const nb of nodes[k].links) if (comp[nb] < 0) { comp[nb] = c; q.push(nb); }
+        }
+        c++;
+      }
+      if (c <= 1) return;
+      const size = new Array(c).fill(0);
+      for (let i = 0; i < n; i++) size[comp[i]]++;
+      let main = 0;
+      for (let k = 1; k < c; k++) if (size[k] > size[main]) main = k;
+
+      let added = 0;
+      for (let i = 0; i < n; i++) {
+        if (comp[i] === main) continue;
+        let best = -1, bd = Infinity;
+        for (let j = 0; j < n; j++) {
+          if (comp[j] !== main) continue;
+          const a = nodes[i].p, b = nodes[j].p;
+          const d = Math.hypot(a[0] - b[0], a[2] - b[2]);
+          if (d >= bd) continue;
+          if (!COL.visible([a[0], a[1] + 1.5, a[2]], [b[0], b[1] + 1.5, b[2]])) continue;
+          bd = d; best = j;
+        }
+        if (best >= 0) { nodes[i].links.push(best); nodes[best].links.push(i); added++; }
+      }
+      if (!added) return;
+    }
+  }
+
+  /** 该位置能不能站下一个实体（身体不与任何碰撞体重叠） */
+  function standable(p) {
+    const hits = [];
+    COL.overlap(
+      [p[0] - 0.42, p[1] + 0.02, p[2] - 0.42],
+      [p[0] + 0.42, p[1] + 1.78, p[2] + 0.42], hits);
+    return hits.length === 0;
+  }
+
+  /**
+   * 把「埋在墙里 / 箱子里」的路点吸附到最近的空地。
+   * ⚠️ 冰封禁区有 8 个路点直接写在墙体和箱子的包围盒内。
+   *    以前 raycast 在射线终点那个格子会漏检，这些点反而能连上边，所以
+   *    「看起来没问题」；射线修好之后它们立刻变成零连接的死点，Bot 寻路
+   *    一旦选中就会卡死在墙里。地图数据改起来容易漏，这里做几何兜底。
+   */
+  function snapToOpen(p, out) {
+    if (standable(p)) return p;
+    for (let r = 0.3; r <= 2.4; r += 0.3) {
+      for (let k = 0; k < 8; k++) {
+        const a = k * Math.PI / 4;
+        const x = p[0] + Math.cos(a) * r;
+        const z = p[2] + Math.sin(a) * r;
+        const y = NAV.groundYAt(x, z, p[1]);
+        const q = [x, y, z];
+        if (standable(q)) {
+          if (out) {
+            out.moved++;
+            const d = Math.hypot(x - p[0], z - p[2]);
+            if (d > out.maxDist) out.maxDist = d;
+            if (out.list) out.list.push([p, q, +d.toFixed(2)]);
+          }
+          return q;
+        }
+      }
+    }
+    return p;
+  }
+
   NAV.build = function (map) {
     mapRef = map;
     nodes = [];
     const raw = map.waypoints || [];
+    const fix = { moved: 0, maxDist: 0, list: [] };
     for (const w of raw) {
-      if (w.length >= 3) nodes.push({ p: [w[0], w[1], w[2]], links: [] });
-      else nodes.push({ p: [w[0], 0, w[1]], links: [] });
+      const p = w.length >= 3 ? [w[0], w[1], w[2]] : [w[0], 0, w[1]];
+      nodes.push({ p: snapToOpen(p, fix), links: [] });
     }
+    NAV.fixedWaypoints = fix.moved;
+    NAV.fixMaxDist = fix.maxDist;
+    NAV.fixList = fix.list;
 
-    // 自动连线：距离阈值 + 视线通畅
+    // 自动连线：距离阈值 + 视线通畅 + 地面可走
     const MAXD = 12.0;
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
@@ -28,10 +174,16 @@
         const pa = [a[0], a[1] + 1.5, a[2]];
         const pb = [b[0], b[1] + 1.5, b[2]];
         if (!COL.visible(pa, pb)) continue;
+        // ⚠️ 两个方向都要能走才算一条边。
+        //    walkable 是有方向的：从 1.0m 平台边缘走下去没问题，从地面往上走
+        //    就是撞侧壁。图是**无向**的，只测一个方向的话，Bot 完全可能按反
+        //    方向走这条边，又一次顶在平台侧面。
+        if (!walkable(a, b) || !walkable(b, a)) continue;
         nodes[i].links.push(j);
         nodes[j].links.push(i);
       }
     }
+    ensureConnected();
     NAV.nodes = nodes;
     return nodes;
   };
@@ -130,6 +282,9 @@
     }
     return best ? [best[0], best[1], best[2]] : null;
   };
+
+  // 供诊断脚本 / 单测直接验证「这条边能不能走」
+  NAV._walkable = walkable;
 
   global.NAV = NAV;
 })(window);

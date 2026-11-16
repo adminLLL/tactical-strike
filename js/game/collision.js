@@ -47,7 +47,10 @@
     });
     worldMin = [mnx, mny, mnz]; worldMax = [mxx, mxy, mxz];
     marks = new Int32Array(boxes.length);
-    stamp = 0;
+    // ⚠️ 必须从 1 开始：marks 初值全 0，stamp=0 时第一次 overlap/raycast
+    //    会把每个盒子都当成"已处理"而全部跳过 —— 也就是每张地图加载后的
+    //    第一条射线永远「什么都没打到」（第一次视线判定能看穿全图）。
+    stamp = 1;
     COL.boxes = boxes;
   };
 
@@ -133,18 +136,21 @@
       }
       if (bestIdx >= 0 && best < Math.min(tMaxX, tMaxY, tMaxZ)) break;
 
+      // 下一个格子的入口距离超出射程 → 结束。
+      // ⚠️ 必须在**步进之前**判断，且步进后不能再 break：
+      //    旧版在两处都写了 `if (tMax > maxDist) break`，于是射线一踏进
+      //    终点所在的格子就立刻退出，那个格子里的碰撞体从头到尾没被检测。
+      //    后果是「任何位于射线最后 4m（一个 CELL）内的墙都隐形」——
+      //    Bot 视线判定因此能穿墙锁定敌人，子弹也会打穿贴脸的薄墙。
+      const tNext = Math.min(tMaxX, tMaxY, tMaxZ);
+      if (tNext >= maxDist) break;
+
       if (tMaxX < tMaxY && tMaxX < tMaxZ) {
-        if (tMaxX > maxDist) break;
         ix += stepX; tMaxX += tDeltaX;
-        if (tMaxX > maxDist) break;
       } else if (tMaxY < tMaxZ) {
-        if (tMaxY > maxDist) break;
         iy += stepY; tMaxY += tDeltaY;
-        if (tMaxY > maxDist) break;
       } else {
-        if (tMaxZ > maxDist) break;
         iz += stepZ; tMaxZ += tDeltaZ;
-        if (tMaxZ > maxDist) break;
       }
     }
     stamp++;

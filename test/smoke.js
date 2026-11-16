@@ -912,8 +912,11 @@ console.log('\n=== 10. 局域网接口 ===');
       bots.map(b => { const w = b.weapon(); return w ? w.id : 'null'; }).join(','));
 
     // C4 每回合换人（避开上一回合携带者）
+    // ⚠️ 回合数必须够多：T 队 4 人时本地玩家每回合中签概率 1/3，
+    //    只跑 8 回合会有约 4% 的概率一次没中，变成随机翻红的假失败。
+    //    24 回合把漏掉的概率压到 (2/3)^24 ≈ 0.006%。
     const seq = [];
-    for (let r = 0; r < 8; r++) {
+    for (let r = 0; r < 24; r++) {
       seq.push(gm.bomb.carrier ? gm.bomb.carrier.id : -1);
       gm.endRound('CT', '时间耗尽');
       gm.phase = 'end'; gm.phaseTimer = 0; gm.nextRound();
@@ -1543,6 +1546,111 @@ console.log('\n=== 10. 局域网接口 ===');
     check('突破手查探意愿最高', roles[0].investigate > roles[1].investigate && roles[0].investigate > roles[2].investigate);
     check('狙击手最不主动前压', roles[2].pushBias < roles[0].pushBias && roles[2].pushBias < roles[1].pushBias);
     check('突破手换区最频繁', roles[0].roam > roles[1].roam && roles[0].roam > roles[2].roam);
+  }
+
+  /* ============================================================
+     20. 碰撞射线与导航（回归：射线终点格子漏检 / 路点埋墙）
+     ============================================================ */
+  console.log('\n=== 20. 碰撞射线与导航 ===');
+  {
+    // 独立暴力实现：直接对每个 AABB 做 slab 求交，不复用 COL 的任何代码
+    function brute(ro, u, maxDist) {
+      let best = -1;
+      for (const b of COL.boxes) {
+        let tmin = 0, tmax = maxDist, ok = true;
+        for (let a = 0; a < 3; a++) {
+          if (Math.abs(u[a]) < 1e-9) {
+            if (ro[a] < b.min[a] || ro[a] > b.max[a]) { ok = false; break; }
+          } else {
+            let t1 = (b.min[a] - ro[a]) / u[a], t2 = (b.max[a] - ro[a]) / u[a];
+            if (t1 > t2) { const s = t1; t1 = t2; t2 = s; }
+            if (t1 > tmin) tmin = t1;
+            if (t2 < tmax) tmax = t2;
+            if (tmax < tmin) { ok = false; break; }
+          }
+        }
+        if (ok && (best < 0 || tmin < best)) best = tmin;
+      }
+      return best;
+    }
+
+    const dm = MAPS.get('dust_rush');
+    COL.init(dm);
+
+    // ⚠️ 地图加载后的第一条射线必须有效。
+    //    历史 bug：marks 初值全 0 而 stamp 也从 0 开始，导致第一次
+    //    overlap/raycast 把所有盒子当成「已处理」全部跳过 —— 第一条视线
+    //    能看穿整张地图。
+    const first = COL.raycast([0, 1.6, 24], [0, 0, -1], 60);
+    check('首条射线不会全盘漏检', first.hit === true, 'hit=' + first.hit);
+
+    // ⚠️ 命中的墙如果正好落在射线的「最后一个格子」里，旧版 DDA 会在
+    //    踏入该格子后立刻 break，从未查询它 → 墙隐形、Bot 隔墙锁定。
+    //    关键：射线的**终点**必须落在墙体内侧（maxDist 只比命中距离多一点），
+    //    这样终点格子才会包含那面墙，才真正踩到这个分支。
+    const b0 = COL.boxes.find(b => (b.max[1] - b.min[1]) > 1.5 && (b.max[0] - b.min[0]) > 0.8);
+    let longOk = false, longInfo = '';
+    if (b0) {
+      const ro = [b0.min[0] - 8.0, (b0.min[1] + b0.max[1]) / 2, (b0.min[2] + b0.max[2]) / 2];
+      const r = COL.raycast(ro, [1, 0, 0], 8.45);   // 终点在墙内 0.45m
+      const br = brute(ro, [1, 0, 0], 8.45);
+      longOk = r.hit && br >= 0 && Math.abs(r.dist - br) < 0.02;
+      longInfo = 'raycast=' + (r.hit ? r.dist.toFixed(2) : 'miss') + ' 暴力=' + (br >= 0 ? br.toFixed(2) : 'miss');
+    }
+    check('射线终点在墙内时也能命中', longOk, longInfo);
+
+    // 随机射线与暴力实现交叉验证（0 容差）
+    let mism = 0, tested = 0;
+    for (let i = 0; i < 200; i++) {
+      const ro = [(Math.random() - 0.5) * 60, 0.2 + Math.random() * 3, (Math.random() - 0.5) * 46];
+      if (COL.pointSolid(ro)) continue;
+      const len = 6 + Math.random() * 24;
+      const th = Math.random() * Math.PI * 2, ph = (Math.random() - 0.5) * 0.6;
+      const u = [Math.cos(ph) * Math.cos(th), Math.sin(ph), Math.cos(ph) * Math.sin(th)];
+      const rc = COL.raycast(ro, u, len);
+      const br = brute(ro, u, len);
+      tested++;
+      if ((rc.hit ? rc.dist : -1) < 0 !== (br < 0)) mism++;
+      else if (rc.hit && Math.abs(rc.dist - br) > 0.02) mism++;
+    }
+    check('射线与暴力求交一致', mism === 0 && tested > 150, tested + ' 条，不一致 ' + mism);
+
+    // 可见性判定不能穿墙：返回 true 时，用密采样独立复核
+    let visBad = 0, visTested = 0;
+    for (let i = 0; i < 150; i++) {
+      const a = [(Math.random() - 0.5) * 60, 0.6 + Math.random() * 2, (Math.random() - 0.5) * 46];
+      const b = [(Math.random() - 0.5) * 60, 0.6 + Math.random() * 2, (Math.random() - 0.5) * 46];
+      if (COL.pointSolid(a) || COL.pointSolid(b)) continue;
+      visTested++;
+      if (!COL.visible(a, b)) continue;
+      const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+      const L = Math.hypot(d[0], d[1], d[2]);
+      const n = Math.floor(L / 0.2);
+      for (let k = 1; k < n; k++) {
+        const t = (k * 0.2) / L;
+        if (COL.pointSolid([a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t])) { visBad++; break; }
+      }
+    }
+    check('可见判定不穿墙', visBad === 0 && visTested > 100, visTested + ' 条，穿墙 ' + visBad);
+
+    // 导航：四张图必须全连通，且路点不能埋在实体里
+    let navBad = [];
+    for (const mp of MAPS) {
+      COL.init(mp);
+      NAV.build(mp);
+      const seen = new Set([0]), q = [0];
+      while (q.length) { const k = q.pop(); for (const nb of NAV.nodes[k].links) if (!seen.has(nb)) { seen.add(nb); q.push(nb); } }
+      const buried = NAV.nodes.filter(n => {
+        const hits = [];
+        COL.overlap([n.p[0] - 0.42, n.p[1] + 0.02, n.p[2] - 0.42],
+          [n.p[0] + 0.42, n.p[1] + 1.78, n.p[2] + 0.42], hits);
+        return hits.length > 0;
+      }).length;
+      if (seen.size !== NAV.nodes.length || buried > 0) {
+        navBad.push(mp.name + ' 连通 ' + seen.size + '/' + NAV.nodes.length + ' 埋墙 ' + buried);
+      }
+    }
+    check('四张地图导航全连通且路点不埋墙', navBad.length === 0, navBad.join(' | '));
   }
 
   const tr = Transport.create('loopback', {});
