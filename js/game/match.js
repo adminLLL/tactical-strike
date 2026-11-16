@@ -490,12 +490,67 @@
     }
   };
 
+  /* ---------------- Bot 角色分配 ---------------- */
+
+  /** 单个 Bot 加入时的即时角色：按阵营配比随机抽一个。
+   *  之后 assignRoles() 会在开局 / 换边时重新均衡（避免临时加入的人全撞同一种）。 */
+  function sampleRole(team) {
+    const mix = (global.BOT_ROLE_MIX && global.BOT_ROLE_MIX[team]) ||
+      { breach: 0.5, support: 0.3, sniper: 0.2 };
+    const r = Math.random();
+    if (r < (mix.breach || 0)) return 'breach';
+    if (r < (mix.breach || 0) + (mix.support || 0)) return 'support';
+    return 'sniper';
+  }
+
+  /**
+   * 给每个 Bot 分配基础角色（开局第 1 回合 / 半场换边时调用）。
+   *
+   * 配比（用户指定）：
+   *   T  : 60% 突破侦察 / 20% 支援防御 / 20% 精确射手
+   *   CT : 40% 突破侦察 / 40% 支援防御 / 20% 精确射手
+   * 取整用最大余数法（BOT_ROLE_MIX 的分配器），保证 N 人队能分完且比例最接近目标。
+   *
+   * 每次分配前先打乱顺序 —— 否则永远同一批 Bot 拿狙击，换边后观感重复。
+   * 只处理 isBot，本地玩家不参与。
+   */
+  Match.prototype.assignRoles = function () {
+    const Bot = global.BotController;
+    if (!Bot || !Bot.allocateRoles) return;
+    for (const team of ['T', 'CT']) {
+      const bots = (this.teams[team] || []).filter(e => e.isBot && e.bot);
+      if (!bots.length) continue;
+      const order = bots.slice();
+      for (let i = order.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = order[i]; order[i] = order[j]; order[j] = tmp;
+      }
+      const plan = Bot.allocateRoles(team, order.length);
+      for (let i = 0; i < order.length; i++) {
+        const b = order[i].bot;
+        b.baseRole = plan[i] || 'support';
+        b.roleAssignedRound = this.round;
+      }
+    }
+    this.emit('roles', this);
+  };
+
+  /** 当前基础角色的中文名（记分板 / 调试） */
+  Match.prototype.roleNameOf = function (e) {
+    if (!e || !e.bot) return null;
+    const R = global.BOT_ROLES || {};
+    const c = R[e.bot.baseRole];
+    return c ? c.name : null;
+  };
+
   Match.prototype.addBot = function (team, name) {
     const e = new Entity({
       name: name || ('Bot_' + (this.teams[team].length + 1)),
       team, isBot: true
     });
     e.bot = new BotController(e, this, { difficulty: this.botDifficulty });
+    // 先按阵营配比抽一个初始角色；开局 / 换边时 assignRoles() 会重新均衡
+    e.bot.baseRole = sampleRole(team);
     // 分站偏好：避免所有 Bot 挤在同一个点
     e.bot.sitePref = this.teams[team].length % 2;
     e.bot.spread = Math.random() * Math.PI * 2;
@@ -587,6 +642,8 @@
     this.phase = PHASE.live;
     this.phaseTimer = 0;
     this.initIntel();
+    // 团队竞技：开局分配一次角色（TDM 不换边，全程沿用）
+    this.assignRoles();
     for (const e of this.entities) {
       this.resetEntityForTDM(e);
       e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 16000;   // 团队竞技是无限金钱
@@ -794,6 +851,10 @@
     this.tracers.length = 0;
     this.killFeed.length = 0;
     this.groundItems.length = 0;      // 上一回合地上的枪不带到下一回合
+    // 开局第 1 回合 / 半场换边 → 重新划分 Bot 角色。
+    // ⚠️ 必须在 botBuy 之前：精确射手要靠角色身份决定「攒钱买 AWP」，
+    //    顺序反了它会先按普通逻辑买一把步枪，攒钱就白搭了。
+    if (this.round === 1 || halfReset) this.assignRoles();
     // Bot 自行购买
     for (const e of this.entities) if (e.isBot) this.botBuy(e);
     this.emit('phase', { phase: this.phase, round: this.round });
@@ -2064,12 +2125,35 @@
       return !st || (st.ammo + st.reserve) <= 0;
     };
 
+    // ---- 角色：决定「买什么」 ----
+    //   breach（best）: 预算内买最好的，有多少花多少
+    //   support（safe）: CT 优先买拆弹钳，其余按常规
+    //   sniper（awp）: 攒钱买 AWP，钱不够就憋着（差太远才买便宜的过渡枪）
+    //
+    // ⚠️ 这里用 baseRole 而不是 roleNow()：持 C4 的狙击手此刻行为上是「支援防御」
+    //    （守包），但它长期定位仍是狙击手 —— 如果因为拿了包就改买 AK，
+    //    交出 C4 之后角色就退化成步枪手了，永远等不到 AWP。
+    //    行为用 roleNow（临时职责），购买用 baseRole（长期规划）。
+    const baseRoleId = (e.bot && e.bot.baseRole) || 'support';
+    const roleCfg = (global.BOT_ROLES && global.BOT_ROLES[baseRoleId]) || { buy: 'best' };
+
     // 主武器
     if (drySlot(1)) {
       if (e.weapons[1]) delete e.weapons[1];      // 打空的旧枪直接丢掉
-      // ⚠️ AK 只有 T 能买、M4 只有 CT 能买：
-      //    这里绕过了 BUYMENU 的阵营校验（Bot 直接调本函数），所以必须自己判。
-      if (e.team === 'CT') {
+      if (roleCfg.buy === 'awp') {
+        // 精确射手：先把钱攒够 AWP（$4750）
+        const awpW = WEAPONS.get('awp');
+        const awpPrice = awpW ? awpW.price : 4750;
+        if (moneyOf() >= awpPrice) {
+          buy('awp');
+        } else if (moneyOf() < awpPrice * 0.62) {
+          // 离 AWP 还差一半以上 → 先弄把便宜枪，别空手去送
+          if (moneyOf() >= 1250) buy('mp9');
+        }
+        // 中间档（约 $2950~$4749）故意什么都不买：下一回合就够 AWP 了
+      } else if (e.team === 'CT') {
+        // ⚠️ AK 只有 T 能买、M4 只有 CT 能买：
+        //    这里绕过了 BUYMENU 的阵营校验（Bot 直接调本函数），所以必须自己判。
         if (moneyOf() >= 3100) buy('m4');
         else if (moneyOf() >= 1800) buy('galil');
         else if (moneyOf() >= 1250) buy('mp9');
@@ -2084,24 +2168,32 @@
       if (e.weapons[2]) delete e.weapons[2];
       buy(e.team === 'CT' ? 'usp' : 'glock');
     }
+    // 拆弹器：CT 支援防御手更看重它 → 提到护甲之前买
+    if (e.team === 'CT' && baseRoleId === 'support' && !e.hasDefuse && moneyOf() >= 400) {
+      buyGear('defuse');
+    }
     // 护甲
     if (e.armor <= 0) {
       if (moneyOf() >= 1000) buyGear('kevlar_helmet');
       else if (moneyOf() >= 650) buyGear('kevlar');
     }
-    // 拆弹器
+    // 拆弹器（其余角色按原来的顺序买）
     if (e.team === 'CT' && !e.hasDefuse && moneyOf() >= 400) buyGear('defuse');
     // 手雷（受每类上限与总数 4 限制，不能无限囤）
     const cap = WEAPONS.GRENADE_CAP || { he: 1, smoke: 1, flash: 2, total: 4 };
     const gTotal = () => (e.grenades.he || 0) + (e.grenades.smoke || 0) + (e.grenades.flash || 0);
     const canTake = (t) => (e.grenades[t] || 0) < (cap[t] || 1) && gTotal() < (cap.total || 4);
+    // 正在攒 AWP 的精确射手不囤雷 —— 一颗雷就可能让 AWP 晚一整回合
+    const savingForAwp = roleCfg.buy === 'awp' && !e.weapons[1];
     // 三种都补上：HE 炸人、闪光配合前压、烟雾掩护拆弹 / 进攻包点。
     // 以前只买 HE + 烟雾，Bot 手里永远没有闪光弹；门槛也从"一次性攒够 900"
     // 改成按单件价格判断，否则中等经济时 Bot 一颗雷都不买。
-    if (canTake('flash') && moneyOf() >= 200) buy('flash');
-    if (canTake('flash') && moneyOf() >= 200) buy('flash');
-    if (canTake('he') && moneyOf() >= 300) buy('he');
-    if (canTake('smoke') && moneyOf() >= 300) buy('smoke');
+    if (!savingForAwp) {
+      if (canTake('flash') && moneyOf() >= 200) buy('flash');
+      if (canTake('flash') && moneyOf() >= 200) buy('flash');
+      if (canTake('he') && moneyOf() >= 300) buy('he');
+      if (canTake('smoke') && moneyOf() >= 300) buy('smoke');
+    }
     // 买完统一切到最有利的武器（主武器 > 手枪 > 刀）
     e.selectBestWeapon();
   };

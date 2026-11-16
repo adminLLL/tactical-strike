@@ -11,7 +11,12 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const URL_ = process.argv[2] || 'http://127.0.0.1:8899/';
+// ⚠️ 无头 Edge 会报告 maxTouchPoints>0 且 pointer:coarse，
+//    游戏据此把无头环境判定成「触屏设备」→ 走触屏布局/触屏文案，
+//    桌面端的断言（安放提示文案、击杀卡靠右）就会集体失败。
+//    本脚本测的是桌面键鼠行为，显式用 ?touch=0 关掉触屏检测。
+const BASE_URL = process.argv[2] || 'http://127.0.0.1:8899/';
+const URL_ = BASE_URL + (BASE_URL.indexOf('?') >= 0 ? '&' : '?') + 'touch=0';
 const CDPPORT = 9333;
 const OUT = path.resolve(__dirname, '..', '..', 'shot.png');
 
@@ -1809,6 +1814,59 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const catOk = /cats=pistol>smg>rifle>sniper>heavy>gear>grenade/.test(String(tabTest));
   console.log('  分类顺序（手枪/冲锋枪/步枪/狙击/重型/装备/投掷物）: ' + (catOk ? '✅' : '❌'));
 
+  // 12) Bot 角色：开局分配 + 计分板小字（字号要明显小于名字）
+  const roleSetup = await evaluate(`(function(){
+    try {
+      var map = MAPS.get('dust_rush');
+      var mm = new Match(map, {mode:'bomb', maxRounds:16});
+      mm.setMap(map); mm.addLocal('T','玩家');
+      for (var i=0;i<5;i++) mm.addBot('T','匪'+(i+1));
+      for (var i=0;i<5;i++) mm.addBot('CT','警'+(i+1));
+      mm.startMatch();
+      window.__roleSaved = {match: App.match, state: App.state};
+      App.match = mm; App.state = 'playing';
+      Menu.hideAll(); HUD.show();
+      HUD.showScoreboard(true);
+      HUD.update(0.3, mm, mm.local, 60);
+      var cnt = function(arr){ var o={breach:0,support:0,sniper:0};
+        arr.forEach(function(e){ if(e.bot&&o[e.bot.baseRole]!=null) o[e.bot.baseRole]++; }); return o; };
+      var tBots = mm.teams.T.filter(function(x){return x.isBot;});
+      var cBots = mm.teams.CT.filter(function(x){return x.isBot;});
+      var tags = document.querySelectorAll('#sb-t-body .sb-role, #sb-ct-body .sb-role');
+      var texts = [];
+      for (var k=0;k<tags.length;k++) texts.push(tags[k].textContent);
+      var nameEl = document.querySelector('#sb-t-body .sb-name');
+      var roleEl = document.querySelector('#sb-t-body .sb-role');
+      var fsName = nameEl ? parseFloat(getComputedStyle(nameEl).fontSize) : 0;
+      var fsRole = roleEl ? parseFloat(getComputedStyle(roleEl).fontSize) : 0;
+      return JSON.stringify({
+        t: cnt(tBots), ct: cnt(cBots),
+        tagCount: tags.length,
+        sample: texts.slice(0, 4),
+        fontName: fsName, fontRole: fsRole,
+        smaller: fsRole > 0 && fsRole < fsName
+      });
+    } catch (err) { return 'ERR: ' + err.message; }
+  })()`);
+  console.log('  计分板角色小字: ' + roleSetup);
+
+  // 角色小字视觉截图
+  await sleep(400);
+  const roleShot = await cmd('Page.captureScreenshot', { format: 'png' });
+  if (roleShot.result && roleShot.result.data) {
+    fs.writeFileSync(OUT.replace('.png', '_roles.png'), Buffer.from(roleShot.result.data, 'base64'));
+    console.log('  角色计分板截图: ' + OUT.replace('.png', '_roles.png'));
+  }
+
+  await evaluate(`(function(){
+    HUD.showScoreboard(false);
+    HUD.hide();
+    Menu.showMenu();
+    App.match = window.__roleSaved.match;
+    App.state = window.__roleSaved.state;
+  })()`);
+
+
   // 9) 购买阶段数字键只切枪、不乱买；Ctrl 组合键被吞掉
   const buyKeyTest = await evaluate(`(function(){
     var mm = App.match;
@@ -2175,6 +2233,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     // 逗留换区：静默 + 待满 12 秒
     var patrolBot = m.addBot('CT', '巡逻B');
     patrolBot.pos = [0, 0, -20];
+    // 换区宽容时长按角色缩放（突破约 5.2s / 支援约 14.5s / 狙击约 20s），
+    // 这里固定成换区最积极的突破侦察，让断言与随机角色无关
+    patrolBot.bot.baseRole = 'breach';
     patrolBot.bot.target = null; patrolBot.bot.targetVisible = false;
     patrolBot.bot.areaIdx = m.areaIndexOf('CT', patrolBot.pos);
     for (var k = 0; k < 720; k++) patrolBot.bot.trackDwell(1/60, m);

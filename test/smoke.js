@@ -109,7 +109,7 @@ function check(name, cond, extra) {
   else { failures++; console.log('  ✗ ' + name + (extra !== undefined ? '  → ' + JSON.stringify(extra) : '')); }
 }
 
-const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS, MODS } = window;
+const { MAPS, Match, COL, NAV, M, BUYMENU, Rooms, Entity, WEAPONS, MODS, BotController, BOT_ROLES } = window;
 const dt = 1 / 60;
 
 console.log('\n=== 1. 地图与碰撞 ===');
@@ -1400,6 +1400,116 @@ console.log('\n=== 10. 局域网接口 ===');
     check('被击杀后主武器掉在原地',
       m2.groundItems.length === 1 && m2.groundItems[0].id === 'ak47', m2.groundItems.length);
     check('尸体不再持有主武器', !v.weapons[1]);
+  }
+
+  // ---- Bot 角色系统 ----
+  console.log('\n=== 18. Bot 角色分工 ===');
+  {
+    // 配比分配：T 60/20/20，CT 40/40/20，且任何人数都分得完
+    const t5 = BotController.allocateRoles('T', 5);
+    const ct5 = BotController.allocateRoles('CT', 5);
+    const cnt = (arr) => {
+      const c = { breach: 0, support: 0, sniper: 0 };
+      arr.forEach(r => { c[r]++; });
+      return c;
+    };
+    check('T 5 人角色配比 3/1/1', JSON.stringify(cnt(t5)) === JSON.stringify({ breach: 3, support: 1, sniper: 1 }),
+      JSON.stringify(cnt(t5)));
+    check('CT 5 人角色配比 2/2/1', JSON.stringify(cnt(ct5)) === JSON.stringify({ breach: 2, support: 2, sniper: 1 }),
+      JSON.stringify(cnt(ct5)));
+    let sumOk = true;
+    for (let n = 1; n <= 12; n++) {
+      if (BotController.allocateRoles('T', n).length !== n) sumOk = false;
+      if (BotController.allocateRoles('CT', n).length !== n) sumOk = false;
+    }
+    check('1~12 人队伍都能精确分完', sumOk);
+
+    // 开局自动分配
+    const rm = new Match(MAPS[0], { mode: 'bomb', maxRounds: 16 });
+    rm.setMap(MAPS[0]);
+    rm.addLocal('T', '玩家');
+    for (let i = 0; i < 5; i++) rm.addBot('T', 'T' + i);
+    for (let i = 0; i < 5; i++) rm.addBot('CT', 'C' + i);
+    rm.startMatch();
+    const tBots = rm.teams.T.filter(e => e.isBot);
+    const ctBots = rm.teams.CT.filter(e => e.isBot);
+    check('开局给每个 Bot 都分了角色', tBots.concat(ctBots).every(e => !!BOT_ROLES[e.bot.baseRole]));
+    check('本地玩家不占角色名额', !rm.local.bot);
+
+    // 换边重新分配
+    const rBefore = new Map();
+    rm.entities.forEach(e => { if (e.isBot) rBefore.set(e.id, e.bot.baseRole); });
+    rm.round = Math.floor(rm.maxRounds / 2);
+    rm.nextRound();
+    let changed = 0;
+    rm.entities.forEach(e => { if (e.isBot && rBefore.get(e.id) !== e.bot.baseRole) changed++; });
+    check('换边后角色重新洗牌', changed > 0, changed + ' 个变化');
+
+    // AWP / C4 动态覆盖与还原
+    const dm = new Match(MAPS[0], { mode: 'bomb', maxRounds: 16 });
+    dm.setMap(MAPS[0]);
+    dm.addLocal('T', '玩家');
+    const db = dm.addBot('T', '动态');
+    dm.startMatch();
+    dm.setBombCarrier(db, false);
+    db.bot.baseRole = 'breach';
+    check('无 AWP 时是突破侦察', db.bot.roleNow() === 'breach', db.bot.roleNow());
+    db.weapons[1] = { id: 'awp', ammo: 10, reserve: 30, mods: null };
+    check('拿到 AWP 自动变精确射手', db.bot.roleNow() === 'sniper', db.bot.roleName());
+    db.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: null };
+    check('丢掉 AWP 还原基础角色', db.bot.roleNow() === 'breach', db.bot.roleName());
+    dm.setBombCarrier(db, true);
+    check('T 拿到 C4 自动变支援防御', db.bot.roleNow() === 'support', db.bot.roleName());
+    dm.setBombCarrier(db, false);
+    check('交出 C4 还原基础角色', db.bot.roleNow() === 'breach', db.bot.roleName());
+
+    // 购买差异：精确射手攒钱买 AWP
+    const buyCase = (role, money) => {
+      const bm2 = new Match(MAPS[0], { mode: 'bomb', maxRounds: 16 });
+      bm2.setMap(MAPS[0]);
+      bm2.addLocal('CT', '玩家');
+      const bb = bm2.addBot('T', 'B');
+      bm2.startMatch();
+      bm2.setBombCarrier(bb, false);
+      bb.bot.baseRole = role;
+      bb.money = money;
+      bb.armor = 0; bb.helmet = false;
+      bb.weapons = {}; bb.grenades = { he: 0, smoke: 0, flash: 0 };
+      bm2.phase = 'freeze';
+      bm2.botBuy(bb);
+      return bb;
+    };
+    const sn = buyCase('sniper', 5000);
+    check('精确射手 $5000 买 AWP', sn.weapons[1] && sn.weapons[1].id === 'awp',
+      sn.weapons[1] && sn.weapons[1].id);
+    const sn2 = buyCase('sniper', 3300);
+    check('精确射手 $3300 攒钱不买主武器', !sn2.weapons[1],
+      sn2.weapons[1] ? sn2.weapons[1].id : '空手');
+    const br = buyCase('breach', 3100);
+    check('突破手 $3100 买 AK-47', br.weapons[1] && br.weapons[1].id === 'ak47',
+      br.weapons[1] && br.weapons[1].id);
+
+    // CT 支援优先买拆弹钳
+    const ctSup = (() => {
+      const bm3 = new Match(MAPS[0], { mode: 'bomb', maxRounds: 16 });
+      bm3.setMap(MAPS[0]);
+      bm3.addLocal('T', '玩家');
+      const bb = bm3.addBot('CT', 'C');
+      bm3.startMatch();
+      bb.bot.baseRole = 'support';
+      bb.money = 1000; bb.armor = 0; bb.vehhelmet = false;
+      bb.weapons = {}; bb.grenades = { he: 0, smoke: 0, flash: 0 };
+      bm3.phase = 'freeze';
+      bm3.botBuy(bb);
+      return bb;
+    })();
+    check('CT 支援手优先买拆弹钳', ctSup.hasDefuse === true, '钳=' + ctSup.hasDefuse);
+
+    // 行为权重：突破手最激进
+    const roles = ['breach', 'support', 'sniper'].map(r => BOT_ROLES[r]);
+    check('突破手查探意愿最高', roles[0].investigate > roles[1].investigate && roles[0].investigate > roles[2].investigate);
+    check('狙击手最不主动前压', roles[2].pushBias < roles[0].pushBias && roles[2].pushBias < roles[1].pushBias);
+    check('突破手换区最频繁', roles[0].roam > roles[1].roam && roles[0].roam > roles[2].roam);
   }
 
   const tr = Transport.create('loopback', {});

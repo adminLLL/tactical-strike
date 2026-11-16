@@ -188,11 +188,23 @@
 
       const esc = (t) => String(t == null ? '' : t)
         .replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+      // Bot 角色小字：显示「这一局他是什么角色」
+      // 动态变化（拿到 AWP / 拿到 C4）时写成「支援防御 → 狙击」，一眼看出是临时变的
+      const roleTag = (e) => {
+        if (!e.bot) return '';
+        const R = global.BOT_ROLES || {};
+        const base = R[e.bot.baseRole];
+        if (!base) return '';
+        let now = base;
+        try { now = R[e.bot.roleNow()] || base; } catch (err) { now = base; }
+        const txt = (now.id !== base.id) ? base.name + ' → ' + now.short : base.name;
+        return '<span class="sb-role">' + esc(txt) + '</span>';
+      };
       const row = (e) => {
         const kd = e.deaths > 0 ? e.kills / e.deaths : e.kills;
         const money = (match.moneyDisplay ? match.moneyDisplay(e) : e.money);
         return '<tr class="' + (e === local ? 'me ' : '') + (e.alive ? '' : 'dead') + '">' +
-          '<td class="nm">' + esc(e.name) + '</td>' +
+          '<td class="nm"><span class="sb-name">' + esc(e.name) + '</span>' + roleTag(e) + '</td>' +
           '<td>' + (e.kills || 0) + '</td>' +
           '<td>' + (e.deaths || 0) + '</td>' +
           '<td>' + (e.assists || 0) + '</td>' +

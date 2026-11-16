@@ -780,7 +780,18 @@ body.touch-mode .kc-foot { margin-top: 6px; padding-top: 5px; }
 }
 #scoreboard th { font-size: 10px; font-weight: 500; color: #6f8fa8; letter-spacing: .08em; }
 #scoreboard th.nm, #scoreboard td.nm { text-align: left; width: 38%; }
-#scoreboard td.nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 名字一格两行：上行是名字，下行是 Bot 角色小字（不换行会被裁掉） */
+#scoreboard td.nm { overflow: hidden; white-space: normal; }
+#scoreboard td.nm .sb-name {
+  display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#scoreboard td.nm .sb-role {
+  display: block; margin-top: 1px;
+  font-size: 9px; line-height: 1.15; letter-spacing: .03em;
+  color: #7ea3bf; opacity: .92; font-weight: 400;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#scoreboard tbody tr.dead .sb-role { color: #6b8296; opacity: .8; }
 #scoreboard tbody tr { border-top: 1px solid rgba(120, 170, 210, .08); }
 #scoreboard tbody tr.me { background: rgba(110, 190, 255, .10); }
 #scoreboard tbody tr.dead td { opacity: .45; }

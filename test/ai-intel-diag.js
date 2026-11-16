@@ -234,7 +234,7 @@ console.log('\n=== C. 枪声吸引（高优先级） ===');
 {
   const { m } = fresh(); m.time = 30;
   const ct = botAt(m, 'CT', 0, -20);
-  ageDwell(m, ct, 12);
+  ageDwell(m, ct, 26);   // 超过所有角色最长的换区容忍（狙击手约 20s），断言与角色无关
   m.shareGunfire(shooter(10, 10, 'T'));
   m.time = 30.1;
   ct.bot.decide(dt, ctxOf(m));
@@ -278,7 +278,7 @@ console.log('\n=== D. 无交火时不长期逗留 ===');
 {
   const { m } = fresh(); m.time = 30;
   const ct = botAt(m, 'CT', 0, -20);
-  ageDwell(m, ct, 12);
+  ageDwell(m, ct, 26);   // 超过所有角色最长的换区容忍（狙击手约 20s），断言与角色无关
   check('同一区域逗留计时会累加', ct.bot.areaDwell >= 8, ct.bot.areaDwell.toFixed(1) + 's');
   ct.bot.decide(dt, ctxOf(m));
   const home = ct.bot.areaIdx;
@@ -297,7 +297,7 @@ console.log('\n=== D. 无交火时不长期逗留 ===');
 {
   const { m } = fresh(); m.time = 30;
   const ct = botAt(m, 'CT', 0, -20);
-  ageDwell(m, ct, 12);
+  ageDwell(m, ct, 26);   // 超过所有角色最长的换区容忍（狙击手约 20s），断言与角色无关
   m.shareGunfire(shooter(10, 10, 'T'));
   m.time = 30.1;
   check('有交火枪声时不触发换区', ct.bot.canRoam(m) === false);
@@ -305,7 +305,7 @@ console.log('\n=== D. 无交火时不长期逗留 ===');
 {
   const { m } = fresh(); m.time = 30;
   const ct = botAt(m, 'CT', 0, -20);
-  ageDwell(m, ct, 12);
+  ageDwell(m, ct, 26);   // 超过所有角色最长的换区容忍（狙击手约 20s），断言与角色无关
   m.bomb.planted = true; m.bomb.pos = [0, 0.2, 0]; m.bomb.timer = 30;
   check('有拆弹任务时不触发换区', ct.bot.canRoam(m) === false);
 }
@@ -318,7 +318,10 @@ console.log('\n=== D. 无交火时不长期逗留 ===');
 {
   const { m } = fresh('tdm'); m.time = 30;
   const ct = botAt(m, 'CT', 0, -20);
-  ageDwell(m, ct, 12);
+  // 换区容忍的逗留时长按角色缩放（突破手约 5.2s / 支援约 14.5s / 狙击约 20s）。
+  // 这里显式选换区最积极的「突破侦察」，专门验证「TDM 也会换区」这条主逻辑。
+  ct.bot.baseRole = 'breach';
+  ageDwell(m, ct, 26);   // 超过所有角色最长的换区容忍（狙击手约 20s），断言与角色无关
   ct.bot.decide(dt, ctxOf(m));
   check('团队竞技同样会主动换区', ct.bot.state === 'patrol', ct.bot.state);
 }

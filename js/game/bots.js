@@ -14,6 +14,76 @@
     hard:   { react: 0.26, err: 0.028, turn: 9.0, aggro: 0.88, hearing: 44, skillTime: 0.95 }
   };
 
+  /* ============================================================
+     角色（Role）
+     ------------------------------------------------------------
+     在「区域安全度矩阵 + 队内情报共享」这套统一框架之上，再加一层性格差异：
+     同一份情报，不同角色的 Bot 反应不同，而不是全队一个模子。
+
+       突破侦察：主动找人、抢交火、买预算内最好的装备，目击情报第一时间共享
+       支援防御：守点为主，等突破手的枪声/目击情报再压上去；CT 更爱买拆弹钳
+       精确射手：攒钱买 AWP、蹲远点；敌我差距悬殊时避战保枪
+
+     ⚠️ 角色分两层：
+        baseRole —— 开局（或换边）按阵营配比分到的「这一局他是谁」
+        roleNow() —— 当前生效角色：拿到 AWP 临时变精确射手，丢掉自动还原；
+                     T 拿到 C4 临时变支援防御（护送/守包），交出 C4 后还原。
+        记分板显示 baseRole，动态变化时显示成「支援 → 狙击」，一眼看得懂。
+     ============================================================ */
+  const ROLES = {
+    breach: {
+      id: 'breach', name: '突破侦察', short: '突破',
+      // 交火效用**偏置**（叠在 scoreCombatModes 的基础分上，不是替换）
+      pushBias: 1.5, peekBias: -0.1, kiteBias: -0.55,
+      investigate: 1.45,   // >1 = 更愿意朝枪声/情报点跑
+      roam: 1.55,          // 换区巡逻意愿（会去除 DWELL_LIMIT，越大越爱换区）
+      buy: 'best'
+    },
+    support: {
+      id: 'support', name: '支援防御', short: '支援',
+      pushBias: -0.75, peekBias: 0.55, kiteBias: 0.45,
+      investigate: 0.7,
+      roam: 0.55,
+      buy: 'safe'
+    },
+    sniper: {
+      id: 'sniper', name: '精确射手', short: '狙击',
+      pushBias: -1.7, peekBias: 0.95, kiteBias: 0.3,
+      investigate: 0.5,
+      roam: 0.4,
+      buy: 'awp'
+    }
+  };
+
+  /** 阵营角色配比（用户指定）：T 60/20/20，CT 40/40/20 */
+  const ROLE_MIX = {
+    T:  { breach: 0.60, support: 0.20, sniper: 0.20 },
+    CT: { breach: 0.40, support: 0.40, sniper: 0.20 }
+  };
+
+  /**
+   * 按阵营配比分配角色（最大余数法）
+   * 先各自取整，剩余名额按小数部分从大到小补 —— 保证：
+   *   ① 返回长度恰好等于 count
+   *   ② 结果最接近目标比例（不会出现 4 人队分不出狙击手的情况）
+   */
+  function allocateRoles(team, count) {
+    const mix = ROLE_MIX[team] || ROLE_MIX.T;
+    const keys = ['breach', 'support', 'sniper'];
+    if (count <= 0) return [];
+    const items = keys.map(function (k) {
+      const exact = (mix[k] || 0) * count;
+      return { k: k, exact: exact, n: Math.floor(exact) };
+    });
+    let left = count - items.reduce(function (a, it) { return a + it.n; }, 0);
+    items.slice().sort(function (a, b) {
+      return (b.exact - b.n) - (a.exact - a.n);
+    }).forEach(function (it) { if (left > 0) { it.n++; left--; } });
+    const out = [];
+    for (const it of items) for (let i = 0; i < it.n; i++) out.push(it.k);
+    return out;
+  }
+
   /** C4 是否「掉在地上可拾取」：安放后 / 有人携带 / 已爆炸一律不算。
    *  兼容诊断脚本里的简化 match 桩（没有 isDroppedBomb 方法）。 */
   function bombDropped(m) {
@@ -29,6 +99,9 @@
     this.e = entity;
     this.match = match;
     this.cfg = DIFF[opts.difficulty] || DIFF.normal;
+    // 基础角色：由 Match.assignRoles() 在开局 / 换边时按阵营配比分配
+    this.baseRole = ROLES[opts.role] ? opts.role : 'support';
+    this._adv = 0; this._advAt = -99;   // 敌我差距缓存
     this.state = 'idle';
     this.path = [];
     this.pathIndex = 0;
@@ -103,6 +176,73 @@
   }
 
   BotController.prototype.setDifficulty = function (d) { this.cfg = DIFF[d] || DIFF.normal; };
+
+  /* ---------------- 角色访问器 ---------------- */
+
+  /**
+   * 当前生效角色（动态覆盖）
+   *   - 主武器槽是 AWP → 精确射手（丢掉 AWP 自动还原 baseRole）
+   *   - T 方持有 C4 → 支援防御（护送/守包；交出 C4 后还原）
+   * 用「主武器槽」而不是「手上拿的枪」判断 AWP：
+   * 切手枪/刀不该算失去 AWP，切回来还是要蹲点打狙。
+   */
+  BotController.prototype.roleNow = function () {
+    const e = this.e;
+    const main = e && e.weapons ? e.weapons[1] : null;
+    if (main && main.id === 'awp') return 'sniper';
+    if (e && e.hasBomb && e.team === 'T') return 'support';
+    return this.baseRole || 'support';
+  };
+
+  /** 当前角色的行为配置 */
+  BotController.prototype.roleCfg = function () {
+    return ROLES[this.roleNow()] || ROLES.support;
+  };
+
+  /** 当前角色中文名（记分板 / 调试用） */
+  BotController.prototype.roleName = function () {
+    return this.roleCfg().name;
+  };
+
+  /** 基础角色中文名 */
+  BotController.prototype.baseRoleName = function () {
+    return (ROLES[this.baseRole] || ROLES.support).name;
+  };
+
+  /**
+   * 敌我差距：正数＝我方占优，负数＝劣势。
+   * 用「存活人数 + 手上装备价值 + 是否有甲」粗略衡量，
+   * 不读任何敌方视野信息（只用公开的存活状态与武器价格）。
+   * 0.6 秒缓存，避免每帧遍历两队。
+   */
+  BotController.prototype.teamAdvantage = function () {
+    const m = this.match;
+    if (!m || !m.teams) return 0;
+    const now = m.time || 0;
+    if (now - this._advAt < 0.6) return this._adv;
+    this._advAt = now;
+    const foeTeam = this.e.team === 'T' ? 'CT' : 'T';
+    const worth = function (arr) {
+      let s = 0;
+      for (const x of arr) {
+        if (!x.alive) continue;
+        const w = x.weapon ? x.weapon() : null;
+        s += 1 + (w && w.price ? Math.min(2.2, w.price / 2600) : 0.45) + (x.armor > 0 ? 0.25 : 0);
+      }
+      return s;
+    };
+    const mine = worth(m.teams[this.e.team] || []);
+    const foes = worth(m.teams[foeTeam] || []);
+    this._adv = mine - foes;
+    return this._adv;
+  };
+
+  /** 精确射手在「敌我差距悬殊」时是否应该避战保枪 */
+  BotController.prototype.shouldAvoidFight = function () {
+    if (this.roleNow() !== 'sniper') return false;
+    // 差距超过约 1.5 个「人+装备」单位就判定为悬殊劣势
+    return this.teamAdvantage() <= -1.5;
+  };
 
   /* ---------------- 主循环 ---------------- */
   BotController.prototype.update = function (dt, ctx) {
@@ -263,6 +403,25 @@
       return;
     }
     this.evacGoal = null;
+
+    // ---- 精确射手：敌我差距悬殊时避战保枪 ----
+    // 需求：劣势时倾向于避免交战、躲避敌人、保存装备。
+    // 只有敌人已经贴到脸上（9m 内且可见）才还手；否则往安全区退，
+    // 把 AWP 和护甲留到下回合 / 下一波。
+    if (this.shouldAvoidFight()) {
+      const t = this.target;
+      const closeThreat = !!(t && this.targetVisible && M.v3dist(e.pos, t.pos) < 9);
+      if (!closeThreat) {
+        const safe = m.pickPatrolArea ? m.pickPatrolArea(e, this.areaIdx) : null;
+        if (safe) {
+          this.state = 'retreat';
+          this.objective = safe;
+          this.patrolGoal = null;
+          return;
+        }
+      }
+    }
+
     if (this.tryInvestigate(m)) { this.patrolGoal = null; return; }
     if (this.tryRotateArea(dt, m)) return;
     this.patrolGoal = null;
@@ -569,7 +728,12 @@
     if (this.target && this.targetVisible) return false;    // 正在对枪，已经有更高优先级
     if (this.criticalTask(m)) return false;
     const gf = m.teamIntel(e.team).bestGunfire(e.pos, m.time);
-    if (!gf || gf.score < 0.16) return false;
+    // 角色决定「多愿意为一条枪声情报跑过去」：
+    //   突破侦察 1.45 → 阈值约 0.11，听到动静就摸过去探
+    //   精确射手 0.50 → 阈值约 0.32，非必要不离点
+    const R = this.roleCfg();
+    const need = 0.16 / (R.investigate || 1);
+    if (!gf || gf.score < need) return false;
     if (gf.dist < 3) return false;    // 人已经在交火点上了，不必再「跑过去」
     this.investigatePos = [gf.pos[0], 0, gf.pos[2]];
     this.state = 'investigate';
@@ -607,7 +771,10 @@
    */
   BotController.prototype.tryRotateArea = function (dt, m) {
     if (!m || !m.pickPatrolArea) return false;
-    const limit = (global.Match && Match.DWELL_LIMIT) || 8;
+    // 角色决定「多久挪一次窝」：突破手满地图找机会，狙击手/支援手在一个点长期蹲守
+    const R = this.roleCfg();
+    const baseLimit = (global.Match && Match.DWELL_LIMIT) || 8;
+    const limit = baseLimit / (R.roam || 1);
     const keep = this.state === 'patrol' && this.patrolGoal && this.patrolTimer > 0;
     if (this.areaDwell < limit) {
       if (!keep) return false;
@@ -1038,6 +1205,22 @@
     sc.kite += dist < 9 ? 1.0 : 0;
     sc.kite += melee ? -2.0 : 0;
 
+    // ---- 角色偏置 ----
+    // 同一份战场信息（血量/弹药/距离/队友数），不同角色给出不同的选择：
+    //   突破手更敢压上去，支援手偏探头稳住，狙击手几乎不主动推
+    const R = this.roleCfg();
+    sc.push += R.pushBias;
+    sc.peek += R.peekBias;
+    sc.kite += R.kiteBias;
+
+    // 精确射手在敌我差距悬殊时：不打对枪，先保枪保命。
+    // （需求：劣势时倾向于避免交战、躲避敌人、保存装备）
+    if (this.shouldAvoidFight()) {
+      sc.push -= 3.0;
+      sc.peek -= 1.6;
+      sc.kite += 3.2;
+    }
+
     // 极小随机项（≤0.35，远小于主要权重差），避免全队同步
     sc.push += Math.random() * 0.35;
     sc.peek += Math.random() * 0.35;
@@ -1193,4 +1376,10 @@
 
   global.BotController = BotController;
   global.BOT_DIFF = DIFF;
+  // 角色表与分配器：Match.assignRoles() / 测试脚本会用到
+  global.BOT_ROLES = ROLES;
+  global.BOT_ROLE_MIX = ROLE_MIX;
+  BotController.ROLES = ROLES;
+  BotController.ROLE_MIX = ROLE_MIX;
+  BotController.allocateRoles = allocateRoles;
 })(window);
