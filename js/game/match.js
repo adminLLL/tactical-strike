@@ -366,9 +366,23 @@
   /** 枪声是双方都听得见的声音：给两个阵营各投一份（位置是开火瞬间的快照） */
   Match.prototype.shareGunfire = function (e) {
     const base = { kind: 'gunfire', pos: [e.pos[0], e.pos[1] || 0, e.pos[2]],
-      t: this.time, src: e.team, shots: 1 };
+      t: this.time, src: e.team, shots: 1, srcId: e.id };
     this.reportIntel('T', Object.assign({}, base));
     this.reportIntel('CT', Object.assign({}, base));
+  };
+  /** 某实体阵亡：清掉它生前开火留下的枪声情报。
+   *  ⚠️ 否则尸体位置的枪声会继续吸引队友去「查探」（TTL 长达 7.5 秒），
+   *    玩家看到的就是「Bot 对着地上的尸体反复做出反应」。 */
+  Match.prototype.clearGunfireBy = function (entity) {
+    if (!entity || entity.id == null) return;
+    for (const t of ['T', 'CT']) {
+      const ti = this.teamIntel(t);
+      for (let i = ti.reports.length - 1; i >= 0; i--) {
+        if (ti.reports[i].kind === 'gunfire' && ti.reports[i].srcId === entity.id) {
+          ti.reports.splice(i, 1);
+        }
+      }
+    }
   };
   Match.prototype.tickIntel = function (dt) {
     this._intelAccum = (this._intelAccum || 0) + dt;
@@ -1585,6 +1599,8 @@
       kind: 'death', pos: [victim.pos[0], victim.pos[1] || 0, victim.pos[2]],
       t: this.time, src: attacker ? attacker.team : null
     });
+    // 死者生前开火留下的枪声不再有效 —— 否则尸体会继续「吸引」队友去查探
+    this.clearGunfireBy(victim);
     // 击杀奖励（炸死队友 / 友军伤害误杀不计，避免刷钱刷击杀数）
     if (attacker && attacker !== victim && attacker.team !== victim.team) {
       const reward = w ? WEAPONS.killReward(w) : 300;

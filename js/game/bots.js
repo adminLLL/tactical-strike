@@ -295,7 +295,16 @@
 
     // 目标可见性每帧刷新（只对当前目标做一次射线）
     if (this.target) {
-      if (this.target.alive && COL.visible(eye, this.target.eyePos())) {
+      // ⚠️ 目标已经死了 → 立刻解绑，别把尸体当威胁：
+      //    以前要等 lostTime 攒到 1.8 秒才清 target，期间 Bot 会朝尸体方向
+      //    警戒、把尸体位置写进 lastKnownPos，玩家看到的就是「对尸体有反应」。
+      if (!this.target.alive) {
+        this.target = null;
+        this.targetVisible = false;
+        this.lastKnownPos = null;
+        this.aimTime = 0; this.memAge = 0; this.visStreak = 0;
+        this.aimOffTargetYaw = 0; this.aimOffTargetPitch = 0;
+      } else if (COL.visible(eye, this.target.eyePos())) {
         if (!this.targetVisible) { this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6); this.aimTime = 0; }
         this.targetVisible = true;
         this.lostTime = 0;
@@ -452,13 +461,16 @@
         if (M.v3dist(e.pos, bp) < 1.7) { this.state = 'defuse'; e.wish.use = true; return; }
         // ⚠️ 旧版所有 CT 都把 objective 设成 C4 脚下，整队一窝蜂挤到爆心，
         //    观感就像「把已安放的 C4 当成了掉落物去捡」，而且倒计时一到全被炸死。
-        //    现在只派一名拆弹手过去，其余 CT 留在原位警戒（撤离由 shouldEvacuateBomb 管）。
+        //    现在只派一名拆弹手过去；其余 CT 不再原地发呆，而是去包点外围警戒
+        //    （掩护拆弹手），否则垂直地图（运河 B 点二层）里拆弹手孤军爬坡
+        //    会被 T 居高临下集火，反复送人头，观感就是「CT 不去拆弹」。
         if (this.chooseDefuser(m, ctx) === e) {
           this.state = 'defuse_move';
           this.objective = [bp[0], Math.max(0, (bp[1] || 0) - 0.1), bp[2]];
         } else {
+          const gp = this.bombGuardPoint(m);
           this.state = 'hold';
-          this.objective = [e.pos[0], 0, e.pos[2]];
+          this.objective = this.preferHighGround(gp) || gp || [e.pos[0], 0, e.pos[2]];
         }
         return;
       }
@@ -494,7 +506,10 @@
       // ⚠️ 包匪必须直奔包点**中心**，不能用 scatter 撒点：
       //    scatter 的散布半径是 4~11 米，而安放要求距圆心 radius*0.75（约 3.75 米）内，
       //    撒到边缘的 Bot 会站在圈外干等，永远不下包（表现为"回合打光时间"）。
-      this.objective = [site.pos[0], 0, site.pos[2]];
+      // ⚠️ y 必须用包点的真实高度：雨林 B 点在 1.6m 高脚长屋、运河 B 点在 4m 二层，
+      //    写死 0 会让包匪目标指向包点**正下方**的地面，siteAt 永远判不到，
+      //    于是包匪卡在楼下永远不下包（上一轮运河 B 点移上二层后引入的同类 bug）。
+      this.objective = [site.pos[0], site.pos[1] || 0, site.pos[2]];
       // 到达包点后开始安放
       if (M.v3dist(e.pos, site.pos) <= site.radius * 0.75) {
         // 安放要求 C4 拿在手上：先切到 7 号槽，否则按住 E 也不会有进度
@@ -1020,7 +1035,12 @@
       const winMoved = M.v3dist(e.pos, this.stuckWindowStart);
       this.stuckWindowTime = 0;
       this.stuckWindowStart = e.pos.slice();
-      if (winMoved < 0.42) {
+      // ⚠️ 正在爬坡/上楼梯（目标 y 比脚下高出 0.5m 以上）时，水平位移慢是
+      //    正常的：垂直地图（运河二层）的拆弹手沿坡道上升，水平速度会被
+      //    垂直分量吃掉，若按 0.42m 判卡住就会在半坡被「脱困」随机弹走，
+      //    于是拆弹手永远上不了二层 —— 这就是「CT 不拆弹」的底层原因之一。
+      const climbing = this.objective && this.objective[1] - e.pos[1] > 0.5;
+      if (winMoved < 0.42 && !climbing) {
         this.stuckEscapes++;
         this.spread += 1.7 + Math.random() * 1.2;   // 换一个分路角度
         this._scatterCache = null;
@@ -1032,6 +1052,10 @@
         this.forcedObjective = alt || null;
         this.escapeTimer = 0.9;
         w.jump = true;
+      } else if (winMoved < 0.42 && climbing) {
+        // 爬坡中「原地不动」：重置窗口，但不清 forcedObjective，继续沿坡走
+        this.stuckEscapes = 0;
+        this.forcedObjective = null;
       } else {
         this.stuckEscapes = 0;
         this.forcedObjective = null;

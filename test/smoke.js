@@ -1724,6 +1724,58 @@ console.log('\n=== 10. 局域网接口 ===');
     }
   }
 
+  // ================= 22. Bot 尸体感知 / 高台包点 =================
+  console.log('\n=== 22. 尸体感知 / 高台包点 ===');
+  {
+    // ① 目标死亡 → 立即解绑（不再朝尸体警戒 1.8 秒）
+    const map = MAPS.get('dust_rush');
+    COL.init(map); NAV.build(map);
+    const m = new Match(map, { mode: 'bomb' });
+    m.setMap(map);
+    const a = m.addBot('T', 'A'), b = m.addBot('CT', 'B');
+    m.startMatch();
+    a.pos = [13, 0, 6]; b.pos = [13, 0, -6];
+    const bot = a.bot;
+    bot.target = b; bot.targetVisible = true; bot.lastKnownPos = [13, 0, -6];
+    b.alive = false;
+    bot.perceive(1 / 60, { entities: m.entities, match: m, local: m.local, effects: m.effects });
+    check('目标死亡立即解绑', bot.target === null, bot.target ? '仍引用尸体' : '');
+    check('目标死亡清除最后已知位置', bot.lastKnownPos === null, JSON.stringify(bot.lastKnownPos));
+
+    // ② 死者生前开火留下的枪声情报被清除（不再吸引队友去查探尸体）
+    const m2 = new Match(map, { mode: 'bomb' });
+    m2.setMap(map);
+    const s = m2.addBot('T', '射手'), v = m2.addBot('CT', '受害者');
+    m2.startMatch();
+    s.pos = [13, 0, 6]; v.pos = [13, 0, -6];
+    m2.shareGunfire(v);   // 受害者生前开了一枪
+    const before = m2.teamIntel('CT').reports.some(r => r.kind === 'gunfire' && r.srcId === v.id);
+    m2.onKill(v, s, 'head', null);
+    const after = m2.teamIntel('CT').reports.some(r => r.kind === 'gunfire' && r.srcId === v.id);
+    check('死者枪声情报被清除', before === true && after === false, before + '→' + after);
+
+    // ③ 高台包点（雨林 B 点 y=1.6）：包匪 objective 必须指向包点真实高度，
+    //    不能写死 0（否则包匪走到包点正下方地面，永远下不了包）
+    const jm = MAPS.get('jungle_fort');
+    COL.init(jm); NAV.build(jm);
+    const siteB = jm.sites.find(s => s.id === 'B');
+    check('雨林 B 点是高台包点（y>0）', siteB.pos[1] > 0.5, 'y=' + siteB.pos[1]);
+    if (siteB.pos[1] > 0.5) {
+      const m3 = new Match(jm, { mode: 'bomb' });
+      m3.setMap(jm);
+      const carrier = m3.addBot('T', '包匪');
+      m3.startMatch();
+      carrier.pos = [siteB.pos[0] - 6, 0, siteB.pos[2]];
+      m3.setBombCarrier(carrier, true);
+      m3.phase = 'live';
+      // 强制偏好 B 点（i=1），否则 sitePref=0 会默认选 A 点（地面 y=0）
+      carrier.bot.sitePref = 1;
+      carrier.bot.decide(1 / 60, { entities: m3.entities, match: m3, local: m3.local, effects: m3.effects });
+      const objY = carrier.bot.objective ? carrier.bot.objective[1] : -1;
+      check('包匪目标高度等于包点高度', objY > 0.5, 'objective.y=' + objY + ' 应为 ' + siteB.pos[1]);
+    }
+  }
+
   const tr = Transport.create('loopback', {});
   tr.connect();
   let got = null;
