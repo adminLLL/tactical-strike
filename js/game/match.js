@@ -554,6 +554,9 @@
     // 分站偏好：避免所有 Bot 挤在同一个点
     e.bot.sitePref = this.teams[team].length % 2;
     e.bot.spread = Math.random() * Math.PI * 2;
+    // 队内槽位：战术剧本用它把各人的集结位左右错开（spread 会被脱困逻辑改写，
+    // 不能当身份用）。0,1,2... 在同队内唯一且稳定。
+    e.bot.slot = this.teams[team].length;
     e.money = this.unlimitedMoney ? UNLIMITED_MONEY : 800;
     this.entities.push(e);
     this.teams[team].push(e);

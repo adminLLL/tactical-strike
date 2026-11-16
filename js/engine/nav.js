@@ -21,7 +21,11 @@
   NAV.groundYAt = function (x, z, fromY) {
     const hits = [];
     const r = 0.06;
-    const lo = fromY - 0.40, hi = fromY + 1.40;
+    // ⚠️ 窗口上沿必须高于地图里常见的高台（1.2~1.6m），否则从地面往上看，
+    //    1.6m 的平台完全在窗口之外、被当作「地面高度 0」，于是
+    //    「从地面直接走上台面」这种物理上不可能的边会被连上，
+    //    Bot 沿着它一路顶着台体侧壁——就是玩家看到的「卡在台阶/台边」。
+    const lo = fromY - 0.40, hi = fromY + 1.95;
     COL.overlap([x - r, lo, z - r], [x + r, hi, z + r], hits);
     let top = -Infinity;
     for (const b of hits) {
@@ -46,6 +50,14 @@
     const dx = b[0] - a[0], dz = b[2] - a[2];
     const d = Math.hypot(dx, dz);
     if (d < 0.01) return true;
+    // ⚠️ 两端高差过大的边一律不连。
+    //    垂直地图上「二层路点」和「正下方面的一层路点」水平只差几米，
+    //    而 groundYAt 的搜索窗口只有 ±1.4m —— 从一层往上看，头顶的钢板
+    //    完全在窗口之外，于是被当成「地面高度 0」，两边都被判成可走，
+    //    连出一条「从二层直接走下去 / 从一层直接走上二层」的假边。
+    //    Bot 一旦选中就会走到沿口掉下去，或者对着钢板底面原地推。
+    //    真正的坡道 / 楼梯每隔 2m 就有中继路点，高差远小于这个阈值。
+    if (Math.abs(b[1] - a[1]) > 1.8) return false;
     const n = Math.max(1, Math.ceil(d / 0.3));
     const baseY = a[1];
     let prevY = baseY, highRun = 0;
@@ -103,6 +115,7 @@
           const a = nodes[i].p, b = nodes[j].p;
           const d = Math.hypot(a[0] - b[0], a[2] - b[2]);
           if (d >= bd) continue;
+          if (Math.abs(a[1] - b[1]) > 1.8) continue;   // 不许跨层兜底
           if (!COL.visible([a[0], a[1] + 1.5, a[2]], [b[0], b[1] + 1.5, b[2]])) continue;
           bd = d; best = j;
         }
@@ -190,14 +203,29 @@
     return nodes;
   };
 
+  /**
+   * 找到离 pos 最近的路点。
+   *
+   * ⚠️ 必须把**高度**算进去。只比水平距离的话，站在吊桥（y=3.0）上的 Bot
+   *    会吸附到桥正下方河岸的路点（y=0），于是 A* 每次都告诉它"你该在下面"，
+   *    Bot 就顺着桥沿走下去、爬上来、再走下去 —— 实测在雨林吊桥口反复震荡
+   *    40 秒以上，玩家看到的就是"Bot 卡在桥上"。
+   *    高差超过 1.8m 的节点直接视为"另一层"，不参与就近匹配。
+   */
   NAV.nearest = function (pos) {
     let best = -1, bd = Infinity;
+    let fb = -1, fd = Infinity;      // 兜底：所有节点都在别的层时用纯水平距离
+    const py = pos[1] || 0;
     for (let i = 0; i < nodes.length; i++) {
       const p = nodes[i].p;
-      const d = (p[0] - pos[0]) * (p[0] - pos[0]) + (p[2] - pos[2]) * (p[2] - pos[2]);
+      const dh = Math.hypot(p[0] - pos[0], p[2] - pos[2]);
+      if (dh < fd) { fd = dh; fb = i; }
+      const dy = Math.abs(p[1] - py);
+      if (dy > 1.8) continue;
+      const d = dh + dy * 1.6;
       if (d < bd) { bd = d; best = i; }
     }
-    return best;
+    return best >= 0 ? best : fb;
   };
 
   /**

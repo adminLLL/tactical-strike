@@ -426,6 +426,9 @@
     if (this.tryRotateArea(dt, m)) return;
     this.patrolGoal = null;
 
+    // ---- 回合剧本：开局分路 / 集结 / 架枪 ----
+    if (this.applyPlan(dt, m, ctx)) return;
+
     // 团队竞技：没有包点概念，改为在地图上巡游找敌
     // （否则所有 Bot 会在唯一的中央包点挤成一团）
     if (m.mode === 'tdm') {
@@ -452,7 +455,7 @@
         //    现在只派一名拆弹手过去，其余 CT 留在原位警戒（撤离由 shouldEvacuateBomb 管）。
         if (this.chooseDefuser(m, ctx) === e) {
           this.state = 'defuse_move';
-          this.objective = [bp[0], 0, bp[2]];
+          this.objective = [bp[0], Math.max(0, (bp[1] || 0) - 0.1), bp[2]];
         } else {
           this.state = 'hold';
           this.objective = [e.pos[0], 0, e.pos[2]];
@@ -586,7 +589,13 @@
     for (let k = 0; k < 8; k++) {
       const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 4);
       const x = bp[0] + Math.cos(a) * R, z = bp[2] + Math.sin(a) * R;
-      if (!m.spotFree || m.spotFree(x, z)) return [x, 0, z];
+      if (!m.spotFree || m.spotFree(x, z)) {
+        // ⚠️ y 必须按 C4 所在的那一层取（运河的 B 点在二层钢板上）：
+        //    写死 0 会让守卫点的目标跑到钢板正下方，Bot 一路走到楼下顶着楼板。
+        let y = 0;
+        if (global.NAV && NAV.groundYAt) y = NAV.groundYAt(x, z, bp[1] || 0);
+        return [x, y, z];
+      }
     }
     return [e.pos[0], 0, e.pos[2]];
   };
@@ -797,6 +806,88 @@
     }
     this.state = 'patrol';
     this.objective = this.patrolGoal;
+    return true;
+  };
+
+  /**
+   * 回合战术剧本：开局给每个 Bot 一个「这一回合怎么打」的安排。
+   *
+   * ⚠️ 之前所有 Bot 都走 `chooseSite()` → 直奔包点，于是开局全队一条直线
+   *    涌向中路，观感上完全没有战术。这里按基础角色与槽位分成三种开局：
+   *      rush      突破侦察：立刻出发（沿用原有的最短路）
+   *      stage     支援防御：先到「集结位」（出生点→包点连线的 45%~65% 处，
+   *                并且按槽位向两侧错开 5~11m）等 4~9 秒，等突破手接火 / 探明
+   *                信息之后再压上。不同槽位的集结位左右分开，开局自然分成几路。
+   *      overwatch 精确射手：留在自己半场 30% 路程处架枪，16~26 秒不主动前压。
+   *    CT 是防守方，支援手的集结位取 72%~85%（靠近但要站在点外），
+   *    避免警察一开局就全部冲进包点挤成一团。
+   */
+  BotController.prototype.tacticalPlan = function (m) {
+    if (this._planRound === m.round && this._plan) return this._plan;
+    this._planRound = m.round;
+    this._plan = null;
+    if (!m || m.mode === 'tdm') return null;
+    if (!m.map || !m.map.sites || !m.map.sites.length) return null;
+    if (m.phase !== 'live') return null;
+
+    const e = this.e;
+    const role = this.baseRole || 'support';
+    const slot = this.slot || 0;
+    const site = this.chooseSite({ entities: m.entities });
+    if (!site) return null;
+
+    const sp = e.pos;
+    const dx = site.pos[0] - sp[0], dz = site.pos[2] - sp[2];
+    const dist = Math.hypot(dx, dz) || 1;
+
+    // 沿「出生点 → 包点」的连线取一点，再沿垂直方向错开 side 米，最后吸附到最近路点
+    const stageWp = (t, side) => {
+      const px = sp[0] + dx * t + (-dz / dist) * side;
+      const pz = sp[2] + dz * t + (dx / dist) * side;
+      if (!global.NAV || !NAV.nodes || !NAV.nodes.length) return [px, 0, pz];
+      let best = null, bd = Infinity;
+      for (const n of NAV.nodes) {
+        const d = Math.hypot(n.p[0] - px, n.p[2] - pz);
+        if (d < bd) { bd = d; best = n; }
+      }
+      return best ? [best.p[0], best.p[1], best.p[2]] : [px, 0, pz];
+    };
+
+    const isCT = e.team === 'CT';
+    let kind = 'stage', at = null, hold = 0;
+    if (role === 'breach') {
+      // 突破手不加剧本：照旧直奔包点（但其他角色会拉开，队伍就不再是一串糖葫芦）
+      return null;
+    } else if (role === 'sniper') {
+      kind = 'overwatch';
+      at = stageWp(0.28 + (slot % 3) * 0.05, (slot % 2 ? 1 : -1) * 8);
+      hold = 16 + (slot % 3) * 5;
+    } else if (isCT) {
+      // 警察：站在包点外围守（不是冲进去），等队友报点
+      at = stageWp(0.74 + (slot % 3) * 0.06, (slot % 2 ? 1 : -1) * (6 + (slot % 3) * 2));
+      hold = 9 + (slot % 4) * 2.5;
+    } else {
+      at = stageWp(0.46 + (slot % 3) * 0.07, (slot % 2 ? 1 : -1) * (5 + (slot % 3) * 3));
+      hold = 4 + (slot % 4) * 1.7;
+    }
+    this._plan = { kind: kind, at: at, site: site, until: m.time + hold };
+    return this._plan;
+  };
+
+  /** 执行剧本；返回 true 表示本帧的目标已由剧本接管 */
+  BotController.prototype.applyPlan = function (dt, m, ctx) {
+    const plan = this.tacticalPlan(m);
+    if (!plan || !plan.at) return false;
+    if (m.time >= plan.until) return false;
+    // 已经看见近处敌人 → 剧本让位于交火
+    if (this.targetVisible && this.target &&
+        M.v3dist(this.e.pos, this.target.pos) < 24) return false;
+    // 包相关的紧急任务优先（包匪 / 掉包 / 已安放）
+    if (m.bombPlanted || this.e.hasBomb || bombDropped(m)) return false;
+
+    const reached = M.v3dist(this.e.pos, plan.at) < 3.2;
+    this.state = reached ? 'hold' : 'to_site';
+    this.objective = plan.at;
     return true;
   };
 

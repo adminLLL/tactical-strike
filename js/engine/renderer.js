@@ -390,7 +390,13 @@ void main(){
             p3[f.va] = b.p[f.va] + cv * h[f.va];
             pos.push(p3[0], p3[1], p3[2]);
             nrm.push(fn[0], fn[1], fn[2]);
-            uv.push(p3[f.uva] / sc, p3[f.uvb] / sc);
+            // 顶面（+y）：支持 uvOff 让贴图从贴花左前角开始平铺（单个标识）。
+            // 其他面保持「世界坐标 / uvScale」的绝对平铺（墙砖、地面纹理等）。
+            if (f.na === 1 && f.ns === 1 && b.uvOff) {
+              uv.push((p3[f.uva] - b.uvOff[0]) / sc, (p3[f.uvb] - b.uvOff[1]) / sc);
+            } else {
+              uv.push(p3[f.uva] / sc, p3[f.uvb] / sc);
+            }
             lay.push(layer);
             const ao = computeAO(p3[0], p3[1], p3[2], boxes, b);
             lit.push(ao, ao, ao);

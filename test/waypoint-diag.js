@@ -23,7 +23,10 @@ const { MAPS, COL, NAV, Entity } = window;
 
 // 与 js/game/entities.js 的 PHYS 保持一致
 const PHYS = { radius: 0.42, height: 1.80, stepHeight: 0.46 };
-const TOL = 0.05;      // 高度容差
+// 高度容差：0.26m。坡道路点写的是「坡面直线上的理想高度」，
+// 而实际踏面是按 0.22m 一级的台阶，两者最多差一级（≈0.22m），属正常。
+// 真正要抓的错误（把 1.2m 平台上的点写成 0）仍然会被这条卡住。
+const TOL = 0.26;
 
 const f2 = (v) => (v >= 0 ? ' ' : '') + v.toFixed(2);
 const fmt = (p) => '[' + p.map(f2).join(', ') + ']';
@@ -55,7 +58,7 @@ function walkTo(map, startPos, targetPos, maxSeconds) {
   const dt = 1 / 60;
   const steps = Math.ceil(maxSeconds * 60);
   let stuckEvents = 0, stuckTime = 0, arrived = false, arrivedAt = 0;
-  const lastPos = e.pos.slice();
+  let lastPos = e.pos.slice();
   let stuckTimer = 0;
 
   for (let s = 0; s < steps; s++) {

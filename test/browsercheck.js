@@ -2325,8 +2325,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
     // ① Bot 自己决策投 HE，主循环里真的炸到人
     var m2=fresh(); GRENADES.reset();
-    var bot=m2.addBot('T','投弹手'); bot.pos=[0,0,0]; bot.yaw=0;
-    var target=new Entity({name:'靶',team:'CT',x:0,y:0,z:-12});
+    // ⚠️ 投弹测试要放在开阔直线上：荒漠中路 (0,0) 现在是中央高台 + 两道错位屏风墙，
+    //    手雷刚出手就撞墙，测的就不是"能不能炸到人"了。x=17 是 B 通道的直线。
+    var bot=m2.addBot('T','投弹手'); bot.pos=[17,0,0]; bot.yaw=0;
+    var target=new Entity({name:'靶',team:'CT',x:17,y:0,z:-12});
     m2.entities.push(target); m2.teams.CT.push(target);
     bot.grenades={he:1,smoke:0,flash:0};
     bot.bot.state='hold'; bot.bot.target=target; bot.bot.targetVisible=true;

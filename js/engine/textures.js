@@ -309,6 +309,44 @@
       ctx.restore();
     },
 
+    /* ===== 雨林河谷 ===== */
+    // 水面：青绿底 + 横向波纹 + 零星的亮斑
+    water(ctx) {
+      grain(ctx, [38, 86, 84], 10, 8, 901, 3);
+      ctx.save();
+      const r = RND.make(907);
+      for (let i = 0; i < 26; i++) {
+        const y = r() * SIZE;
+        ctx.strokeStyle = 'rgba(150,220,210,' + (0.06 + r() * 0.16) + ')';
+        ctx.lineWidth = 1 + r() * 2.2;
+        ctx.beginPath();
+        for (let x = 0; x <= SIZE; x += 10) {
+          const yy = y + Math.sin(x * 0.07 + i * 1.7) * 3.5;
+          x ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy);
+        }
+        ctx.stroke();
+      }
+      for (let i = 0; i < 14; i++) {
+        ctx.fillStyle = 'rgba(190,240,235,' + (0.10 + r() * 0.16) + ')';
+        ctx.beginPath(); ctx.ellipse(r() * SIZE, r() * SIZE, 6 + r() * 16, 2 + r() * 4, 0, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    },
+    // 河床：深色湿泥 + 卵石
+    riverbed(ctx) {
+      grain(ctx, [46, 50, 38], 26, 12, 911, 4);
+      ctx.save();
+      const r = RND.make(919);
+      for (let i = 0; i < 34; i++) {
+        const x = r() * SIZE, y = r() * SIZE, rad = 4 + r() * 9;
+        ctx.fillStyle = r() < 0.5
+          ? 'rgba(96,100,84,' + (0.30 + r() * 0.35) + ')'
+          : 'rgba(30,36,26,' + (0.30 + r() * 0.3) + ')';
+        ctx.beginPath(); ctx.ellipse(x, y, rad, rad * 0.7, r() * 3, 0, 7); ctx.fill();
+      }
+      ctx.restore();
+    },
+
     /* ===== 冰封 ===== */
     snow(ctx) {
       grain(ctx, [226, 232, 240], 14, 16, 347, 4);
@@ -443,18 +481,50 @@
     },
     gun_wood(ctx) { grain(ctx, [118, 74, 38], 20, 6, 167); },
     gun_polymer(ctx) { grain(ctx, [38, 39, 42], 12, 4, 173); },
+    // A 点：蓝色标识（包点统一配色：A 蓝 / B 红）
     site_a(ctx) {
-      grain(ctx, [178, 152, 108], 30, 12, 179);
-      ctx.save(); ctx.globalAlpha = .78; ctx.fillStyle = '#d8492f';
+      grain(ctx, [168, 178, 196], 30, 12, 179);
+      ctx.save(); ctx.globalAlpha = .85; ctx.fillStyle = '#1f66e0';
       ctx.font = 'bold 190px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('A', SIZE / 2, SIZE / 2 + 6);
+      // 蓝色范围框
+      ctx.globalAlpha = .55; ctx.strokeStyle = '#1f66e0'; ctx.lineWidth = 18;
+      ctx.strokeRect(20, 20, SIZE - 40, SIZE - 40);
       ctx.restore();
     },
+    // B 点：红色标识
     site_b(ctx) {
-      grain(ctx, [178, 152, 108], 30, 12, 181);
-      ctx.save(); ctx.globalAlpha = .78; ctx.fillStyle = '#2f6fd8';
+      grain(ctx, [196, 170, 162], 30, 12, 181);
+      ctx.save(); ctx.globalAlpha = .85; ctx.fillStyle = '#e0291f';
       ctx.font = 'bold 190px Arial'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('B', SIZE / 2, SIZE / 2 + 6);
+      ctx.globalAlpha = .55; ctx.strokeStyle = '#e0291f'; ctx.lineWidth = 18;
+      ctx.strokeRect(20, 20, SIZE - 40, SIZE - 40);
+      ctx.restore();
+    },
+    // 核辐射三叶标：黄底黑三叶（用于核电设备 / 核反应堆货物）
+    nuclear(ctx) {
+      ctx.fillStyle = '#f2c53c'; ctx.fillRect(0, 0, SIZE, SIZE);
+      const c = SIZE / 2, R = SIZE * 0.40, r = SIZE * 0.14;
+      ctx.save();
+      ctx.fillStyle = '#1a1a1a';
+      for (let k = 0; k < 3; k++) {
+        const a = -Math.PI / 2 + k * Math.PI * 2 / 3;
+        // 三片扇叶
+        ctx.beginPath();
+        ctx.moveTo(c, c);
+        ctx.arc(c, c, R, a - 0.42, a + 0.42);
+        ctx.closePath();
+        ctx.fill();
+        // 扇叶外端的小圆
+        const ex = c + Math.cos(a) * R * 0.82, ey = c + Math.sin(a) * R * 0.82;
+        ctx.beginPath(); ctx.arc(ex, ey, r * 0.9, 0, 7); ctx.fill();
+      }
+      // 中心圆（留白边）
+      ctx.fillStyle = '#f2c53c';
+      ctx.beginPath(); ctx.arc(c, c, r * 1.35, 0, 7); ctx.fill();
+      ctx.fillStyle = '#1a1a1a';
+      ctx.beginPath(); ctx.arc(c, c, r, 0, 7); ctx.fill();
       ctx.restore();
     },
     flash(ctx) {

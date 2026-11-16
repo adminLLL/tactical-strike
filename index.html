@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611162201">
+<link rel="stylesheet" href="styles.css?v=202611162257">
 </head>
 <body>
 <div id="app">
@@ -206,7 +206,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.8.1</span>
+      <span id="app-version">ver1.9.0</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -493,10 +493,22 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 37 次提交 · 8 个功能版本 · 38 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 39 次提交 · 9 个功能版本 · 44 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.8.1</span> <small>粒子世界化 · 退出停音乐 · 包点平衡 · 中路遮挡 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.9.0</span> <small>地图重做 · Bot 战术剧本 · 核电主题 · 当前版本</small></h3>
+          <ul>
+            <li><b>运河货场垂直重做</b>：改为真正的两层结构——一整块平坦大钢板（x[3,33] z[-14,14]，顶面 4m）作二层，A 点在地面仓库、B 点被吊在横跨二层的<b>龙门吊</b>上；出生点旁各有 6m 宽缓坡，另有四处陡梯可上二层，A↔B 之间还有一条 12m 快速坡道垂直穿梭</li>
+            <li><b>运河核电主题</b>：B 点是吊在龙门吊上的<b>核反应堆</b>（黄色容器 + 黑黄核辐射三叶标，悬在二层上方），A 点是吊装完成的<b>核电设备</b>（落地主机 + 核辐射标识 + 地面警戒标）</li>
+            <li><b>雨林要塞重做</b>：一条河谷把战场切成东西两半，南北各一座<b>吊桥</b>、带坡度的缓坡栈道上下；河床逐级下沉可涉水横穿，倒伏巨木横在河上当掩体；A 在西岸苔石庭院、B 在东岸高脚长屋</li>
+            <li><b>冰封禁区双包点</b>：A/B 分踞东西两座冰台（带掩体），中央高台降级为<b>争夺高地</b>；四面缓坡替代旧台阶，Bot 不再卡在台阶侧壁</li>
+            <li><b>Bot 回合战术剧本</b>：开局按角色分路——突破手照旧直冲、支援手先到集结位（左右错开）等 4~9 秒、精确射手留在半场架枪 16~26 秒。不再整队一条直线涌向中路</li>
+            <li><b>所有地图包点统一配色</b>：A 点一律<b>蓝色</b>、B 点一律<b>红色</b>（此前正好相反），并修掉包点贴花被平铺成一屏几十个字的问题——现在每个包点是<b>一个大号字母 + 同色范围框</b></li>
+            <li>大量底层修复：Bot 爬坡/楼梯/河床不再卡住、就近路点按高度区分楼层（吊桥上不再吸附到桥下）、`groundYAt` 视线窗口修正、渲染层支持贴花 UV 基准偏移</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.8.1 <small>粒子世界化 · 退出停音乐 · 包点平衡 · 中路遮挡</small></h3>
           <ul>
             <li>天气粒子改回<b>世界空间</b>：以前粒子是屏幕坐标，玩家一转头雪/沙/落叶跟着画面一起平移，像贴在镜头上的脏点。现在每颗粒子有真实世界坐标，经相机矩阵投影，转视角时留在原地自然滑过，并且近大远小</li>
             <li>修复退出地图后背景音乐还在响：以前只在「比赛自然结束」时停 BGM，从暂停菜单退出、或者结算后回房间，上一张图的中东鼓点会一直响在主菜单上</li>
@@ -672,7 +684,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 8 个功能批次的第 1 次修订（粒子、包点与遮挡），故为 ver1.8.1。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 9 个功能批次（地图重做、Bot 战术剧本与核电主题），故为 ver1.9.0。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -718,29 +730,29 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611162201"></script>
-<script src="js/util/rng.js?v=202611162201"></script>
-<script src="js/util/device.js?v=202611162201"></script>
-<script src="js/engine/glutil.js?v=202611162201"></script>
-<script src="js/engine/textures.js?v=202611162201"></script>
-<script src="js/engine/renderer.js?v=202611162201"></script>
-<script src="js/engine/nav.js?v=202611162201"></script>
-<script src="js/game/maps.js?v=202611162201"></script>
-<script src="js/game/weapons.js?v=202611162201"></script>
-<script src="js/game/mods.js?v=202611162201"></script>
-<script src="js/game/collision.js?v=202611162201"></script>
-<script src="js/game/entities.js?v=202611162201"></script>
-<script src="js/game/bots.js?v=202611162201"></script>
-<script src="js/game/grenades.js?v=202611162201"></script>
-<script src="js/game/match.js?v=202611162201"></script>
-<script src="js/game/buymenu.js?v=202611162201"></script>
-<script src="js/audio/audio.js?v=202611162201"></script>
-<script src="js/audio/bgm.js?v=202611162201"></script>
-<script src="js/net/transport.js?v=202611162201"></script>
-<script src="js/net/room.js?v=202611162201"></script>
-<script src="js/ui/hud.js?v=202611162201"></script>
-<script src="js/ui/arsenal.js?v=202611162201"></script>
-<script src="js/ui/menu.js?v=202611162201"></script>
-<script src="js/main.js?v=202611162201"></script>
+<script src="js/util/math.js?v=202611162257"></script>
+<script src="js/util/rng.js?v=202611162257"></script>
+<script src="js/util/device.js?v=202611162257"></script>
+<script src="js/engine/glutil.js?v=202611162257"></script>
+<script src="js/engine/textures.js?v=202611162257"></script>
+<script src="js/engine/renderer.js?v=202611162257"></script>
+<script src="js/engine/nav.js?v=202611162257"></script>
+<script src="js/game/maps.js?v=202611162257"></script>
+<script src="js/game/weapons.js?v=202611162257"></script>
+<script src="js/game/mods.js?v=202611162257"></script>
+<script src="js/game/collision.js?v=202611162257"></script>
+<script src="js/game/entities.js?v=202611162257"></script>
+<script src="js/game/bots.js?v=202611162257"></script>
+<script src="js/game/grenades.js?v=202611162257"></script>
+<script src="js/game/match.js?v=202611162257"></script>
+<script src="js/game/buymenu.js?v=202611162257"></script>
+<script src="js/audio/audio.js?v=202611162257"></script>
+<script src="js/audio/bgm.js?v=202611162257"></script>
+<script src="js/net/transport.js?v=202611162257"></script>
+<script src="js/net/room.js?v=202611162257"></script>
+<script src="js/ui/hud.js?v=202611162257"></script>
+<script src="js/ui/arsenal.js?v=202611162257"></script>
+<script src="js/ui/menu.js?v=202611162257"></script>
+<script src="js/main.js?v=202611162257"></script>
 </body>
 </html>

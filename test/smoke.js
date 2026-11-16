@@ -120,12 +120,14 @@ for (const map of MAPS) {
   check(map.name + ' 箱体数 ' + solid.length, solid.length > 40);
   check(map.name + ' 贴图层 ' + layers.size, layers.size >= 3);
   check(map.name + ' 出生点 T/CT', map.spawns.T.length === 5 && map.spawns.CT.length === 5);
-  // 炸弹点：冰封禁区按设计只保留地图正中的 1 个，其余地图各 2 个
-  const expectSites = map.id === 'ice_world' ? 1 : 2;
+  // 炸弹点：四张图统一 2 个点（冰封禁区也是双点，中央高台降级为争夺高地）
+  const expectSites = 2;
   check(map.name + ' 炸弹点 ' + expectSites + ' 个', map.sites.length === expectSites, map.sites.length);
-  if (expectSites === 1) {
-    check(map.name + ' 炸弹点位于地图正中',
-      Math.hypot(map.sites[0].pos[0], map.sites[0].pos[2]) < 1, map.sites[0].pos.join(','));
+  if (map.sites.length === 2) {
+    // 两个点必须分居两侧（不能挤在一起），且到两个出生点的距离差不超过 12m
+    const a = map.sites[0].pos, b2 = map.sites[1].pos;
+    check(map.name + ' 两个炸弹点分居两侧', Math.hypot(a[0] - b2[0], a[2] - b2[2]) > 18,
+      Math.hypot(a[0] - b2[0], a[2] - b2[2]).toFixed(1) + 'm');
   }
 
   // 出生点必须在空地（不能卡在箱子里）
@@ -488,8 +490,8 @@ console.log('\n=== 10. 局域网接口 ===');
   console.log('\n=== 11. 团队竞技模式 ===');
   const tdmMap = MAPS.get('ice_world');
   check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 4, MAPS.length);
-  check('冰封禁区炸弹点在正中',
-    tdmMap.sites.length === 1 && Math.hypot(tdmMap.sites[0].pos[0], tdmMap.sites[0].pos[2]) < 1,
+  check('冰封禁区改为东西双包点',
+    tdmMap.sites.length === 2 && Math.abs(tdmMap.sites[0].pos[0] - tdmMap.sites[1].pos[0]) > 30,
     tdmMap.sites.map(s => s.pos.join(',')).join(' | '));
 
   const tdm = new Match(tdmMap, { mode: 'tdm', killTarget: 5, respawnDelay: 5 });
@@ -1653,6 +1655,73 @@ console.log('\n=== 10. 局域网接口 ===');
       }
     }
     check('四张地图导航全连通且路点不埋墙', navBad.length === 0, navBad.join(' | '));
+  }
+
+  // ================= 21. 地图结构（坡道 / 梯子 / 出生点遮挡 / 就近路点）=================
+  console.log('\n=== 21. 地图结构 v2 ===');
+  {
+    // ① 缓坡与陡梯的每一级都必须低于 stepHeight，否则 Bot 只能"跳"上去，
+    //    物理上会顶在台阶侧面 —— 这就是「被楼梯卡住」的形态。
+    const badStep = [];
+    const stairs = [
+      ['rampTo', (b) => b.rampTo(0, 0, 0, -1, 10, 6, 0, 4.0, 'grate')],
+      ['rampTo-down', (b) => b.rampTo(0, 0, -1, 0, 12, 6, 4.0, 0, 'grate')],
+      ['ladderRun', (b) => b.ladderRun(0, 0, 0, -1, 0, 4.0, 1.7, 'scaffold')],
+      ['stepsTo(旧)', (b) => b.stepsTo(0, 0, 0, 1, 9, 0.4, 0.5, 'grate', 3)]
+    ];
+    for (const [name, fn] of stairs) {
+      const b = new window.MapBuilder();
+      fn(b);
+      // 取宽度方向中点处、逐级检查相邻两级踏面的高差
+      const tops = b.boxes.map(x => x.p[1] + x.s[1] / 2).sort((a, b2) => a - b2);
+      let maxGap = 0;
+      for (let i = 1; i < tops.length; i++) maxGap = Math.max(maxGap, tops[i] - tops[i - 1]);
+      // 阈值取 stepHeight(0.46)：超过它就必须跳，Bot 会顶在台阶侧壁上
+      if (name !== 'stepsTo(旧)' && maxGap > 0.45) badStep.push(name + ' 单级 ' + maxGap.toFixed(2) + 'm');
+    }
+    check('坡道/陡梯每级高差 < stepHeight（Bot 不需要跳）', badStep.length === 0, badStep.join(' | '));
+
+    // ② 吊桥要能生成完整的桥板（不是空气）
+    const bb = new window.MapBuilder();
+    bb.ropeBridge(-7, 0, 7, 0, 3.0, 3.4, 'plank');
+    const planks = bb.boxes.filter(x => x.layer === 'plank' && x.solid !== false);
+    check('吊桥桥板数量合理', planks.length >= 8, planks.length + ' 块');
+
+    // ③ 四张图的出生点互相都不能直接看见（开局不能隔图对枪）
+    const seen = [];
+    for (const map of MAPS) {
+      COL.init(map);
+      let n = 0;
+      for (const ts of map.spawns.T) {
+        for (const cs of map.spawns.CT) {
+          if (COL.visible([ts[0], 1.62, ts[1]], [cs[0], 1.62, cs[1]])) n++;
+        }
+      }
+      if (n > 0) seen.push(map.name + ' ' + n + '/25');
+    }
+    check('四图出生点之间无直接视线', seen.length === 0, seen.join(' | '));
+
+    // ④ NAV.nearest 必须看高度：站在二层钢板上不能吸附到楼下的路点
+    const cm = MAPS.get('canal_yard');
+    COL.init(cm);
+    NAV.build(cm);
+    const deckNode = NAV.nearest([17, 4.0, 0]);
+    const groundNode = NAV.nearest([17, 0, 0]);
+    check('就近路点区分楼层（二层）',
+      NAV.nodes[deckNode].p[1] > 3.0, 'y=' + NAV.nodes[deckNode].p[1]);
+    check('就近路点区分楼层（一层）',
+      NAV.nodes[groundNode].p[1] < 1.0, 'y=' + NAV.nodes[groundNode].p[1]);
+
+    // ⑤ 运河二层必须足够大且平坦（用户要求：大、平）
+    const deckBoxes = cm.boxes.filter(x => x.layer === 'grate' && x.s[0] > 20 && x.s[2] > 20);
+    check('运河二层是一整块大平台', deckBoxes.length >= 1, deckBoxes.length + ' 块');
+    if (deckBoxes.length) {
+      const d = deckBoxes[0];
+      const area = d.s[0] * d.s[2];
+      check('运河二层面积 > 700㎡', area > 700, Math.round(area) + '㎡');
+      check('运河二层顶面在 3.5~4.5m', d.p[1] + d.s[1] / 2 > 3.4 && d.p[1] + d.s[1] / 2 < 4.6,
+        (d.p[1] + d.s[1] / 2).toFixed(2) + 'm');
+    }
   }
 
   const tr = Transport.create('loopback', {});
