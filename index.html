@@ -143,7 +143,7 @@
     <div id="stick"><div id="stick-knob"></div></div>
 
     <div class="tb-col" id="tb-col-move">
-      <button class="tbtn" data-tkey="ControlLeft" data-mode="hold">蹲</button>
+      <button class="tbtn" data-tkey="KeyC" data-mode="hold">蹲</button>
       <button class="tbtn" data-tact="drop">丢枪</button>
     </div>
 
@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.10.1</span>
+      <span id="app-version">ver1.10.2</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -456,7 +456,7 @@
       <div class="help-grid">
         <div><b>W A S D</b><span>移动</span></div>
         <div><b>Shift</b><span>静步（降低脚步声）</span></div>
-        <div><b>Ctrl</b><span>蹲下</span></div>
+        <div><b>C</b><span>蹲下</span></div>
         <div><b>Space</b><span>跳跃</span></div>
         <div><b>鼠标左键</b><span>射击；手上有 C4 且站在包点时，按住 = 安放 C4</span></div>
         <div><b>鼠标右键</b><span>瞄准（开镜）</span></div>
@@ -481,10 +481,17 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 54 次提交 · 10 个功能版本 · 56 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 54 次提交 · 10 个功能版本 · 57 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.10.1</span> <small>手机/桌面检测前置 · 下包守包拆弹修复 · 胜负阈值修复 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.10.2</span> <small>下蹲键改 C · 修复 Ctrl 组合键误触 · 当前版本</small></h3>
+          <ul>
+            <li><b>下蹲键由 Ctrl 改为 C</b>：Ctrl 是浏览器修饰键，Ctrl+R 刷新网页、Ctrl+W 关标签、Ctrl+滚轮缩放、Ctrl+右键弹菜单，这些浏览器保留快捷键 JS 拦不住。改用 C 彻底避开，蹲下 + 换弹 / 移动 / 转视角不再误触浏览器</li>
+            <li>手机端虚拟「蹲」键同步改到 C 对应键位；帮助面板键位说明同步更新</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.10.1 <small>手机/桌面检测前置 · 下包守包拆弹修复 · 胜负阈值修复</small></h3>
           <ul>
             <li><b>手机/桌面检测前置</b>：页面一加载就判定设备类型并套用触屏/键鼠布局，不再等进游戏才切换</li>
             <li><b>修复下包后 T 不转点守包 / CT 不拆包</b>：取消下包后的高架守点覆盖、守位稳定化（不再在包点外围反复横跳）、拆弹手连续性 + 能看见 C4 时直线逼近</li>
@@ -702,7 +709,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 1 次修订（ver1.10.1：手机/桌面检测前置、下包守包拆弹修复、胜负阈值修复等）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 2 次修订（ver1.10.2：下蹲键改 C，避免与浏览器快捷键冲突）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>

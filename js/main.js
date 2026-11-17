@@ -138,12 +138,11 @@
           }
         }
         // ---- 浏览器快捷键防护 ----
-        // 游戏里按 Ctrl+W/A/S/D 会触发浏览器的关闭标签、保存网页等动作，
-        // 玩家正操作时很容易误触（尤其 Ctrl 蹲 + WASD 一起按）。
-        // ⚠️ Ctrl 就是下蹲键：这里只吞掉浏览器快捷键的**默认动作**（preventDefault），
-        //    绝不能提前 return —— 否则「Ctrl 本身」和「Ctrl+WASD」都写不进 keys，
-        //    导致下蹲键失效、蹲下时也没法移动。按键必须照常走下面的 keys[k]=true。
-        //    Ctrl+W 这类浏览器保留键拦不住，靠 beforeunload 二次确认兜底（见下方）。
+        // 下蹲已改用 C（不再用 Ctrl）：Ctrl 是浏览器修饰键，Ctrl+R 刷新网页、
+        // Ctrl+W 关标签、Ctrl+滚轮缩放、Ctrl+右键弹菜单 —— 这些浏览器保留快捷键
+        // JS 拦不住（靠 beforeunload 二次确认 + 全屏键盘锁兜底，见下方）。
+        // 这里对游戏内误触的 Ctrl/Cmd 组合键吞掉默认动作（Ctrl+S 保存、Ctrl+A 全选、
+        // Ctrl+D 收藏等），但仍放行按键本身写入 keys，避免误伤输入。
         const inField = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
         if (!inField && (e.ctrlKey || e.metaKey) && this.state !== 'menu') {
           e.preventDefault();
@@ -710,7 +709,7 @@
       if (this._cancelBlankFire) this._cancelBlankFire();
       const k = this.keys;
       k['KeyW'] = k['KeyA'] = k['KeyS'] = k['KeyD'] = false;
-      k['ControlLeft'] = false;
+      k['KeyC'] = false;
       k['KeyE'] = false;
       this.mouseDown = false;
       if (this._touchEl) {
@@ -1610,7 +1609,9 @@
       if (k['KeyD']) input.r += 1;
       if (k['KeyA']) input.r -= 1;
       if (k['Space']) input.jump = true;
-      if (k['ControlLeft'] || k['ControlRight']) input.crouch = true;
+      // 下蹲用 C（不用 Ctrl）：Ctrl 是浏览器修饰键，Ctrl+R 会刷新网页、Ctrl+W 会关标签、
+      // Ctrl+滚轮会缩放、Ctrl+右键会弹菜单 —— 这些浏览器保留快捷键 JS 拦不住。
+      if (k['KeyC']) input.crouch = true;
       if (k['ShiftLeft'] || k['ShiftRight']) input.walk = true;
       if (k['KeyE']) input.use = true;      // CT 拆弹：仍是按住 E（手机端「使用」键）
       input.fire = this.mouseDown && !BUYMENU.open;
