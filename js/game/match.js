@@ -1575,6 +1575,9 @@
     const friendlyKill = attacker && attacker !== target && attacker.team === target.team;
     target.applyDamage(dmg, part, attacker, this);
     const dealt = before - target.health;
+    // 受击手抖（拟真）：Bot 被打中会短暂「枪口发飘」，命中率下降。只通知受害者本人，
+    // 不给攻击者坐标（保持「不透视」边界）。
+    if (target.bot && target.bot.onDamaged) target.bot.onDamaged(dealt);
     if (attacker && attacker !== target) {
       // 炸死队友不给分不给钱（否则开着手雷能刷经济），但击杀信息照常显示
       if (!friendlyKill) attacker.score += Math.round(dealt);

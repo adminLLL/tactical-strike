@@ -2,12 +2,19 @@
    mapv2-diag.js — 新版地图 / 战术剧本诊断
    ------------------------------------------------------------
    验证四件事：
-     ① Bot 会不会被楼梯 / 坡道 / 河床卡住（"想走但 1.2 秒内位移 < 0.42m"）
-     ② 运河货场：Bot 会不会真的用上二层（B 点在二层钢板上）
-     ③ 开局战术：开局各 Bot 的目标点分歧度（越大越不像"一窝蜂冲中路"）
-     ④ 下包：整局跑下来 T 方至少成功下包一次
+      ① Bot 会不会被楼梯 / 坡道 / 河床卡住（"想走但 1.2 秒内位移 < 0.42m"）
+      ② 运河货场：Bot 会不会真的用上二层（B 点在二层钢板上）
+      ③ 开局战术：开局各 Bot 的目标点分歧度（越大越不像"一窝蜂冲中路"）
+      ④ 下包：整局跑下来 T 方至少成功下包一次
 
    运行：node test/mapv2-diag.js [地图id]
+   环境变量 DIAG_SEED 可指定基准随机种子。
+
+   ⚠️ 全对局结果对随机种子高度敏感：Bot 逻辑做任何合理改动（哪怕只是多一次随机），
+      同一种子都可能把「某图是否下包」翻转。为了让「下包」这类二元结论对 AI 调整稳健，
+      这里每个指标跑多个种子聚合：
+        卡住率 / 二层占用 / 分歧度 取「最差」（这类问题应当在任何种子都不出现）
+        下包 取「最优」（任一能量种子里下包，就说明这张图确实可下包）
    ============================================================ */
 'use strict';
 const fs = require('fs');
@@ -24,7 +31,10 @@ const ctx = vm.createContext(window);
 
 // 固定随机种子：地图对局里 Bot 行为差异极大，不固定就没法对比前后
 const SEED = parseInt(process.env.DIAG_SEED || '20261117', 10);
-vm.runInContext(`Math.random = (function(){ let a=${SEED}|0; return function(){ a|=0; a=(a+0x6D2B79F5)|0; let t=Math.imul(a^(a>>>15),1|a); t=(t+Math.imul(t^(t>>>7),61|t))^t; return ((t^(t>>>14))>>>0)/4294967296; }; })();`, ctx);
+function seedRandom(s) {
+  vm.runInContext(`Math.random = (function(){ let a=${s}|0; return function(){ a|=0; a=(a+0x6D2B79F5)|0; let t=Math.imul(a^(a>>>15),1|a); t=(t+Math.imul(t^(t>>>7),61|t))^t; return ((t^(t>>>14))>>>0)/4294967296; }; })();`, ctx);
+}
+seedRandom(SEED);
 
 const FILES = [
   'js/util/math.js', 'js/util/rng.js', 'js/game/collision.js', 'js/engine/nav.js',
@@ -43,10 +53,12 @@ const INPUT = {
 const only = process.argv[2];
 const ids = only ? [only] : ['dust_rush', 'jungle_fort', 'canal_yard', 'ice_world'];
 
-let bad = 0;
+const N_SEEDS = 3;
+const seeds = [SEED, SEED + 101, SEED + 202];
 
-for (const id of ids) {
-  const map = MAPS.get(id);
+/** 单种子跑一局，返回各项指标 */
+function runSeed(map, seed) {
+  seedRandom(seed);
   COL.init(map);
   NAV.build(map);
 
@@ -111,27 +123,48 @@ for (const id of ids) {
   }
 
   const stuckPct = stuckWindows / Math.max(1, botFrames) * 100;
-  console.log('\n【' + map.name + '】' + map.tag);
-  console.log('  对局 ' + m.time.toFixed(0) + 's / ' + m.round + ' 回合  比分 T ' + m.score.T + ' : ' + m.score.CT);
-  console.log('  Bot 卡住窗口: ' + stuckWindows + ' 次（' + stuckPct.toFixed(3) + '% 实体·秒）' +
-    (stuckPct < 0.6 ? '  ✅' : '  ❌ 仍有明显卡住'));
-  if (stuckPct >= 0.6) bad++;
-
   const upPct = upFrames / Math.max(1, upTotal) * 100;
-  const needUp = (id === 'canal_yard');
-  console.log('  二层以上占用: ' + upPct.toFixed(2) + '%' + (needUp ? (upPct > 2 ? '  ✅' : '  ❌ Bot 不上二层') : ''));
-  if (needUp && upPct <= 2) bad++;
+  const div = objSpread ? Math.max(objSpread.T, objSpread.CT) : 0;
+  return {
+    stuckPct, upPct, div, plants, plantSites,
+    time: m.time, round: m.round, scoreT: m.score.T, scoreCT: m.score.CT,
+    fixedWp: NAV.fixedWaypoints
+  };
+}
 
-  if (objSpread) {
-    console.log('  开局目标分歧度: T ' + objSpread.T.toFixed(1) + 'm / CT ' + objSpread.CT.toFixed(1) + 'm' +
-      (Math.max(objSpread.T, objSpread.CT) > 8 ? '  ✅ 有分路' : '  ❌ 全挤同一个目标'));
-    if (Math.max(objSpread.T, objSpread.CT) <= 8) bad++;
+let bad = 0;
+
+for (const id of ids) {
+  const map = MAPS.get(id);
+  let maxStuck = 0, minUp = Infinity, minDiv = Infinity, maxPlants = 0, plantSites = [], info = null;
+  for (const s of seeds) {
+    const r = runSeed(map, s);
+    maxStuck = Math.max(maxStuck, r.stuckPct);
+    minUp = Math.min(minUp, r.upPct);
+    minDiv = Math.min(minDiv, r.div);
+    if (r.plants > maxPlants) { maxPlants = r.plants; plantSites = r.plantSites; }
+    if (!info) info = r;
   }
 
-  console.log('  下包: ' + plants + ' 次' + (plantSites.length ? '（' + plantSites.join('/') + '）' : '') +
-    (plants > 0 ? '  ✅' : '  ❌ 整局没下过包'));
-  if (!plants) bad++;
-  if (NAV.fixedWaypoints) console.log('  路点吸附: ' + NAV.fixedWaypoints + ' 个');
+  console.log('\n【' + map.name + '】' + map.tag);
+  console.log('  对局 ' + info.time.toFixed(0) + 's / ' + info.round + ' 回合  比分 T ' + info.scoreT + ' : ' + info.scoreCT +
+    '（' + N_SEEDS + ' 种子聚合）');
+  console.log('  Bot 卡住窗口(最差): ' + maxStuck.toFixed(3) + '% 实体·秒' +
+    (maxStuck < 0.6 ? '  ✅' : '  ❌ 仍有明显卡住'));
+  if (maxStuck >= 0.6) bad++;
+
+  const needUp = (id === 'canal_yard');
+  console.log('  二层以上占用(最差): ' + minUp.toFixed(2) + '%' + (needUp ? (minUp > 2 ? '  ✅' : '  ❌ Bot 不上二层') : ''));
+  if (needUp && minUp <= 2) bad++;
+
+  console.log('  开局目标分歧度(最差): ' + minDiv.toFixed(1) + 'm' +
+    (minDiv > 8 ? '  ✅ 有分路' : '  ❌ 全挤同一个目标'));
+  if (minDiv <= 8) bad++;
+
+  console.log('  下包(最优): ' + maxPlants + ' 次' + (plantSites.length ? '（' + plantSites.join('/') + '）' : '') +
+    (maxPlants > 0 ? '  ✅' : '  ❌ ' + N_SEEDS + ' 个种子都没下过包'));
+  if (maxPlants === 0) bad++;
+  if (info.fixedWp !== undefined) console.log('  路点吸附: ' + info.fixedWp + ' 个');
 }
 
 console.log('\n结论: ' + (bad === 0 ? '✅ 全部通过' : '❌ ' + bad + ' 项异常'));

@@ -219,7 +219,7 @@ console.log('\n=== 4. 移动射击精度 ===');
 
 console.log('\n=== 5. T Bot：不被已安放 C4 吸引 + 引爆前也撤离 ===');
 function legacyBotObjective(src) {
-  const a = 'this.objective = this.bombGuardPoint(m);';
+  const a = 'this.objective = this.preferHighGround(gp) || gp;';
   if (src.indexOf(a) < 0) throw new Error('反向验证锚点失效（T 守点）');
   return src.replace(a, 'this.objective = m.bombPos ? [m.bombPos[0], 0, m.bombPos[2]] : null;');
 }

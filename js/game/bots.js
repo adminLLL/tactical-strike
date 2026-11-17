@@ -130,6 +130,8 @@
     this.coverTimer = 0;         // 掩体重算节流
     this.lastSoundPos = null;    // 最近一次枪声方位
     this.lastSoundTime = -99;
+    this.lastStepPos = null;     // 最近一次脚步声方位（穿墙可闻，只用于查探）
+    this.lastStepTime = -99;
     this._scatterCache = null;   // 分路点缓存（避免每帧跑 COL/NAV）
     this._scatterAt = -99;
     this.globalStuck = 0;        // 全局静止计时（任何状态都统计）
@@ -173,9 +175,21 @@
     this.aimOffTargetYaw = 0;
     this.aimOffTargetPitch = 0;
     this.aimOffTimer = 0;
+    this.flinch = 0;             // 受击手抖强度 0..1，随时间衰减（拟真）
+    this.scanPhase = 0;          // 守点扫视相位（确定性，用 spread 做去同步）
+    this.scanGlance = 0;         // 守点「回头查身后」剩余时长
+    this.scanGlanceDir = 0;      // 回头方向（±2.6 rad）
+    this.scanGlanceCd = 4;       // 下次回头查身后的倒计时（确定性）
   }
 
   BotController.prototype.setDifficulty = function (d) { this.cfg = DIFF[d] || DIFF.normal; };
+
+  /** 受击回执：被打中时短暂手抖（拟真），不接收攻击者坐标 —— 只影响自己的瞄准误差 */
+  BotController.prototype.onDamaged = function (dmg) {
+    // 伤害越大抖得越厉害；连续受击在 flinch 基础上叠加（上限 1.6）
+    const kick = Math.min(1.0, 0.25 + (dmg || 10) / 60);
+    this.flinch = Math.max(this.flinch, kick);
+  };
 
   /* ---------------- 角色访问器 ---------------- */
 
@@ -345,6 +359,33 @@
       this.lastSoundPos = [sound.pos[0], sound.pos[1], sound.pos[2]];
       this.lastSoundTime = m.time;
     }
+    // 脚步声感知：跑动 = 响、静步 = 轻、蹲行 = 无声（与 CS 的听觉规则一致，穿墙可闻）。
+    // 和枪声一样是「事件快照」级别的线索：只给大概方向 + 误差，绝不精确锁定。
+    let step = null, stepD = Infinity;
+    for (const other of ctx.entities) {
+      if (other === e || !other.alive || other.team === e.team) continue;
+      if (other.crouching) continue;                       // 蹲行不发声
+      const spd = other.speed ? other.speed() : 0;
+      if (spd < 1.0) continue;                              // 基本没动，不产生脚步
+      const quiet = !!other.walking;                        // 静步：可闻范围更小
+      const r = (quiet ? 0.42 : 1.0) * this.cfg.hearing * 0.75;
+      const d = M.v3dist(eye, other.eyePos());
+      if (d > r) continue;
+      if (d < stepD) { stepD = d; step = other; }
+    }
+    if (step) {
+      // 加确定性「误差」：只给大概方向，避免精确锁定。用 id + 时间做散列，
+      // 不消耗 Math.random —— 固定种子仿真对 RNG 消耗顺序敏感，必须确定性。
+      let sid = 7;
+      const sr = step.id != null ? step.id : 0;
+      if (typeof sr === 'string') { for (let i = 0; i < sr.length; i++) sid = (sid * 31 + sr.charCodeAt(i)) | 0; }
+      else sid = sr | 0;
+      const b = Math.floor(m.time * 2);
+      const jx = Math.sin(sid * 12.9898 + b * 78.233) * 2;
+      const jz = Math.sin(sid * 39.425 + b * 39.425) * 2;
+      this.lastStepPos = [step.pos[0] + jx, step.pos[1] || 0, step.pos[2] + jz];
+      this.lastStepTime = m.time;
+    }
     // 队内共享：队友听到 / 打出的枪声也会传到我这里。
     // 这是「事件快照」而不是敌人坐标，所以不算透视；连发越密的交火越吸引人。
     if (m && m.teamIntel) {
@@ -432,6 +473,18 @@
     }
 
     if (this.tryInvestigate(m)) { this.patrolGoal = null; return; }
+    // 脚步声查探：只在「闲逛/巡逻」（真正空闲）时循声摸过去查；守点/推点的 Bot
+    // 不因一个脚步就离岗/放弃进攻（实测会拆散队伍、压低下包率）。脚步够近才去。
+    if (!this.target && (this.state === 'idle' || this.state === 'patrol') &&
+        this.lastStepPos && m.time - this.lastStepTime < 2.5 && !this.criticalTask(m)) {
+      const sd = M.v3dist(e.pos, this.lastStepPos);
+      if (sd > 3 && sd < 16) {
+        this.investigatePos = [this.lastStepPos[0], 0, this.lastStepPos[2]];
+        this.state = 'investigate';
+        this.objective = this.investigatePos;
+        return;
+      }
+    }
     if (this.tryRotateArea(dt, m)) return;
     this.patrolGoal = null;
 
@@ -1387,6 +1440,8 @@
     const e = this.e;
     const w = e.weapon();
     if (!w) return;
+    // 受击手抖随时间衰减：被打中后短暂「枪口发飘」，之后恢复
+    this.flinch = Math.max(0, this.flinch - dt * 2.5);
 
     let desiredYaw = e.yaw, desiredPitch = 0;
     let hasTarget = false;
@@ -1420,7 +1475,7 @@
       // 这样它是在"记忆中那个大致方向慢慢扫"，而不是死死盯着墙上的一个点
       // （玩家视角里"隔着墙精确对视"是最像透视的表现）
       const memPenalty = this.targetVisible ? 1 : (2.2 + Math.min(3, this.memAge * 3));
-      const err = this.cfg.err * distErr * (1 - skill * 0.85) * memPenalty;
+      const err = this.cfg.err * distErr * (1 - skill * 0.85) * memPenalty * (1 + this.flinch * 0.6);
 
       // 人类手抖：**持久偏移**，每 0.35~0.7 秒重采样一次，再平滑过渡过去。
       // ⚠️ 绝不能每帧 Math.random()：那样 60Hz 下视角会疯狂抽搐
@@ -1462,6 +1517,22 @@
       if (px !== null) {
         const dx = px - e.pos[0], dz = pz - e.pos[2];
         if (Math.hypot(dx, dz) > 0.5) { desiredYaw = Math.atan2(dx, -dz); desiredPitch = 0; }
+      }
+      // 没有明确威胁方向时做「扫视」：缓慢左右扫动视线，偶尔快速回头查身后。
+      // 让守点的 Bot 像活人在警戒，而不是一尊盯着一个点的雕像。
+      if (!(this.lastSoundPos && m.time - this.lastSoundTime < 3.5)) {
+        this.scanPhase += dt;
+        desiredYaw += Math.sin(this.scanPhase * 0.5 + this.spread) * 0.5;
+        // 定期回头查身后：周期由 spread 决定（4~7s），避免全队同步；不消耗 Math.random
+        this.scanGlanceCd -= dt;
+        if (this.scanGlance > 0) {
+          this.scanGlance -= dt;
+          desiredYaw += this.scanGlanceDir;
+        } else if (this.scanGlanceCd <= 0) {
+          this.scanGlanceCd = 4 + (Math.floor(this.spread * 10) % 4);
+          this.scanGlance = 0.5;
+          this.scanGlanceDir = ((Math.floor(this.spread * 10) % 2) ? 1 : -1) * 2.6;
+        }
       }
     }
 
