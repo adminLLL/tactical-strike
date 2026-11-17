@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.10.4</span>
+      <span id="app-version">ver1.10.5</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -481,10 +481,16 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 54 次提交 · 10 个功能版本 · 59 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 54 次提交 · 10 个功能版本 · 60 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.10.4</span> <small>下蹲改为切换 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.10.5</span> <small>Bot 学会穿烟 · 当前版本</small></h3>
+          <ul>
+            <li><b>Bot 学会穿烟</b>：目标被烟雾挡住（只挡烟、无墙）时，Bot 会朝最后已知位置压过去、穿过烟幕重新接敌，不再站在烟外傻等；同时把「烟雾遮挡」的记忆窗口从 1.8 秒拉长到 6 秒，给足穿烟时间</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.10.4 <small>下蹲改为切换</small></h3>
           <ul>
             <li><b>下蹲改为切换（按一下蹲、再按一下站起）</b>：不再需要一直按住 C；手机端虚拟「蹲」键同样改为点击切换。阵亡后自动站起（复活从站立开始）</li>
           </ul>
@@ -721,7 +727,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 4 次修订（ver1.10.4：下蹲改为按一下切换）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 5 次修订（ver1.10.5：Bot 学会穿烟）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>

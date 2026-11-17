@@ -350,9 +350,12 @@
         this.visStreak = 0;
         this.targetVisible = false;
         this.aimOffTargetYaw = 0; this.aimOffTargetPitch = 0;
-        // 记忆窗口 1.8 秒：再久就该当成"人已经不在那儿了"，
-        // 不能一直盯着墙角看（玩家视角里最像透视的就是"盯着墙一动不动"）
-        if (this.lostTime > 1.8) { this.target = null; this.aimTime = 0; this.lastKnownPos = null; this.memAge = 0; }
+        // 记忆窗口：默认 1.8 秒（墙后目标，久盯墙像透视）。
+        // 被烟雾挡住（只挡烟、无墙）时拉长到 6 秒 —— 穿烟需要时间，
+        // 别 1.8 秒就放弃目标，否则 Bot 走到烟边就折返。
+        const smokeBlocked = global.COL && COL.smokeOnly && COL.smokeOnly(eye, this.target.eyePos());
+        const memWindow = smokeBlocked ? 6.0 : 1.8;
+        if (this.lostTime > memWindow) { this.target = null; this.aimTime = 0; this.lastKnownPos = null; this.memAge = 0; }
       }
     }
 
@@ -491,6 +494,21 @@
     }
 
     if (this.tryInvestigate(m)) { this.patrolGoal = null; return; }
+    // 穿烟：目标还活着但被烟雾挡住（只挡烟、没挡墙）→ 朝最后已知位置压过去。
+    // 烟雾可通行，穿过去就能重新看到目标；否则 Bot 会在烟外傻站着不动（玩家
+    // 一颗烟就把 Bot 全部废掉）。
+    if (this.target && this.target.alive && !this.targetVisible && this.lastKnownPos &&
+        !this.criticalTask(m) && global.COL && COL.smokeOnly) {
+      const lp = this.lastKnownPos;
+      if (COL.smokeOnly(e.eyePos(), [lp[0], (lp[1] || 0) + 1.2, lp[2]])) {
+        const sd = M.v3dist(e.pos, lp);
+        if (sd > 3 && sd < 35) {
+          this.state = 'to_site';
+          this.objective = [lp[0], 0, lp[2]];
+          return;
+        }
+      }
+    }
     // 脚步声查探：只在「闲逛/巡逻」（真正空闲）时循声摸过去查；守点/推点的 Bot
     // 不因一个脚步就离岗/放弃进攻（实测会拆散队伍、压低下包率）。脚步够近才去。
     if (!this.target && (this.state === 'idle' || this.state === 'patrol') &&

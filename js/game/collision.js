@@ -223,6 +223,18 @@
     return !r.hit;
   };
 
+  /** 视线是否「只被烟雾」遮挡（没有墙）：Bot 据此决定「穿烟压上」——
+   *  烟雾可通行，穿过去就能重新看到目标；墙则不可通行，不该硬冲。 */
+  COL.smokeOnly = function (a, b) {
+    if (!COL.smokeBlocker || !COL.smokeBlocker(a, b)) return false;
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const len = Math.hypot(d[0], d[1], d[2]);
+    if (len < 0.01) return false;
+    d[0] /= len; d[1] /= len; d[2] /= len;
+    const r = COL.raycast(a, d, len - 0.05);
+    return !r.hit;
+  };
+
   /**
    * AABB 实体移动（分轴 + 台阶）
    * @param pos 脚下位置 [x,y,z]
