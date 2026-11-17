@@ -37,6 +37,7 @@
     pointerLockGraceUntil: 0,
     // 触屏模式：true 时改用屏幕虚拟按键，并且完全不走指针锁定
     mobile: false,
+    crouchToggled: false,  // 下蹲切换状态：按一下蹲、再按一下站起（不再是按住）
     _touchEl: null,        // { root, stick, knob, look }
     _touchShown: false,    // 虚拟按键当前是否已显示（避免每帧写 DOM）
     _touchActive: null,    // 虚拟按键当前是否可操作
@@ -209,6 +210,8 @@
           case 'Digit6': this.selectSlot(6); break;
           case 'Digit7': this.selectSlot(7); break;
           case 'KeyR': e2.reload(); break;
+          // C = 下蹲（切换）：按一下蹲、再按一下站起
+          case 'KeyC': this.crouchToggled = !this.crouchToggled; break;
           // G 改成「丢枪到地上」（其他玩家/自己走过去能捡回来）。
           // 手雷仍然可直接用鼠标左键投掷，见 Match.update 里的 grenade 分支。
           case 'KeyG': this.dropGun(); break;
@@ -400,8 +403,9 @@
       };
 
       /* ---------- 键位按钮：data-tkey ----------
-       * mode=tap  → 按下后 150ms 自动松开（跳跃 / 换弹这类"按下即触发"）
-       * mode=hold → 按住期间持续为 true（蹲 / 使用） */
+       * mode=tap    → 按下后 150ms 自动松开（跳跃 / 换弹这类"按下即触发"）
+       * mode=hold   → 按住期间持续为 true（使用等）
+       * mode=toggle → 切换开关（下蹲：按一下蹲、再按一下站起） */
       root.querySelectorAll('[data-tkey]').forEach((btn) => {
         const code = btn.dataset.tkey;
         const mode = btn.dataset.mode || 'tap';
@@ -413,6 +417,11 @@
             ev.stopPropagation();      // 别让 document 的 mousedown 去抢指针锁定
           }
           unlockAudio();
+          if (mode === 'toggle') {
+            this.crouchToggled = !this.crouchToggled;
+            btn.classList.toggle('on', this.crouchToggled);
+            return;
+          }
           btn.classList.add('on');
           this.keys[code] = true;
           if (mode === 'tap') {
@@ -429,6 +438,7 @@
             if (ev.cancelable) ev.preventDefault();
             ev.stopPropagation();
           }
+          if (mode === 'toggle') return;   // 切换键：松开不清除
           if (mode === 'hold') {
             this.keys[code] = false;
             btn.classList.remove('on');
@@ -1583,6 +1593,8 @@
 
     readInput(e) {
       const k = this.keys;
+      // 阵亡时清掉「下蹲切换」状态：复活后从站立开始（CS 规则，别带着蹲姿重生）
+      if (e && !e.alive) this.crouchToggled = false;
       // 开镜时按放大倍率降灵敏度（不然一毫米就甩过整个视野）
       const sensMul = (e && e.scoped) ? 0.42 : 1;
       const sens = (Menu.settings.sens / 100) * 0.0022 * sensMul;
@@ -1611,7 +1623,8 @@
       if (k['Space']) input.jump = true;
       // 下蹲用 C（不用 Ctrl）：Ctrl 是浏览器修饰键，Ctrl+R 会刷新网页、Ctrl+W 会关标签、
       // Ctrl+滚轮会缩放、Ctrl+右键会弹菜单 —— 这些浏览器保留快捷键 JS 拦不住。
-      if (k['KeyC']) input.crouch = true;
+      // C 是「切换」而非「按住」：按一下蹲、再按一下站起。
+      if (this.crouchToggled) input.crouch = true;
       if (k['ShiftLeft'] || k['ShiftRight']) input.walk = true;
       if (k['KeyE']) input.use = true;      // CT 拆弹：仍是按住 E（手机端「使用」键）
       input.fire = this.mouseDown && !BUYMENU.open;
