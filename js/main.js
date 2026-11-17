@@ -49,6 +49,12 @@
        启动
        ============================================================ */
     init() {
+      // ① 前置设备检测：页面一加载就确定手机/桌面，立即打上 body.touch-mode 标记。
+      //    不要等 Renderer.init（生成纹理/编译着色器，手机上要好几秒）跑完才检测 ——
+      //    否则菜单/加载画面先按桌面布局渲染，进了游戏才切成触屏。
+      if (global.Menu && Menu.loadSettings) Menu.loadSettings();
+      this.applyInputMode();
+
       this.canvas = document.getElementById('gl');
       const ok = Renderer.init(this.canvas);
       if (!ok) {
@@ -95,7 +101,8 @@
           onChange: (weaponId) => this.refreshLoadout(weaponId)
         });
       }
-      // 触屏判定要在 Menu.init 之后：需要读 Menu.settings.inputMode
+      // 前置检测已在 init 开头跑过；这里在 Renderer.init 之后再补一次，
+      // 让渲染缩放（setRenderScale）生效——其余部分幂等，不会重复副作用。
       this.applyInputMode();
       this.initTouch();
       this.bindInput();
@@ -360,7 +367,9 @@
       if (document.body) document.body.classList.toggle('touch-mode', want);
       // 手机默认降一档渲染分辨率保帧率（只影响本次运行，不改用户设置；
       // 玩家自己再去设置里调分辨率时会覆盖回来）
-      if (global.Renderer && Renderer.setRenderScale) {
+      // 只有渲染器已初始化（R.canvas 非空）才调 setRenderScale：
+      // 前置检测发生在 Renderer.init 之前，此时调 resize 会空引用崩掉。
+      if (global.Renderer && Renderer.canvas && Renderer.setRenderScale) {
         const base = (Menu.settings && Menu.settings.res) || 100;
         Renderer.setRenderScale((want ? Math.min(base, 85) : base) / 100);
       }
