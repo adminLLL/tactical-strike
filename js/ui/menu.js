@@ -16,7 +16,6 @@
     settings: {
       quality: 'medium', res: 100, sens: 100, fov: 90, vol: 70, bgmVol: 55,
       cross: 4, invert: false, fastSwitch: true, ff: false,
-      botDifficulty: 'normal',     // 全局默认 Bot 难度（快速开始 / 新建房间都用它）
       inputMode: 'auto'            // 操作方式：auto（自动识别）| touch（虚拟按键）| mouse（键鼠）
     },
 
@@ -50,7 +49,6 @@
         roomFF: document.getElementById('room-ff'),
         roomAutoFill: document.getElementById('room-autofill'),
         roomMaxP: document.getElementById('room-maxp'),
-        roomDiff: document.getElementById('room-diff'),
         roomRounds: document.getElementById('room-rounds'),
         roomGameMode: document.getElementById('room-gamemode'),
         roomKillTarget: document.getElementById('room-killtarget'),
@@ -341,7 +339,6 @@
       if (el.roomFF) el.roomFF.checked = !!room.settings.friendlyFire;
       if (el.roomAutoFill) el.roomAutoFill.checked = room.settings.autoFill !== false;
       if (el.roomMaxP) el.roomMaxP.value = String(room.totalCap());
-      if (el.roomDiff) el.roomDiff.value = room.settings.botDifficulty || 'normal';
       if (el.roomRounds) el.roomRounds.value = String(room.settings.maxRounds || 16);
       if (el.roomGameMode) el.roomGameMode.value = room.settings.gameMode === 'tdm' ? 'tdm' : 'bomb';
       if (el.roomKillTarget) el.roomKillTarget.value = String(room.settings.killTarget || 30);
@@ -485,7 +482,6 @@
       bind('set-ff', 'ff', 'bool');
       bind('set-invert', 'invert', 'bool');
       bind('set-toggle', 'fastSwitch', 'bool');
-      bind('set-botdiff', 'botDifficulty', 'select');
       bind('set-inputmode', 'inputMode', 'select');
 
       // ---- 房间界面绑定 ----
@@ -509,7 +505,6 @@
         });
       };
       bindRoomSel('room-maxp', 'maxPlayers', 'int');
-      bindRoomSel('room-diff', 'botDifficulty', 'str');
       bindRoomSel('room-rounds', 'maxRounds', 'int');
       bindRoomSel('room-gamemode', 'gameMode', 'str');
       bindRoomSel('room-killtarget', 'killTarget', 'int');
@@ -552,7 +547,6 @@
       set('set-fov', s.fov); set('set-vol', s.vol); set('set-cross', s.cross);
       set('set-bgm', s.bgmVol === undefined ? 55 : s.bgmVol);
       chk('set-ff', s.ff); chk('set-invert', s.invert); chk('set-toggle', s.fastSwitch);
-      set('set-botdiff', s.botDifficulty || 'normal');
       set('set-inputmode', s.inputMode || 'auto');
       const out = (id, v) => { const e = document.getElementById(id); if (e) e.textContent = v; };
       out('out-res', s.res + '%'); out('out-sens', (s.sens / 100).toFixed(2));

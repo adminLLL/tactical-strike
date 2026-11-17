@@ -46,12 +46,12 @@ const INPUT = {
   fire: false, firePressed: false, use: false, yaw: 0, pitch: 0
 };
 
-function measure(diff, label) {
+function measure(label) {
   const map = MAPS.get('dust_rush');
   const m = new Match(map, { mode: 'tdm', killTarget: 30 });
   m.setMap(map);
   m.addLocal('T', '玩家');
-  m.addBot('CT', 'bot', { difficulty: diff });
+  m.addBot('CT', 'bot');
   m.startMatch();
   m.phase = 'live'; m.phaseTimer = 9999;
 
@@ -110,8 +110,7 @@ function measure(diff, label) {
 }
 
 console.log('=== Bot 视角平滑度（目标可见、静止对枪）===');
-let all = true;
-for (const d of ['easy', 'normal', 'hard']) all = measure(d, d) && all;
+const all = measure('标准');
 
 console.log('\n=== 判定 ===');
 console.log('  视角无高频抖动: ' + (all ? '✅ 通过' : '❌ 仍有抽搐（检查是否又引入了每帧随机）'));

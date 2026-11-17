@@ -40,7 +40,7 @@
     this.isHost = opts.isHost !== false;
     this.players = [];                        // {id,name,team,bot,ready,score,ping}
     this.settings = Object.assign({
-      maxRounds: 16, botDifficulty: 'normal', friendlyFire: false,
+      maxRounds: 16, friendlyFire: false,
       timeLimit: 115, buyTime: 15,
       maxPlayers: DEFAULT_PLAYERS,            // 总人数（2~16）
       autoFill: true,

@@ -952,23 +952,14 @@ console.log('\n=== 10. 局域网接口 ===');
       check('Bot 记录最后已知位置防透视', 'lastKnownPos' in bot);
     }
 
-    // 难度全图一致
+    // 统一难度全图一致
     const diffs = [];
     for (const mapId of ['dust_rush', 'canal_yard', 'oasis_keep', 'ice_world']) {
-      const dm = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16, difficulty: 'hard' });
+      const dm = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16 });
       dm.setMap(MAPS.get(mapId)); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
       diffs.push(dm.entities.find(x => x.isBot).bot.cfg.react);
     }
-    check('Bot 难度在四张图都生效', diffs.every(v => v === diffs[0]) && diffs[0] < 0.4, diffs.join('/'));
-    check('难度三档数值有区分',
-      (function () {
-        const vals = ['easy', 'normal', 'hard'].map(d => {
-          const dm = new Match(gmap, { mode: 'bomb', difficulty: d });
-          dm.setMap(gmap); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
-          return dm.entities.find(x => x.isBot).bot.cfg.err;
-        });
-        return vals[0] > vals[1] && vals[1] > vals[2];
-      })());
+    check('统一难度在四张图都一致', diffs.every(v => v === diffs[0]), diffs.join('/'));
   }
 
   // ---- 滚轮/开镜/动画/弹痕/护甲/击杀栏/C4 ----

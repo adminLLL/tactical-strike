@@ -76,11 +76,6 @@
         onRoomSetting: (k, v) => {
           if (!this.room) return;
           this.room.setSetting(k, v);
-          // Bot 难度同步到全局默认，这样退出房间/重建房间/快速开始时不会丢
-          if (k === 'botDifficulty') {
-            Menu.settings.botDifficulty = v;
-            Menu.saveSettings && Menu.saveSettings();
-          }
           Menu.renderRoom(this.room);
         },
         onFillBots: () => this.fillBots(),
@@ -917,9 +912,6 @@
        ============================================================ */
     createRoom() {
       this.room = Rooms.createLocal({ name: '新建房间', mapId: Menu.selectedMapId });
-      // ⚠️ Rooms.createLocal 每次都把 botDifficulty 重置成 'normal'，
-      //    导致设置面板/上一个房间改的难度在「后面几张地图」不生效。
-      this.room.setSetting('botDifficulty', Menu.settings.botDifficulty || 'normal');
       this.room.localId = 'local';
       this.room.addPlayer({ id: 'local', name: '玩家', team: 'T', ready: true });
       this.bindRoom();
@@ -1050,7 +1042,6 @@
       const rs = (this.room && this.room.settings) ? this.room.settings : {};
       const m = new Match(map, {
         maxRounds: rs.maxRounds || 16,
-        difficulty: rs.botDifficulty || Menu.settings.botDifficulty || 'normal',
         friendlyFire: rs.friendlyFire !== undefined ? !!rs.friendlyFire : !!Menu.settings.ff,
         buyTime: rs.buyTime || 15,
         mode: rs.gameMode === 'tdm' ? 'tdm' : 'bomb',

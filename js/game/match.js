@@ -73,7 +73,6 @@
     this.groundItems = [];
     this.killFeed = [];
     this.events = [];
-    this.botDifficulty = opts.difficulty || 'normal';
     this.friendlyFire = !!opts.friendlyFire;     // 友军伤害（默认关闭）
     this.time = 0;
     this.roundTimeLimit = 115;
@@ -562,7 +561,7 @@
       name: name || ('Bot_' + (this.teams[team].length + 1)),
       team, isBot: true
     });
-    e.bot = new BotController(e, this, { difficulty: this.botDifficulty });
+    e.bot = new BotController(e, this);
     // 先按阵营配比抽一个初始角色；开局 / 换边时 assignRoles() 会重新均衡
     e.bot.baseRole = sampleRole(team);
     // 分站偏好：避免所有 Bot 挤在同一个点

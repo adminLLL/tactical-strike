@@ -5,14 +5,13 @@
 (function (global) {
   'use strict';
 
-  /* ⚠️ 数值经过实测校准：Bot 拿到枪械后命中过高会变成「见面秒杀」。
-     现在三档都明显放缓反应、放大瞄准误差、拉长收敛时间，
-     再叠加按距离增长的误差（aimAndShoot 里的 distErr），对枪才有来有回。 */
-  const DIFF = {
-    easy:   { react: 0.60, err: 0.090, turn: 4.5, aggro: 0.50, hearing: 26, skillTime: 2.00 },
-    normal: { react: 0.42, err: 0.052, turn: 6.5, aggro: 0.72, hearing: 34, skillTime: 1.35 },
-    hard:   { react: 0.26, err: 0.028, turn: 9.0, aggro: 0.88, hearing: 44, skillTime: 0.95 }
-  };
+  /* ⚠️ 单一难度（不再分简单/普通/困难）——数值经过实测校准：
+     反应时间 / 转身速度取原「普通」档，瞄准误差略放大以增加随机性。
+     真正的「人类感」来自 aimAndShoot 里的两点：
+       1) 默认瞄**躯干中心**（人体中心质量）而不是头，偶尔才瞄头/腰；
+       2) 按距离增长的误差 + 持久随机偏移（每 1~2 秒重采样一次）。
+     这样远距离不再激光枪，近距离对枪有来有回，但不会「见面锁头」。 */
+  const DIFF = { react: 0.42, err: 0.068, turn: 6.5, aggro: 0.72, hearing: 34, skillTime: 1.35 };
 
   /* ============================================================
      角色（Role）
@@ -98,7 +97,7 @@
     opts = opts || {};
     this.e = entity;
     this.match = match;
-    this.cfg = DIFF[opts.difficulty] || DIFF.normal;
+    this.cfg = DIFF;   // 统一难度，忽略任何遗留的 difficulty 参数
     // 基础角色：由 Match.assignRoles() 在开局 / 换边时按阵营配比分配
     this.baseRole = ROLES[opts.role] ? opts.role : 'support';
     this._adv = 0; this._advAt = -99;   // 敌我差距缓存
@@ -175,6 +174,8 @@
     this.aimOffTargetYaw = 0;
     this.aimOffTargetPitch = 0;
     this.aimOffTimer = 0;
+    this.aimPartBias = 0;        // 「瞄哪一段身体」的持久垂直偏移（米），偶尔头/偶尔腰
+    this.aimPartBiasTimer = 0;   // 下次重采样上述偏好的倒计时（1~2 秒，拟真微调）
     this.flinch = 0;             // 受击手抖强度 0..1，随时间衰减（拟真）
     this.scanPhase = 0;          // 守点扫视相位（确定性，用 spread 做去同步）
     this.scanGlance = 0;         // 守点「回头查身后」剩余时长
@@ -182,7 +183,7 @@
     this.scanGlanceCd = 4;       // 下次回头查身后的倒计时（确定性）
   }
 
-  BotController.prototype.setDifficulty = function (d) { this.cfg = DIFF[d] || DIFF.normal; };
+  BotController.prototype.setDifficulty = function () { /* 已取消难度分级：统一难度，此方法保留为空实现供旧代码兼容 */ };
 
   /** 受击回执：被打中时短暂手抖（拟真），不接收攻击者坐标 —— 只影响自己的瞄准误差 */
   BotController.prototype.onDamaged = function (dmg) {
@@ -328,7 +329,7 @@
         this.aimTime = 0; this.memAge = 0; this.visStreak = 0;
         this.aimOffTargetYaw = 0; this.aimOffTargetPitch = 0;
       } else if (COL.visible(eye, this.target.eyePos())) {
-        if (!this.targetVisible) { this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6); this.aimTime = 0; }
+        if (!this.targetVisible) { this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6); this.aimTime = 0; this.aimPartBiasTimer = 0; }
         this.targetVisible = true;
         this.lostTime = 0;
         this.memAge = 0;
@@ -440,6 +441,7 @@
       this.memAge = 0;
       this.visStreak = 0;      // 刚锁定还没"看清"，需要连续可见才能开枪
       this.aimTime = 0;
+      this.aimPartBiasTimer = 0;   // 换目标立即重采样瞄准段位，避免沿袭上一目标的偏好
       this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6);
     }
   };
@@ -1477,7 +1479,21 @@
         const p = this.lastKnownPos;
         teye = p ? [p[0], p[1] + 1.62, p[2]] : [eye[0], eye[1], eye[2] - 5];
       }
-      const aimPoint = [teye[0], teye[1] - 0.15, teye[2]];
+      // 默认瞄**躯干中心**（人体中心质量），而不是头：
+      //   站姿眼高 1.62 → 胸心约 1.25（眼 -0.37）；蹲姿眼高 1.08 → 胸心约 0.82（眼 -0.26）。
+      // 再叠一个「瞄哪一段身体」的持久偏好（aimPartBias），偶尔瞄头、偶尔瞄腰。
+      const tCrouch = this.target.crouching;
+      const chestY = teye[1] - (tCrouch ? 0.26 : 0.37);
+      this.aimPartBiasTimer -= dt;
+      if (this.aimPartBiasTimer <= 0) {
+        this.aimPartBiasTimer = 1.2 + Math.random() * 1.0;
+        const r = Math.random();
+        // 约 60% 瞄胸、25% 偏上（颈/头）、15% 偏下（腹/腿）
+        this.aimPartBias = r < 0.60 ? (Math.random() - 0.5) * 0.08
+          : r < 0.85 ? 0.26 + Math.random() * 0.12
+          : -(0.20 + Math.random() * 0.28);
+      }
+      const aimPoint = [teye[0], chestY + this.aimPartBias, teye[2]];
       const dx = aimPoint[0] - eye[0], dy = aimPoint[1] - eye[1], dz = aimPoint[2] - eye[2];
       desiredYaw = Math.atan2(dx, -dz);
       desiredPitch = Math.atan2(dy, Math.hypot(dx, dz));
@@ -1592,7 +1608,10 @@
       this.visStreak = 0;
       return;
     }
-    const dir = [teye[0] - eye[0], teye[1] - eye[1], teye[2] - eye[2]];
+    // 准心门槛要跟「实际瞄准点」一致（躯干中心 + 段位偏好），
+    // 否则瞄腿/瞄腹时 dir 仍指向眼睛，近距离会因夹角偏大而被误判「没对准」。
+    const aimY = teye[1] - (this.target.crouching ? 0.26 : 0.37) + this.aimPartBias;
+    const dir = [teye[0] - eye[0], aimY - eye[1], teye[2] - eye[2]];
     const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
     const fwd = e.forward();
     const dot = (dir[0] * fwd[0] + dir[1] * fwd[1] + dir[2] * fwd[2]) / len;

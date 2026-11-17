@@ -78,22 +78,18 @@ line('【透视】敌人在墙后时 Bot 是否开火');
   }
 }
 
-/* 2. 难度全图生效 */
-line('【难度】四张地图的 Bot 是否都拿到设置的难度');
+/* 2. 统一难度全图生效 */
+line('【难度】统一难度后，四张地图的 Bot 是否都拿到同一套参数');
 {
   for (const mapId of ['dust_rush', 'canal_yard', 'oasis_keep', 'ice_world']) {
-    const out = [];
-    for (const d of ['easy', 'normal', 'hard']) {
-      const m = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16, difficulty: d });
-      m.setMap(MAPS.get(mapId));
-      m.addLocal('T', 'p'); m.addBot('CT', 'b');
-      m.startMatch();
-      const b = m.entities.find(x => x.isBot);
-      out.push(d + '→react=' + b.bot.cfg.react + '/err=' + b.bot.cfg.err);
-    }
-    console.log('  ' + mapId.padEnd(12) + ' ' + out.join('  '));
+    const m = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16 });
+    m.setMap(MAPS.get(mapId));
+    m.addLocal('T', 'p'); m.addBot('CT', 'b');
+    m.startMatch();
+    const b = m.entities.find(x => x.isBot);
+    console.log('  ' + mapId.padEnd(12) + ' react=' + b.bot.cfg.react + '/err=' + b.bot.cfg.err);
   }
-  console.log('  说明：三档数值应各不相同，且四张图完全一致');
+  console.log('  说明：难度已统一，四张图参数应完全一致（不再分简单/普通/困难）');
 }
 
 /* 3. C4 分配是否轮换 */
