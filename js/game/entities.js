@@ -628,9 +628,9 @@
     // 手臂
     const armY = bodyY + bodyH * 0.72;
     const armPitch = this.alive ? -0.9 : 0;
-    put(p[0] + Math.cos(yaw) * 0.34, armY - deadFlat * 0.3, p[2] + Math.sin(yaw) * 0.34,
+    put(p[0] + Math.cos(yaw) * 0.34, p[1] + armY - deadFlat * 0.3, p[2] + Math.sin(yaw) * 0.34,
       0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch, deadFlat * 1.2);
-    put(p[0] - Math.cos(yaw) * 0.30, armY - deadFlat * 0.3, p[2] - Math.sin(yaw) * 0.30,
+    put(p[0] - Math.cos(yaw) * 0.30, p[1] + armY - deadFlat * 0.3, p[2] - Math.sin(yaw) * 0.30,
       0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch + 0.25, deadFlat * 1.2);
 
     // ---- 背后的 C4：携带炸弹的玩家第三人称能直接看出来 ----
