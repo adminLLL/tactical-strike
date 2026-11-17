@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.9.1</span>
+      <span id="app-version">ver1.10.0</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -495,10 +495,20 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 40 次提交 · 9 个功能版本 · 46 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 44 次提交 · 10 个功能版本 · 52 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.9.1</span> <small>Bot 尸体感知 · 高台下包 · 拆弹修复 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.10.0</span> <small>Bot 拟人化 · 枪械识别度 · 闪光致盲 · 烟雾加浓 · 当前版本</small></h3>
+          <ul>
+            <li><b>Bot 拟人化</b>：新增脚步声感知（跑动可闻、静步轻、蹲行无声，闲逛时才循声查探）、守点扫视与偶尔回头、受击手抖（被打中命中率短暂下降）</li>
+            <li><b>枪械识别度</b>：每把枪专属主色调 + 标志性部件（AK 木护木/木托、M4 顶部导轨、AWP 长管大镜、M249 弹箱脚架、沙鹰大滑套等），不再是一团黑块</li>
+            <li><b>跳跃与投掷修复</b>：跳跃时手臂/枪模不再悬空；投掷物丢出后不再残留在手里</li>
+            <li><b>闪光致盲 + 烟雾加浓</b>：被闪到全屏白屏致盲一段时间（Bot 也会失明、停止锁定/开火）；烟雾更浓、范围更大，遮挡视线并影响 Bot 行为</li>
+            <li><b>平衡</b>：降低 Bot 投掷物频率（投掷冷却 16~24 秒）</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.9.1 <small>Bot 尸体感知 · 高台下包 · 拆弹修复</small></h3>
           <ul>
             <li><b>修复 Bot 对尸体有反应</b>：两个根因——① 目标死亡后要等 1.8 秒才解绑，期间朝尸体方向警戒并把尸体位置写进「最后已知位置」；② 死者生前开火留下的枪声情报残留 7.5 秒，队友反复去「查探」尸体位置。现在目标死亡立即解绑，且击杀时清除死者的枪声情报</li>
             <li><b>修复高台包点下不了包</b>：雨林 B 点（1.6m 高脚长屋）、运河 B 点（4m 二层）的包匪目标高度被写死成 0，导致包匪走到包点<u>正下方的地面</u>，siteAt 永远判不到、永远下不了包。现在目标高度改用包点的真实高度</li>
@@ -695,7 +705,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 9 个功能批次的第 1 次修订（Bot 尸体感知、高台下包与拆弹修复），故为 ver1.9.1。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次（Bot 拟人化、枪械识别度、闪光致盲与烟雾加浓等），故为 ver1.10.0。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
