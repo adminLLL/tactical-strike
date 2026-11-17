@@ -539,7 +539,9 @@
         } else {
           const gp = this.bombGuardPoint(m);
           this.state = 'hold';
-          this.objective = this.preferHighGround(gp) || gp || [e.pos[0], 0, e.pos[2]];
+          // ⚠️ 已安放后不要再 preferHighGround：那会用一个「之前守点缓存的高架目标」
+          //    覆盖掉 A 点的守包点，导致 CT 掩护手赖在 B 附近不来 A 支援。
+          this.objective = gp || [e.pos[0], 0, e.pos[2]];
         }
         return;
       }
@@ -548,10 +550,10 @@
       //    观感就是「匪徒被 C4 吸过去」，倒计时一到还会被自己的 C4 一起炸死。
       this.state = 'hold';
       {
-        const gp = this.bombGuardPoint(m);
-        // 垂直地图（运河的二层钢廊 / 三层观测台）：守点时有一定概率上高架。
-        // 不这么做的话，A* 永远只在地面走，二层就只是给玩家看的布景。
-        this.objective = this.preferHighGround(gp) || gp;
+        // ⚠️ 同样不要 preferHighGround：守包是硬任务，必须去包点外围；
+        //    高架选择只用于「回合中守点」，已安放后要以包点为准，否则
+        //    T 全在 B 时会被缓存的高架目标留在 B 不转点。
+        this.objective = this.bombGuardPoint(m);
       }
       return;
     }
@@ -663,13 +665,19 @@
     const bp = m && m.bombPos;
     if (!bp) return null;
     const e = this.e;
-    let dx = e.pos[0] - bp[0], dz = e.pos[2] - bp[2];
-    let d = Math.hypot(dx, dz);
-    if (d < 0.5) {
-      const a = (this.spread || 0) * 1.7;
-      dx = Math.cos(a); dz = Math.sin(a); d = 1;
+    // 稳定守位：用 per-bot 的 spread 相位（每局随机）作固定方位角，而不是
+    // 「当前相对包的方向」。后者会随自身移动每帧变化，尤其 Bot 与包近乎
+    // 对齐（dz≈0）时 atan2 会南北翻转，守点目标来回跳 → Bot 在包点外围
+    // 反复横跳、永远走不到（观感就是「T 不去守包」）。spread 已被脱困逻辑
+    // 用作扰动，这里取一个稳定的派生角，避免同队全部挤在同一个方向。
+    const key = bp[0] + '/' + bp[2];
+    const now = m.time;
+    if (this._gpCache && this._gpCache.key === key && now - this._gpAt < 5) {
+      return this._gpCache.p;
     }
-    const base = Math.atan2(dz, dx), R = 10;
+    const base = (this.spread || 0) * 1.7;
+    const R = 10;
+    let best = null;
     for (let k = 0; k < 8; k++) {
       const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 4);
       const x = bp[0] + Math.cos(a) * R, z = bp[2] + Math.sin(a) * R;
@@ -678,10 +686,14 @@
         //    写死 0 会让守卫点的目标跑到钢板正下方，Bot 一路走到楼下顶着楼板。
         let y = 0;
         if (global.NAV && NAV.groundYAt) y = NAV.groundYAt(x, z, bp[1] || 0);
-        return [x, y, z];
+        best = [x, y, z];
+        break;
       }
     }
-    return [e.pos[0], 0, e.pos[2]];
+    if (!best) best = [e.pos[0], 0, e.pos[2]];
+    this._gpCache = { key: key, p: best };
+    this._gpAt = now;
+    return best;
   };
 
   /** C4 已安放：从 Bot 里挑唯一一个拆弹手（带钳优先、距离次之、正在拆的人续任）。
@@ -698,7 +710,14 @@
       if (!mate.alive || mate.team !== 'CT') continue;
       if (mate.isLocal && cur !== mate) continue;
       const d = Math.hypot(mate.pos[0] - bp[0], mate.pos[2] - bp[2]);
-      const s = (mate.hasDefuse ? 40 : 0) - d * 0.6 + (cur === mate ? 30 : 0);
+      // ⚠️ 连续性至关重要：m.bomb.defuser 只在真正开始拆弹（贴近 C4）时才赋值，
+      //    赶路阶段它是 null。若不额外给「正在赶路的那位」加分，chooseDefuser
+      //    会每帧按距离重选 —— 拆弹手一旦在半路卡一下，就换成站在 10m 外
+      //    守点的队友，来回交接，谁都不往前走（观感就是「CT 不去拆弹」）。
+      const onTheWay = !!(mate.bot && (mate.bot.state === 'defuse_move' || mate.bot.state === 'defuse'));
+      // 连续性加分取 15：足够压住 2~3m 的距离噪声（防反复交接），但低于
+      // 「带拆弹钳 +40」，所以有钳的队友仍会接手（拆弹时间减半更有价值）。
+      const s = (mate.hasDefuse ? 40 : 0) - d * 0.6 + (cur === mate ? 30 : 0) + (onTheWay ? 15 : 0);
       if (s > bs) { bs = s; best = mate; }
     }
     return best;
@@ -1178,6 +1197,21 @@
       const dx = wp[0] - e.pos[0], dz = wp[2] - e.pos[2];
       const len = Math.hypot(dx, dz);
       if (len > 0.05) { nx = dx / len; nz = dz / len; hasDir = true; }
+    }
+
+    // ---- 拆弹手：能直接看到 C4 就直线冲过去 ----
+    // ⚠️ 部分地图（运河货场 A 点）的 A* 图很稀疏，CT→A 会被导去绕西侧一大圈，
+    //    拆弹手沿路爬坡 / 卡在中间反复重寻路，最后 30 秒都到不了包点。
+    //    能看到 C4 时直接朝它走，绕开这个绕路问题；看不到（隔墙）才退回 A*。
+    if (this.state === 'defuse_move' && this.match.bomb && this.match.bomb.pos) {
+      const bp = this.match.bomb.pos;
+      const target = [bp[0], (bp[1] || 0) + 0.4, bp[2]];
+      if (COL.visible(e.eyePos(), target)) {
+        const dx = bp[0] - e.pos[0], dz = bp[2] - e.pos[2];
+        const len = Math.hypot(dx, dz);
+        if (len > 0.05) { nx = dx / len; nz = dz / len; hasDir = true; }
+        this.path = []; this.pathIndex = 0;
+      }
     }
 
     // ---- 交战移动：有前后节奏 + 掩体，而不是原地左右平移 ----
