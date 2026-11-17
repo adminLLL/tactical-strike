@@ -10,7 +10,7 @@
     //    更新日志的「当前版本」两个节点都改写成 'ver' + version。
     //    index.html 里那两处静态文本只是没跑 JS 时的兜底，两边必须一起改，
     //    否则页面会显示成「静态写的新版本 + 运行时覆盖的旧版本」两份版本号。
-    version: '1.10.2',
+    version: '1.10.3',
     hooks: {},
     selectedMapId: MAPS[0].id,
     settings: {
