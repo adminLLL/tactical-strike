@@ -133,13 +133,14 @@
         // ---- 浏览器快捷键防护 ----
         // 游戏里按 Ctrl+W/A/S/D 会触发浏览器的关闭标签、保存网页等动作，
         // 玩家正操作时很容易误触（尤其 Ctrl 蹲 + WASD 一起按）。
-        // 这里在游戏状态下统一吞掉 Ctrl/Cmd 组合键；Ctrl+W 这类浏览器保留键
-        // 拦不住，靠 beforeunload 二次确认兜底（见下方）。
+        // ⚠️ Ctrl 就是下蹲键：这里只吞掉浏览器快捷键的**默认动作**（preventDefault），
+        //    绝不能提前 return —— 否则「Ctrl 本身」和「Ctrl+WASD」都写不进 keys，
+        //    导致下蹲键失效、蹲下时也没法移动。按键必须照常走下面的 keys[k]=true。
+        //    Ctrl+W 这类浏览器保留键拦不住，靠 beforeunload 二次确认兜底（见下方）。
         const inField = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA');
         if (!inField && (e.ctrlKey || e.metaKey) && this.state !== 'menu') {
           e.preventDefault();
           e.stopPropagation();
-          return;
         }
         // ⚠️ Tab 的默认行为必须在**所有分支之前**无条件拦掉：
         //    原来 `if (e.repeat) return;` 写在最前面，长按 Tab 时重复事件的

@@ -190,6 +190,8 @@
     // 伤害越大抖得越厉害；连续受击在 flinch 基础上叠加（上限 1.6）
     const kick = Math.min(1.0, 0.25 + (dmg || 10) / 60);
     this.flinch = Math.max(this.flinch, kick);
+    // 记录受击时刻：navigate 用它做「被打中后短暂下蹲缩头」的反应（flinch 衰减太快不适合当计时器）
+    this.lastHurtAt = this.match ? this.match.time : 0;
   };
 
   /* ---------------- 角色访问器 ---------------- */
@@ -1222,6 +1224,23 @@
       } else {
         this.coverPoint = null; this.coverAge = 0;
       }
+
+      // ---- 依托掩体下蹲躲避：交火时缩小受弹面积 ----
+      // 1) 残血/换弹/弹尽往掩体后撤 → 蹲下低姿态移动（更不容易被打中）；
+      // 2) 刚被打中（1.3 秒内）→ 缩头下蹲（除非正在前压找角度）；
+      // 3) 中距离探头对枪 → 周期性短蹲，像「探头—缩回」的节奏。
+      let wantCrouch = false;
+      if (needRetreat) {
+        wantCrouch = true;
+      } else if (this.lastHurtAt != null && this.match.time - this.lastHurtAt < 1.3) {
+        // 刚被打中 → 立刻缩头下蹲（无论前压还是探头，挨打先躲）
+        wantCrouch = true;
+      } else if (this.combatMode === 'peek' && dist > 8) {
+        // 用确定性相位去同步（spread 每局随机），避免整队同频蹲起
+        const ph = (this.match.time * 0.6 + this.spread) % 2.2;
+        wantCrouch = ph < 0.45;
+      }
+      w.crouch = wantCrouch;
     }
 
     if (!hasDir) {
