@@ -965,7 +965,7 @@
       dur: 8,
       color: winner === 'CT' ? '#6cb6f0' : '#e0a03a'
     });
-    this.emitMatchEnd(winner, '先拿下 ' + Math.ceil(this.maxRounds / 2) + ' 分');
+    this.emitMatchEnd(winner, '先拿下 ' + (Math.floor(this.maxRounds / 2) + 1) + ' 分');
   };
 
   /**
@@ -1071,7 +1071,11 @@
     } else if (this.phase === PHASE.end) {
       this.phaseTimer -= dt;
       if (this.phaseTimer <= 0) {
-        if (this.score.T >= Math.ceil(this.maxRounds / 2) || this.score.CT >= Math.ceil(this.maxRounds / 2)) {
+        // ⚠️ 「先得 N」的 N = maxRounds/2 + 1（标准 16 局 = 先得 9）。
+        //    早期写成 Math.ceil(maxRounds/2) —— 16 局算出 8，于是赢下 8 回合就
+        //    提前获胜，比「先得 9」少 1 分。必须用 floor()+1（与换边判定一致）。
+        if (this.score.T >= Math.floor(this.maxRounds / 2) + 1 ||
+            this.score.CT >= Math.floor(this.maxRounds / 2) + 1) {
           this.finishMatch();
         } else {
           this.nextRound();
