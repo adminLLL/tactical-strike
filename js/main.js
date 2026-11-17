@@ -1937,10 +1937,11 @@
         viewer = fpOwner || local;
       }
       HUD.update(dt, m, local, this.fps, viewer, bombCam);
-      // 闪白效果
-      if (local && local.flash > 0) {
-        document.body.style.background = 'rgba(255,255,255,' + Math.min(0.95, local.flash * 0.9) + ')';
-        requestAnimationFrame(() => { document.body.style.background = ''; });
+      // 闪光弹致盲：全屏白屏，随 flash 衰减逐步恢复（CS 式）
+      const fe = document.getElementById('flash-overlay');
+      if (fe) {
+        const f = local && local.flash > 0 ? Math.min(1, local.flash) : 0;
+        if (fe.style.opacity !== String(f)) fe.style.opacity = String(f);
       }
     },
 

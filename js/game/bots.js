@@ -155,7 +155,7 @@
     this.investigatePos = null;  // 枪声查探点
     this.evacGoal = null;        // C4 撤离点
     // ---- 投掷物战术 ----
-    this.nadeTimer = 1.5 + Math.random() * 2.5;  // 开局错峰，别全队同一秒一起丢
+    this.nadeTimer = 6 + Math.random() * 6;      // 开局错峰，别全队同一秒一起丢（也降低整体投掷频率）
     this.nadeAvoidUntil = -99;                   // HE 出手后短暂别往爆心冲
     this.nadeAvoidPos = null;
     this.lastNadeType = null;
@@ -297,6 +297,15 @@
     const eye = e.eyePos();
     const m = this.match;
 
+    // 被闪光致盲：立刻失去视觉目标（仍能听到枪声/脚步），也不能再锁定新目标
+    const blinded = e.flash > 0;
+    if (blinded && this.target) {
+      this.target = null;
+      this.targetVisible = false;
+      this.lastKnownPos = null;
+      this.aimTime = 0; this.memAge = 0; this.visStreak = 0;
+    }
+
     // 亲眼看见敌人 → 把这条情报上报给全队共享（只报确证可见的，绝不读敌人实时坐标）
     this.intelReportTimer -= dt;
     if (this.target && this.targetVisible && this.intelReportTimer <= 0 && m && m.reportIntel) {
@@ -396,6 +405,9 @@
         this.lastSoundScore = gf.score;
       }
     }
+
+    // 被闪光致盲：失去视觉，不能锁定新目标（上面的枪声/脚步线索仍保留）
+    if (blinded) return;
 
     // 第二遍：只在「视野内 + 有视线」时锁定目标
     let best = null, bestD = Infinity;
@@ -762,7 +774,7 @@
     if (!cand.length) return false;
     cand.sort((a, b) => b.score - a.score);
     const pick = cand[0];
-    if (pick.score < 1.8) return false;
+    if (pick.score < 2.3) return false;
 
     // 略微上抛的抛物线。⚠️ GRENADES.throw 的 velY 也乘 power，
     // 所以落点不是线性的：实测 pitch=0.2 时 power 8/12/18/21 → 落点 7.9/11.0/18.6/23.0m，
@@ -774,7 +786,7 @@
     e.wish.throwType = pick.type;
     e.wish.throwDir = dir;
     e.wish.throwPower = power;
-    this.nadeTimer = 7 + Math.random() * 4;
+    this.nadeTimer = 16 + Math.random() * 8;
     this.lastNadeType = pick.type;
     this.nadePlan = { type: pick.type, dist: dist, pos: [aim[0], 0, aim[2]], score: pick.score };
     if (pick.type === 'he') {
@@ -1442,6 +1454,8 @@
     if (!w) return;
     // 受击手抖随时间衰减：被打中后短暂「枪口发飘」，之后恢复
     this.flinch = Math.max(0, this.flinch - dt * 2.5);
+    // 被闪光致盲：无法瞄准/开火
+    if (e.flash > 0) { e.wish.fire = false; return; }
 
     let desiredYaw = e.yaw, desiredPitch = 0;
     let hasTarget = false;

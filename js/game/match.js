@@ -1684,6 +1684,7 @@
         // 投掷动画（后收 → 前送 → 出手）
         e.throwAnimTotal = 0.5;
         e.throwAnim = e.throwAnimTotal;
+        e._nadeOut = false;   // 新的一次投掷：重新蓄力，雷先回到手上（到出手点再消失）
         this.emit('sfx', { name: 'throw' });
         // 这一颗投完就没了 → 自动切回主武器，别一直举着不存在的手雷
         if ((e.grenades[wname] || 0) <= 0 && e.slot >= 4 && e.slot <= 6) e.selectBestWeapon();

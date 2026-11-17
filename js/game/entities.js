@@ -395,6 +395,7 @@
     const st = this.weapons[slot];
     if (!st) return false;
     this.slot = slot;
+    this._nadeOut = false;      // 重新掏出手雷时，手里重新有雷（清除「已出手」标记）
     this.reloading = 0;
     this.scoped = false;
     this.zoom = 1;
@@ -804,6 +805,11 @@
       p.yaw += 0.40 * wind - 0.95 * ease;
       p.pitch += -0.30 * wind + 0.70 * ease;
     }
+    // ---- 跳跃：手臂/枪随身体腾空而下沉（不跟随会显得「手臂留在原地」）----
+    if (!this.onGround) {
+      const v = M.clamp(this.vel[1] / PHYS.jumpVel, -1.5, 1.5);
+      p.dy -= 0.04 + 0.03 * Math.max(0, v);
+    }
     return p;
   };
 
@@ -879,9 +885,12 @@
 
     if (w.cls === 'grenade') {
       // 手雷：自带球体模型，不画枪身
-      // 投掷动画越过出手点（约 55%）后手里就没有雷了
+      // 投掷动画越过出手点（约 45%）后手里就没有雷了；保持隐藏直到下次投掷/换枪。
+      // ⚠️ 早期只在 55%~100% 动画段隐藏，动画一结束（throwAnim 归 0）雷又画回来，
+      //    看起来就是「丢出去了手里还留着一颗」。
       if (this.throwAnim > 0 && this.throwAnimTotal > 0 &&
-        1 - this.throwAnim / this.throwAnimTotal > 0.55) return;
+          1 - this.throwAnim / this.throwAnimTotal > 0.45) this._nadeOut = true;
+      if (this._nadeOut) return;
       M.mat4compose(m, [px + 0.02, py - 0.02, pz], 0.4, 0.3, 0, 0.085, 0.115, 0.085);
       put(m, 'gun_polymer', [0.5, 0.6, 0.45, 1], { view: true });
       M.mat4compose(m, [px + 0.02, py + 0.045, pz], 0.4, 0.3, 0, 0.03, 0.03, 0.03);

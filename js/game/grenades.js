@@ -129,7 +129,7 @@
         if (dot < 0.1) continue;
         if (!COL.visible(eye, g.pos)) continue;
         const strength = Math.max(0, 1 - len / w.radius) * dot;
-        const dur = w.duration * strength * strength;
+        const dur = w.duration * strength;
         if (dur > 0.05) {
           e.flash = Math.max(e.flash, dur);
           if (e === ctx.local) { if (ctx.audio) ctx.audio.earring(); }
@@ -170,13 +170,13 @@
     }
     for (const s of G.smokes) {
       const fade = Math.min(1, s.ttl / 2.5) * Math.min(1, (s.max - s.ttl) / 1.2);
-      const alpha = 0.72 * fade;
-      for (let i = 0; i < 9; i++) {
-        const a = s.seed + i * 0.7;
-        const rr = s.radius * (0.42 + 0.34 * ((i * 37) % 10) / 10);
-        const ox = Math.cos(a) * s.radius * 0.42;
-        const oz = Math.sin(a * 1.3) * s.radius * 0.42;
-        const oy = 0.4 + (i % 3) * 0.75;
+      const alpha = 0.85 * fade;
+      for (let i = 0; i < 16; i++) {
+        const a = s.seed + i * (6.283 / 16);
+        const rr = s.radius * (0.40 + 0.32 * ((i * 37) % 10) / 10);
+        const ox = Math.cos(a) * s.radius * 0.40;
+        const oz = Math.sin(a * 1.3) * s.radius * 0.40;
+        const oy = 0.3 + (i % 4) * 0.65;
         M.mat4compose(m, [s.pos[0] + ox, s.pos[1] + oy - 0.6, s.pos[2] + oz], a, 0, 0, rr, rr, rr);
         R.addInstance(m, 'smoke', [0.95, 0.96, 0.98, alpha], { transparent: true });
       }

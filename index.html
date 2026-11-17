@@ -10,6 +10,8 @@
 <body>
 <div id="app">
   <canvas id="gl"></canvas>
+  <!-- 闪光弹致盲覆盖层：全屏白屏，z-index 盖过 HUD -->
+  <div id="flash-overlay"></div>
 
   <!-- ======================= HUD ======================= -->
   <!-- 天气覆盖层：canvas 2D 画雪花 / 沙尘 / 落叶，独立于 WebGL 管线 -->

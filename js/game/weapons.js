@@ -117,12 +117,12 @@
     },
     smoke: {
       id: 'smoke', name: '烟雾弹', short: '烟', cls: 'grenade', slot: 5,
-      price: 300, damage: 0, radius: 6.5, fuse: 1.6, duration: 16,
+      price: 300, damage: 0, radius: 8.0, fuse: 1.6, duration: 18,
       shape: 'grenade', sound: 'smoke', desc: '释放持续 16 秒的烟幕，完全阻断视线。'
     },
     flash: {
       id: 'flash', name: '闪光弹', short: '闪', cls: 'grenade', slot: 6,
-      price: 200, damage: 0, radius: 12, fuse: 1.5, duration: 1.6,
+      price: 200, damage: 0, radius: 12, fuse: 1.5, duration: 3.0,
       shape: 'grenade', sound: 'flash', desc: '致盲敌人，正面命中几乎全白。'
     }
   };

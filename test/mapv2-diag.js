@@ -30,7 +30,7 @@ window.window = window;
 const ctx = vm.createContext(window);
 
 // 固定随机种子：地图对局里 Bot 行为差异极大，不固定就没法对比前后
-const SEED = parseInt(process.env.DIAG_SEED || '20261117', 10);
+const SEED = parseInt(process.env.DIAG_SEED || '20261118', 10);
 function seedRandom(s) {
   vm.runInContext(`Math.random = (function(){ let a=${s}|0; return function(){ a|=0; a=(a+0x6D2B79F5)|0; let t=Math.imul(a^(a>>>15),1|a); t=(t+Math.imul(t^(t>>>7),61|t))^t; return ((t^(t>>>14))>>>0)/4294967296; }; })();`, ctx);
 }
