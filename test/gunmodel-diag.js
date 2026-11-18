@@ -107,17 +107,19 @@ console.log('\n=== 3. 改装件会改变积木（不是摆设）===');
   const withExt = Entity.gunBlocks(WEAPONS.get('ak47'), { magazine: 'mag_ext' }).length;
   check('装 4 倍镜后多出瞄具积木', withOpt > base, base + ' → ' + withOpt);
   check('装消音器后多出枪口装置', withSil > base, base + ' → ' + withSil);
-  const blocks = Entity.gunBlocks(WEAPONS.get('ak47'), { magazine: 'mag_ext' });
-  const shortBlocks = Entity.gunBlocks(WEAPONS.get('ak47'), { magazine: 'mag_quick' });
+  // ⚠️ 弹匣相关的断言必须用 m4：AK 的弹匣由 GUN_KIT 自己提供（弯弹匣），
+  //    不走通用弹匣，用它测容量改件会测到那块固定尺寸的弯弹匣上。
+  const blocks = Entity.gunBlocks(WEAPONS.get('m4'), { magazine: 'mag_ext' });
+  const shortBlocks = Entity.gunBlocks(WEAPONS.get('m4'), { magazine: 'mag_quick' });
   const magH = (bs) => Math.max.apply(null, bs.filter(b => b[6] === 'gun_polymer').map(b => b[4]));
   check('扩容弹匣比快速弹匣更长', magH(blocks) > magH(shortBlocks),
     magH(blocks).toFixed(3) + ' vs ' + magH(shortBlocks).toFixed(3));
   check('默认弹匣没被改件顶掉', withExt === base, base + ' → ' + withExt);
   // 换弹时弹匣下坠（第一人称 opt.magDrop）
-  const dropped = Entity.gunBlocks(WEAPONS.get('ak47'), null, { magDrop: 0.242 });
+  const dropped = Entity.gunBlocks(WEAPONS.get('m4'), null, { magDrop: 0.242 });
   const yOf = (bs) => Math.min.apply(null, bs.map(b => b[1]));
-  check('magDrop 会让弹匣往下掉', yOf(dropped) < yOf(Entity.gunBlocks(WEAPONS.get('ak47'), null)),
-    yOf(dropped).toFixed(3) + ' < ' + yOf(Entity.gunBlocks(WEAPONS.get('ak47'), null)).toFixed(3));
+  check('magDrop 会让弹匣往下掉', yOf(dropped) < yOf(Entity.gunBlocks(WEAPONS.get('m4'), null)),
+    yOf(dropped).toFixed(3) + ' < ' + yOf(Entity.gunBlocks(WEAPONS.get('m4'), null)).toFixed(3));
 }
 
 // ---------------------------------------------------------------- 4
@@ -204,5 +206,144 @@ console.log('\n=== 6. 第一人称真的画出木质部件（AK）===');
 }
 
 console.log('\n----------------------------------------');
+// ---------------------------------------------------------------- 7
+console.log('');
+console.log('=== 7. 每个部件都贴在枪身上（不浮空、不埋没）===');
+{
+  // 用户反馈：「更改枪管，改件建模浮空了。比如格洛克装消音器，消音器浮空。」
+  // 根因：部件按「枪身半长 + 固定偏移」摆，装长枪管/消音器时偏移没跟着走，
+  //       于是零件飘在枪口前面。另一头的问题是零件完全埋在枪身里，直接看不见。
+  // 这里用包围盒做两个硬断言：所有积木与枪身连通（不浮空），且没有一块完全藏在枪身内。
+  const box = (b) => {
+    const hx = b[3] / 2, hy = b[4] / 2, hz = b[5] / 2;
+    const p = Math.abs(b[9] || 0), y = Math.abs(b[8] || 0);
+    const ey = Math.abs(hy * Math.cos(p)) + Math.abs(hz * Math.sin(p));
+    const ez = Math.abs(hz * Math.cos(p)) + Math.abs(hy * Math.sin(p));
+    const ex = Math.abs(hx * Math.cos(y)) + Math.abs(ez * Math.sin(y));
+    const ez2 = Math.abs(ez * Math.cos(y)) + Math.abs(hx * Math.sin(y));
+    return { x0: b[0] - ex, x1: b[0] + ex, y0: b[1] - ey, y1: b[1] + ey, z0: b[2] - ez2, z1: b[2] + ez2 };
+  };
+  const touch = (a, b, t) =>
+    a.x0 <= b.x1 + t && b.x0 <= a.x1 + t &&
+    a.y0 <= b.y1 + t && b.y0 <= a.y1 + t &&
+    a.z0 <= b.z1 + t && b.z0 <= a.z1 + t;
+
+  const MODSETS = [
+    {}, { barrel: 'barrel_long' }, { barrel: 'barrel_short' }, { barrel: 'barrel_flash' },
+    { barrel: 'barrel_silencer' }, { foregrip: 'grip_bipod' }, { foregrip: 'grip_vert' },
+    { foregrip: 'grip_laser' }, { foregrip: 'grip_angled' }, { optic: 'optic_x4' },
+    { optic: 'optic_x2' }, { optic: 'optic_red' }, { optic: 'optic_holo' },
+    { magazine: 'mag_ext' }, { magazine: 'mag_quick' }, { stock: 'stock_buffer' },
+    { stock: 'stock_fold' }, { stock: 'stock_none' }, { rearGrip: 'rear_light' },
+    { barrel: 'barrel_silencer', optic: 'optic_x4', foregrip: 'grip_bipod', magazine: 'mag_ext', stock: 'stock_buffer' }
+  ];
+
+  const float = [], buried = [];
+  for (const id of GUNS) {
+    const w = WEAPONS.get(id);
+    for (const mods of MODSETS) {
+      const bs = Entity.gunBlocks(w, mods);
+      const abs = bs.map(box);
+      // 连通性：从枪身出发，能摸到全部积木
+      const seen = new Set([0]), q = [0];
+      while (q.length) {
+        const i = q.pop();
+        for (let j = 0; j < abs.length; j++) {
+          if (seen.has(j) || !touch(abs[i], abs[j], 0.004)) continue;
+          seen.add(j); q.push(j);
+        }
+      }
+      if (seen.size !== abs.length) {
+        const lost = [];
+        for (let j = 0; j < abs.length; j++) if (!seen.has(j)) lost.push(j);
+        float.push(id + ' ' + JSON.stringify(mods) + ' → 块' + lost.join('/'));
+      }
+      // 埋没：完全落在枪身包围盒内部就永远看不见
+      const body = abs[0];
+      for (let j = 1; j < abs.length; j++) {
+        const a = abs[j];
+        if (a.x0 > body.x0 + 0.004 && a.x1 < body.x1 - 0.004 &&
+            a.y0 > body.y0 + 0.004 && a.y1 < body.y1 - 0.004 &&
+            a.z0 > body.z0 + 0.004 && a.z1 < body.z1 - 0.004) {
+          buried.push(id + ' ' + JSON.stringify(mods) + ' → 块' + j);
+        }
+      }
+    }
+  }
+  check('没有任何部件浮空（全部与枪身连通）', float.length === 0, float.slice(0, 4).join(' | ') || 'ok');
+  check('没有部件完全埋在枪身里（否则等于没画）', buried.length === 0, buried.slice(0, 4).join(' | ') || 'ok');
+
+  // 用户点名的那个例子：格洛克 + 消音器，消音器必须压住枪口
+  const gl = Entity.gunBlocks(WEAPONS.get('glock'), { barrel: 'barrel_silencer' });
+  const bodyG = box(gl[0]);
+  const boxes = gl.map(box);
+  // 取最靠前的那块（枪口装置），它必须往回收，跟枪口连上
+  let front = 1;
+  for (let j = 2; j < boxes.length; j++) if (boxes[j].z0 < boxes[front].z0) front = j;
+  const overlap = bodyG.z0 - boxes[front].z1;   // >0 表示最前面的料已经退到枪口之后
+  check('格洛克消音器紧贴枪口（这是用户报的那个 bug）', overlap < 0.004,
+    '前端件 z0=' + boxes[front].z0.toFixed(3) + ' z1=' + boxes[front].z1.toFixed(3) +
+    ' / 枪口 z=' + bodyG.z0.toFixed(3) + ' 重叠 ' + (-overlap * 1000).toFixed(1) + 'mm');
+}
+
+// ---------------------------------------------------------------- 8
+console.log('');
+console.log('=== 8. Bot 各自一套随机改装（不是人人同款）===');
+{
+  const map = MAPS[0];
+  const m = new Match(map, { maxRounds: 16 });
+  m.setMap(map);
+  const mkBot = () => { const b = new Entity({ isBot: true, team: 'T', name: 'bot' }); m.entities.push(b); return b; };
+  const bots = [mkBot(), mkBot(), mkBot(), mkBot(), mkBot(), mkBot()];
+
+  const sets = bots.map(b => m.botMods(b, 'ak47'));
+  const sig = sets.map(s => s ? JSON.stringify(s, Object.keys(s).sort()) : 'null');
+  check('Bot 能拿到一套改装', sets.some(s => s && Object.keys(s).length > 0),
+    sets.map(s => s ? Object.keys(s).length + '位' : '空').join(','));
+  check('同一把枪在不同 Bot 手里不一样', new Set(sig).size >= 3,
+    new Set(sig).size + ' 种 / ' + bots.length + ' 个 Bot');
+  check('同一个 Bot 反复取到的永远是同一套（不会每局变脸）',
+    JSON.stringify(m.botMods(bots[0], 'ak47')) === JSON.stringify(sets[0]));
+
+  // 所有选出来的件都必须是这个位的合法件
+  const illegal = [];
+  for (const b of bots) {
+    for (const gid of ['ak47', 'glock', 'awp', 'm249']) {
+      const s = m.botMods(b, gid);
+      if (!s) continue;
+      const w = WEAPONS.get(gid);
+      for (const slot in s) {
+        if (C.MODS.slotApplies && !C.MODS.slotApplies(slot, w)) illegal.push(gid + ':' + slot);
+        const p = C.MODS.getPart(slot, s[slot]);
+        if (!p) illegal.push(gid + ':' + slot + '=' + s[slot]);
+        else if (p.def) illegal.push(gid + ':默认件占位 ' + slot);
+      }
+    }
+  }
+  check('改装件的槽位与件 id 都合法（不含默认件）', illegal.length === 0, illegal.slice(0, 4).join(' | ') || 'ok');
+
+  // 手枪没有枪托/前握把/瞄具位
+  const pistolSet = m.botMods(bots[0], 'glock') || {};
+  check('手枪不会被塞进枪托/前握把这些位',
+    !pistolSet.stock && !pistolSet.foregrip && !pistolSet.optic,
+    JSON.stringify(pistolSet));
+
+  // 集成：出生时 Bot 的手枪就带着自己的改装
+  m.startMatch();
+  const bot = m.entities.filter(e => e.isBot)[0] || bots[0];
+  m.resetEntityForTDM(bot);
+  const pw = bot.weapons[2];
+  check('Bot 出生自带的手枪带着自己的改装', !!pw && !!pw.mods,
+    pw ? JSON.stringify(pw.mods) : '没手枪');
+  check('Bot 的改装不是玩家仓库那份',
+    JSON.stringify(pw && pw.mods) === JSON.stringify(m.botMods(bot, pw.id)));
+
+  // 玩家改仓库不能把 Bot 的枪洗成自己的
+  bot.weapons[1] = { id: 'ak47', ammo: 30, reserve: 90, mods: m.botMods(bot, 'ak47') };
+  const before = JSON.stringify(bot.weapons[1].mods);
+  m.refreshLoadout('ak47', { barrel: 'barrel_long' });
+  check('玩家改仓库不会洗掉 Bot 的改装', JSON.stringify(bot.weapons[1].mods) === before);
+}
+
 console.log('通过 ' + pass + ' 项 / 失败 ' + fail + ' 项');
 process.exit(fail ? 1 : 0);

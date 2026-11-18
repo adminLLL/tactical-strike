@@ -699,6 +699,8 @@
    */
   Match.prototype.refreshLoadout = function (weaponId, lo) {
     for (const e of this.entities) {
+      // Bot 的枪是它自己的改装（botMods），不该被玩家改仓库洗掉
+      if (e.isBot) continue;
       for (const k in e.weapons) {
         const st = e.weapons[k];
         if (!st || st.fromGround || st.id !== weaponId) continue;
@@ -730,7 +732,13 @@
     e.weapons = {};
     e.weapons[3] = { id: 'knife', ammo: 0, reserve: 0 };
     const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
-    if (dp) { e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null }; e.slot = 2; }
+    if (dp) {
+      e.weapons[2] = {
+        id: dp.id, ammo: dp.mag, reserve: dp.reserve,
+        mods: e.isBot ? this.botMods(e, dp.id) : (global.MODS ? MODS.getLoadout(dp.id) : null)
+      };
+      e.slot = 2;
+    }
     else e.slot = 3;
     this.fillAmmo(e);      // 复活也补满（手枪按改装后的容量给）
   };
@@ -827,7 +835,12 @@
           e.grenades = { he: 0, smoke: 0, flash: 0 };
           // 默认手枪（CS 规则：出生即持有）
           const dp = WEAPONS.get(team === 'CT' ? 'usp' : 'glock');
-          if (dp) e.weapons[2] = { id: dp.id, ammo: dp.mag, reserve: dp.reserve, mods: global.MODS ? MODS.getLoadout(dp.id) : null };
+          if (dp) {
+            e.weapons[2] = {
+              id: dp.id, ammo: dp.mag, reserve: dp.reserve,
+              mods: e.isBot ? this.botMods(e, dp.id) : (global.MODS ? MODS.getLoadout(dp.id) : null)
+            };
+          }
         }
         // 每回合开局把弹药补满（弹匣 + 备弹）。
         // 上回合把子弹打光、这回合只能拿空枪上场的体验太差；钱和枪照旧跨回合保留。
@@ -2118,6 +2131,49 @@
   };
 
   /* ---------------- Bot 购买策略 ---------------- */
+
+  /** 32 位字符串哈希（纯确定性，不消耗 Math.random） */
+  function hashStr(s) {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 16777619) >>> 0; }
+    return h >>> 0;
+  }
+
+  /**
+   * 给 Bot 生成一套「属于它自己」的改装。
+   *
+   * 以前所有 Bot（和玩家）都吃同一份 MODS.getLoadout(id) —— 玩家仓库里没存过就是
+   * 空配置，于是满场十把 AK 一个样，看起来像复制粘贴。这里用「实体 id + 武器 id」
+   * 算一个稳定哈希，给每把枪挑一套改件：同一个 Bot 的同一把枪永远是这套
+   * （不会每局变脸），不同 Bot 之间不重样。
+   *
+   * ⚠️ 不走 Math.random()：固定种子的全图仿真对随机数消耗顺序极敏感，
+   *    这里用纯哈希，不会挪动其他地方的随机序列。
+   */
+  Match.prototype.botMods = function (e, weaponId) {
+    const MO = global.MODS;
+    if (!MO || !MO.SLOTS || !MO.partsOf) return null;
+    const w = global.WEAPONS ? WEAPONS.get(weaponId) : null;
+    const seed = hashStr((e && e.id !== undefined ? e.id : 0) + ':' + weaponId);
+    const out = {};
+    let any = false;
+    for (let i = 0; i < MO.SLOTS.length; i++) {
+      const slot = MO.SLOTS[i];
+      // 位不适配这把枪（手枪没有枪托/前握把/瞄具位之类）就跳过
+      if (w && MO.slotApplies && !MO.slotApplies(slot.id, w)) continue;
+      const list = MO.partsOf(slot.id);
+      if (!list || list.length < 2) continue;
+      const h = (seed ^ (i * 2654435761)) >>> 0;
+      // 每个位 2/(n+2) 概率留原厂，其余在「非默认件」里挑一个
+      const roll = h % (list.length + 2);
+      if (roll < 2) continue;
+      const idx = 1 + ((h >>> 8) % (list.length - 1));
+      out[slot.id] = list[idx].id;
+      any = true;
+    }
+    return any ? out : null;
+  };
+
   Match.prototype.botBuy = function (e) {
     // 团队竞技随时可以买枪（购枪时间无限）
     if (this.mode !== 'tdm' && this.phase !== PHASE.freeze) return;
@@ -2131,7 +2187,10 @@
       if (w.cls === 'grenade') { e.grenades[w.id] = (e.grenades[w.id] || 0) + 1; return true; }
       const slot = w.slot;
       if (e.weapons[slot]) e.weapons[slot].reserve += w.reserve;
-      else e.weapons[slot] = { id: w.id, ammo: w.mag, reserve: w.reserve, mods: global.MODS ? MODS.getLoadout(w.id) : null };
+      else e.weapons[slot] = {
+        id: w.id, ammo: w.mag, reserve: w.reserve,
+        mods: this.botMods(e, w.id)
+      };
       // 新枪按"实际容量"给满（改装过的扩容弹匣也算进去）
       this.fillAmmo(e);
       if (slot === 1 || slot === 2) e.slot = slot;
