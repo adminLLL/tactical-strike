@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.10.5</span>
+      <span id="app-version">ver1.10.6</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -481,10 +481,19 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 54 次提交 · 10 个功能版本 · 60 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 55 次提交 · 10 个功能版本 · 61 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.10.5</span> <small>Bot 学会穿烟 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver1.10.6</span> <small>枪械建模三处统一 · 捡主武器自动换枪 · 当前版本</small></h3>
+          <ul>
+            <li><b>一套积木画全场景</b>：枪械模型改成一张「零件表」（gunBlocks），第一人称视角模型、Bot 第三人称手持、地上掉落的枪三处共用同一份数据与同一套尺寸。以前三处各写一份简化版——地上的枪只是一根灰色长条，Bot 手里的枪也只有一块枪身，型号特征全丢</li>
+            <li><b>识别度提升</b>：每把枪都按真实米制补上识别件——AK 木护木 / 木枪托 / 弯弹匣，M4 顶部导轨 / 缓冲管，加利尔折叠托，AWP 长枪管 / 大枪托 / 拇指孔握把，MP9 折叠托 / 折叠前握把，XM1014 泵动护木 / 管状弹仓，M249 顶置弹箱 / 两脚架 / 下挂弹袋，沙鹰大滑套，格洛克滑套，USP 滑套带一体消音管</li>
+            <li><b>地上的枪能认出来</b>：掉落武器改为「侧躺」姿态渲染完整模型并带上改装件，远处一眼就能看出是把 AWP 还是把手枪</li>
+            <li><b>捡到主武器自动换上</b>：捡起步枪 / 冲锋枪 / 机枪 / 狙击枪会直接换到手上，不用再按 1；捡手枪仍然只在手里是刀时才换，不会顶掉正在用的步枪</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.10.5 <small>Bot 学会穿烟</small></h3>
           <ul>
             <li><b>Bot 学会穿烟</b>：目标被烟雾挡住（只挡烟、无墙）时，Bot 会朝最后已知位置压过去、穿过烟幕重新接敌，不再站在烟外傻等；同时把「烟雾遮挡」的记忆窗口从 1.8 秒拉长到 6 秒，给足穿烟时间</li>
           </ul>
@@ -727,7 +736,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 5 次修订（ver1.10.5：Bot 学会穿烟）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 6 次修订（ver1.10.6：枪械建模三处统一 · 捡主武器自动换枪）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>

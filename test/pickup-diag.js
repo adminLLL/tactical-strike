@@ -232,6 +232,73 @@ console.log('\n=== 6. 局内改装仓库不会把捡来的枪洗成自己的配�
     r.st && (r.st.ammo + '/' + r.st.reserve));
 }
 
+// ---------------------------------------------------------------- 场景 7
+console.log('\n=== 7. 捡到主武器自动切过去（捡手枪不顶掉手里的步枪）===');
+{
+  const input = { f: 0, r: 0, jump: false, crouch: false, walk: false, fire: false, firePressed: false, use: false, yaw: 0, pitch: 0 };
+  /** 让 picker 走到 itemPos 上把枪捡起来 */
+  const walkOnto = (m, picker, pos) => {
+    picker.pos = [pos[0] + 0.3, 0, pos[1] + 0.3];
+    picker.alive = true;
+    picker.vel[0] = picker.vel[1] = picker.vel[2] = 0;
+    for (let i = 0; i < 30 && m.groundItems.length; i++) m.update(dt, input);
+  };
+
+  // 7a：手里举着手枪 → 捡到 AK，应该直接换成 AK
+  {
+    const { m, a, b } = fresh();
+    a.weapons[1] = { id: 'ak47', ammo: 8, reserve: 12, mods: null };
+    a.slot = 1;
+    delete b.weapons[1];                     // 主武器槽空出来才捡得起来
+    b.weapons[2] = { id: 'glock', ammo: 20, reserve: 40, mods: null };
+    b.slot = 2;
+    const pos = [5, 1];
+    a.pos = [pos[0], 0, pos[1]];
+    m.groundItems.length = 0;
+    m.dropWeapon(a, 1);
+    a.pos = [pos[0] + 9, 0, pos[1] + 9];
+    walkOnto(m, b, pos);
+    check('7a 捡到了 AK', b.weapons[1] && b.weapons[1].id === 'ak47', sig(b.weapons[1]));
+    check('7a 自动切到主武器槽（不再是手枪）', b.slot === 1, 'slot=' + b.slot);
+  }
+
+  // 7b：手里已经端着步枪 → 捡到地上的手枪，不该把手里的步枪顶掉
+  {
+    const { m, a, b } = fresh();
+    a.weapons[2] = { id: 'glock', ammo: 20, reserve: 40, mods: null };
+    a.slot = 2;
+    delete b.weapons[2];                     // 副武器槽空出来才捡得起来
+    b.weapons[1] = { id: 'm4', ammo: 30, reserve: 90, mods: null };
+    b.slot = 1;
+    const pos = [-3, 5];
+    a.pos = [pos[0], 0, pos[1]];
+    m.groundItems.length = 0;
+    m.dropWeapon(a, 2);
+    a.pos = [pos[0] + 9, 0, pos[1] + 9];
+    walkOnto(m, b, pos);
+    check('7b 捡到了手枪进副武器槽', !!b.weapons[2] && b.weapons[2].id === 'glock', sig(b.weapons[2]));
+    check('7b 手里仍是步枪（手枪不顶枪）', b.slot === 1, 'slot=' + b.slot);
+  }
+
+  // 7c：手里是刀 → 捡到手枪应该切过去（这条是原有行为，别改坏）
+  {
+    const { m, a, b } = fresh();
+    a.weapons[2] = { id: 'glock', ammo: 12, reserve: 30, mods: null };
+    a.slot = 2;
+    delete b.weapons[2];
+    delete b.weapons[1];
+    b.slot = 3;
+    const pos = [7, -4];
+    a.pos = [pos[0], 0, pos[1]];
+    m.groundItems.length = 0;
+    m.dropWeapon(a, 2);
+    a.pos = [pos[0] + 9, 0, pos[1] + 9];
+    walkOnto(m, b, pos);
+    check('7c 捡到了手枪进副武器槽', !!b.weapons[2] && b.weapons[2].id === 'glock', sig(b.weapons[2]));
+    check('7c 从刀切到副武器槽 2', b.slot === 2, 'slot=' + b.slot);
+  }
+}
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + pass + ' 项 / 失败 ' + fail + ' 项');
 process.exit(fail ? 1 : 0);

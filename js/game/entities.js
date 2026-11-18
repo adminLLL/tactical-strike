@@ -483,11 +483,20 @@
   const TINT = {
     T: [1, 1, 1, 1], CT: [1, 1, 1, 1]
   };
+  const WHITE = [1, 1, 1, 1];              // 不变色的部件（用材质本身的纹理色）
+  const POLY_DARK = [0.34, 0.34, 0.37, 1]; // 消音器 / 深色聚合物
 
   /* ---------------- 枪械识别度（打破「黑块块」） ----------------
-   * 每把枪的枪身主色调 + 2~3 个标志性部件，让枪一眼能认出来。
-   * 坐标以枪身中心为原点（+x右 +y上 -z前），单位米（第一人称已按视角缩放 VS 后的尺寸）。
+   * 每把枪的枪身主色调 + 若干标志性部件，让枪一眼能认出来。
+   *
+   * ⚠️ 这套积木是「第一人称 / Bot 手持 / 地上掉落」三处共用的（见 gunBlocks）：
+   *    以前三名玩家各画各的，第一人称有识别件、第三人称只有一个方块、
+   *    地上的枪干脆只有一个变色长条，同一把 AK 三个地方长得完全不一样。
+   *    现在统一在枪身局部空间描述：原点 = 枪身中心，+x 右，+y 上，-z 前（枪口）；
+   *    单位是真实米制，第一人称渲染时整体乘 VM_SCALE 缩到画面里。
    */
+  const VM_SCALE = 0.62;                 // 第一人称视角模型整体缩放
+
   const BODY_TINT = {
     ak47: [1.06, 0.82, 0.56, 1],     // AK 暖木
     m4: [0.80, 0.82, 0.86, 1],       // M4 深灰聚合物
@@ -500,38 +509,59 @@
     glock: [0.58, 0.60, 0.64, 1],    // 格洛克 黑聚合物
     usp: [0.50, 0.55, 0.62, 1]       // USP 蓝黑
   };
-  // 元素：[dx, dy, dz, sx, sy, sz, layer, tint, ryaw]
-  const GUN_ACCENT = {
+  // 型号识别件：[dx, dy, dz, sx, sy, sz, layer, tint, ryaw, rpitch]（真实米制）
+  const GUN_KIT = {
     ak47: [
-      [0, 0.003, -0.14, 0.058, 0.095, 0.18, 'gun_wood', [1.02, 0.78, 0.50, 1], 0],   // 木护木
-      [0, 0.005, 0.20, 0.052, 0.082, 0.15, 'gun_wood', [0.90, 0.66, 0.44, 1], 0]     // 木枪托
+      [0, 0.005, -0.225, 0.094, 0.155, 0.290, 'gun_wood', [1.02, 0.78, 0.50, 1]],        // 木护木
+      [0, 0.008, 0.325, 0.084, 0.132, 0.245, 'gun_wood', [0.90, 0.66, 0.44, 1]],         // 木枪托
+      [0, 0.096, -0.155, 0.022, 0.046, 0.022, 'gun_metal', [0.88, 0.88, 0.90, 1]],       // 前准星座
+      [0, 0.082, -0.045, 0.020, 0.038, 0.020, 'gun_metal', [0.88, 0.88, 0.90, 1]],       // 后照门
+      [0, -0.150, -0.070, 0.044, 0.150, 0.062, 'gun_metal', [0.60, 0.46, 0.30, 1], 0, 0.24] // 弯弹匣
     ],
     m4: [
-      [0, 0.070, -0.03, 0.028, 0.020, 0.19, 'gun_metal', [0.72, 0.75, 0.80, 1], 0],  // 顶部导轨
-      [0, -0.002, -0.15, 0.050, 0.082, 0.15, 'gun_polymer', [0.34, 0.36, 0.40, 1], 0] // 前护木
+      [0, 0.113, -0.048, 0.045, 0.032, 0.306, 'gun_metal', [0.72, 0.75, 0.80, 1]],       // 顶部导轨
+      [0, -0.003, -0.242, 0.081, 0.132, 0.242, 'gun_polymer', [0.34, 0.36, 0.40, 1]],    // 前护木
+      [0, 0.100, 0.052, 0.030, 0.052, 0.078, 'gun_metal', [0.60, 0.63, 0.68, 1]],        // 提把 / 后照门
+      [0, 0.010, 0.320, 0.040, 0.074, 0.180, 'gun_polymer', [0.30, 0.32, 0.35, 1]]       // 缓冲管
     ],
     galil: [
-      [0, 0.008, 0.20, 0.020, 0.058, 0.14, 'gun_metal', [0.52, 0.54, 0.58, 1], 0],   // 折叠枪托
-      [0, 0.001, -0.15, 0.050, 0.082, 0.15, 'gun_metal', [0.92, 0.86, 0.74, 1], 0]   // 前护木
+      [0, 0.013, 0.323, 0.032, 0.094, 0.226, 'gun_metal', [0.52, 0.54, 0.58, 1]],        // 折叠枪托
+      [0, 0.002, -0.242, 0.081, 0.132, 0.242, 'gun_metal', [0.92, 0.86, 0.74, 1]],       // 前护木
+      [0, 0.096, -0.105, 0.020, 0.046, 0.020, 'gun_metal', [0.88, 0.88, 0.90, 1]]        // 准星座
     ],
     awp: [
-      [0, 0.006, -0.38, 0.026, 0.026, 0.26, 'gun_metal', [0.80, 0.80, 0.86, 1], 0],  // 长枪管
-      [0, 0.010, 0.24, 0.056, 0.086, 0.16, 'gun_wood', [0.50, 0.66, 0.46, 1], 0]     // 大枪托
+      [0, 0.010, -0.613, 0.042, 0.042, 0.419, 'gun_metal', [0.80, 0.80, 0.86, 1]],       // 长枪管
+      [0, 0.016, 0.387, 0.090, 0.139, 0.258, 'gun_wood', [0.50, 0.66, 0.46, 1]],         // 大枪托
+      [0, -0.058, 0.075, 0.058, 0.080, 0.130, 'gun_wood', [0.48, 0.62, 0.44, 1]]         // 拇指孔握把
     ],
     mp9: [
-      [0, 0.008, 0.24, 0.020, 0.050, 0.11, 'gun_polymer', [0.30, 0.32, 0.35, 1], 0], // 折叠枪托
-      [0, 0.058, -0.02, 0.024, 0.018, 0.12, 'gun_metal', [0.70, 0.72, 0.76, 1], 0]   // 顶部短轨
+      [0, 0.013, 0.387, 0.032, 0.081, 0.177, 'gun_polymer', [0.30, 0.32, 0.35, 1]],      // 折叠枪托
+      [0, 0.094, -0.032, 0.039, 0.029, 0.194, 'gun_metal', [0.70, 0.72, 0.76, 1]],       // 顶部短轨
+      [0, -0.108, -0.130, 0.030, 0.095, 0.034, 'gun_polymer', [0.30, 0.32, 0.35, 1]]     // 折叠前握把
     ],
     xm1014: [
-      [0, -0.006, -0.15, 0.062, 0.090, 0.16, 'gun_wood', [0.84, 0.58, 0.38, 1], 0],  // 泵动护木
-      [0, 0.006, -0.30, 0.036, 0.036, 0.12, 'gun_metal', [0.75, 0.75, 0.80, 1], 0]   // 粗枪管
+      [0, -0.010, -0.242, 0.100, 0.145, 0.258, 'gun_wood', [0.84, 0.58, 0.38, 1]],       // 泵动护木
+      [0, 0.012, -0.484, 0.058, 0.058, 0.194, 'gun_metal', [0.75, 0.75, 0.80, 1]],       // 粗枪管
+      [0, -0.088, -0.400, 0.050, 0.050, 0.300, 'gun_metal', [0.66, 0.68, 0.72, 1]],      // 管状弹仓
+      [0, 0.008, 0.340, 0.090, 0.140, 0.260, 'gun_wood', [0.78, 0.54, 0.36, 1]]          // 木枪托
     ],
     m249: [
-      [0, 0.092, -0.04, 0.052, 0.052, 0.11, 'gun_polymer', [0.44, 0.50, 0.34, 1], 0], // 弹箱(顶置)
-      [0, -0.125, -0.20, 0.020, 0.095, 0.020, 'gun_metal', [0.80, 0.82, 0.85, 1], 0]  // 脚架
+      [0, 0.148, -0.065, 0.084, 0.084, 0.177, 'gun_polymer', [0.44, 0.50, 0.34, 1]],     // 顶置弹箱
+      [0, -0.202, -0.323, 0.032, 0.153, 0.032, 'gun_metal', [0.80, 0.82, 0.85, 1]],      // 两脚架
+      [0, -0.128, -0.095, 0.078, 0.105, 0.165, 'gun_polymer', [0.44, 0.50, 0.34, 1]],    // 下挂弹袋
+      [0, 0.120, 0.380, 0.058, 0.100, 0.200, 'gun_polymer', [0.40, 0.44, 0.30, 1]]       // 枪托
     ],
     deagle: [
-      [0, 0.048, -0.02, 0.034, 0.034, 0.17, 'gun_metal', [1.12, 1.12, 1.18, 1], 0]   // 大滑套
+      [0, 0.077, -0.032, 0.055, 0.055, 0.274, 'gun_metal', [1.12, 1.12, 1.18, 1]],       // 大滑套
+      [0, 0.012, -0.205, 0.036, 0.036, 0.070, 'gun_metal', [1.00, 1.00, 1.06, 1]]        // 枪口
+    ],
+    glock: [
+      [0, 0.055, -0.030, 0.045, 0.042, 0.245, 'gun_metal', [0.72, 0.74, 0.78, 1]],       // 滑套
+      [0, -0.070, -0.140, 0.026, 0.026, 0.050, 'gun_metal', [0.60, 0.62, 0.66, 1]]       // 枪口
+    ],
+    usp: [
+      [0, 0.056, -0.020, 0.042, 0.040, 0.260, 'gun_metal', [0.68, 0.70, 0.76, 1]],       // 滑套
+      [0, 0.010, -0.215, 0.030, 0.030, 0.115, 'gun_polymer', [0.26, 0.27, 0.30, 1]]      // 一体消音管
     ]
   };
 
@@ -671,40 +701,13 @@
           put(gx, gy, gz, 0.006, 0.022, 0.32, 'steel', [1, 1, 1, 1], 0, 0);
           put(gx - 0.03, gy - 0.01, gz + 0.17, 0.030, 0.034, 0.09, 'gun_polymer', [0.2, 0.2, 0.22, 1], 0, 0);
         } else {
-          const shape = WEAPON_SHAPE[w.shape] || WEAPON_SHAPE.rifle;
-          // ⚠️ 材质必须跟第一人称保持一致（w.vmLayer）：
-          //    以前这里写死 shape.layer，于是 AK（木质）在第三人称也画成金属灰，
-          //    所有步枪长得一模一样，玩家根本看不出对方拿的是什么枪。
-          put(gx, gy, gz, shape.w, shape.h, shape.l, w.vmLayer || shape.layer || 'gun_metal', BODY_TINT[w.id] || [1, 1, 1, 1], 0, 0);
-          // ---- 改装件：第三人称手持武器也要看得出来 ----
-          const mods = w.mods || {};
-          const MGet = (slot) => (global.MODS ? MODS.getPart(slot, mods[slot]) : null);
-          const bPart = MGet('barrel');
-          if (bPart && (bPart.id === 'barrel_long' || bPart.id === 'barrel_silencer' || bPart.id === 'barrel_flash')) {
-            const bLen = bPart.id === 'barrel_long' ? 0.17 : bPart.id === 'barrel_silencer' ? 0.15 : 0.08;
-            const bR = bPart.id === 'barrel_silencer' ? 0.031 : 0.026;
-            put(gx + fx * (shape.l * 0.5 + bLen * 0.5), gy, gz + fz * (shape.l * 0.5 + bLen * 0.5),
-              bR, bR, bLen, bPart.id === 'barrel_silencer' ? 'gun_polymer' : 'gun_metal',
-              bPart.id === 'barrel_silencer' ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], 0, 0);
-          }
-          const oPart = MGet('optic');
-          if (oPart && oPart.id !== 'optic_std') {
-            const isX = oPart.id === 'optic_x2' || oPart.id === 'optic_x4';
-            const oLen = oPart.id === 'optic_x4' ? 0.26 : oPart.id === 'optic_x2' ? 0.19 : 0.075;
-            const oR = isX ? 0.036 : 0.028;
-            put(gx, gy + shape.h * 0.56, gz, oR, oR, oLen, 'gun_metal', [0.72, 0.72, 0.78, 1], 0, 0);
-          }
-          const mPart = MGet('magazine');
-          if (mPart && (mPart.id === 'mag_ext' || mPart.id === 'mag_quick')) {
-            const mh = mPart.id === 'mag_ext' ? 0.17 : 0.10;
-            put(gx, gy - shape.h * 0.5 - mh * 0.5, gz, 0.036, mh, 0.05, 'gun_polymer', [1, 1, 1, 1], 0, 0);
-          }
-          const sPart = MGet('stock');
-          if (sPart && sPart.id !== 'stock_std' && sPart.id !== 'stock_none' && w.shape !== 'pistol') {
-            const stL = sPart.id === 'stock_fold' ? 0.10 : 0.16;
-            put(gx - fx * (shape.l * 0.5 + stL * 0.5), gy, gz - fz * (shape.l * 0.5 + stL * 0.5),
-              0.042, 0.062, stL, 'gun_polymer', [0.62, 0.64, 0.68, 1], 0, 0);
-          }
+          // 与第一人称共用同一套积木（gunBlocks）：
+          // Bot 手里的枪和玩家自己看到的完全一致 —— 以前这里是一份手写的简化版，
+          // 既没有型号识别件（AK 木护木、AWP 长枪管…），尺寸也和第一人称对不上。
+          const base = M.mat4();
+          M.mat4compose(base, [gx, gy, gz], yaw, 0, 0, 1, 1, 1);
+          emitBlocks(gunBlocks(w, w.mods || {}), base, 1,
+            (mm, layer, t) => R.addInstance(mm, layer, t));
         }
       }
     }
@@ -722,6 +725,164 @@
     grenade: { w: 0.10, h: 0.14, l: 0.10, layer: 'gun_polymer' },
     c4: { w: 0.14, h: 0.075, l: 0.11, layer: 'gun_polymer' }
   };
+
+  const GUN_CLASSES = { pistol: 1, smg: 1, rifle: 1, sniper: 1, heavy: 1 };
+
+  /**
+   * 把一把枪拆成「积木」列表（真实米制，枪身局部空间）。
+   *
+   * 第一人称视角模型 / Bot 第三个手持 / 地上掉落的枪，三处都调这一个函数，
+   * 所以同一把 AK 在三个地方长得完全一样 —— 以前是三份各自硬编码的代码。
+   *
+   * @param {object} w     WEAPONS.get() 拿到的武器定义
+   * @param {object} mods  该枪的改装配置 { slotId: partId }
+   * @param {object} opt   { magDrop } 换弹时弹匣下坠量（米，只有第一人称会传）
+   * @returns {Array} 元素：[dx, dy, dz, sx, sy, sz, layer, tint, ryaw, rpitch]
+   */
+  function gunBlocks(w, mods, opt) {
+    const out = [];
+    if (!w) return out;
+    opt = opt || {};
+    const shape = WEAPON_SHAPE[w.shape] || WEAPON_SHAPE.rifle;
+    const cls = w.cls;
+    const push = (dx, dy, dz, sx, sy, sz, layer, tint, ryaw, rpitch) => {
+      out.push([dx, dy, dz, sx, sy, sz, layer, tint || WHITE, ryaw || 0, rpitch || 0]);
+    };
+
+    // ---- 枪身主块 ----
+    push(0, 0, 0, shape.w, shape.h, shape.l,
+      w.vmLayer || shape.layer || 'gun_metal', BODY_TINT[w.id] || WHITE);
+
+    // ---- 型号识别件（AK 木护木、AWP 长枪管、M249 弹箱…）----
+    const kit = GUN_KIT[w.id];
+    if (kit) for (let i = 0; i < kit.length; i++) out.push(kit[i]);
+
+    if (!GUN_CLASSES[cls]) return out;      // 刀 / 投掷物 / C4 没有枪械部件
+
+    const MO = global.MODS;
+    const part = (slot) => (MO ? MO.getPart(slot, mods && mods[slot]) : null);
+    const halfL = shape.l * 0.5;
+
+    // ---- 枪管 / 枪口装置 ----
+    let bLen = 0.16, bR = 0.042, bOff = 0.065;
+    const bp = part('barrel');
+    if (bp) {
+      if (bp.id === 'barrel_long') { bLen = 0.280; bOff = 0.137; }
+      else if (bp.id === 'barrel_short') { bLen = 0.080; bOff = 0.032; }
+      else if (bp.id === 'barrel_flash') { bLen = 0.185; bR = 0.053; bOff = 0.081; }
+      else if (bp.id === 'barrel_silencer') { bLen = 0.235; bR = 0.058; bOff = 0.121; }
+    }
+    const muzzlePart = bp && (bp.id === 'barrel_flash' || bp.id === 'barrel_silencer') ? bp : null;
+    if (cls === 'pistol') {
+      // 手枪滑套已经占了前端，只有装消音/消焰器时前面才多一截
+      if (muzzlePart) {
+        const isSil = muzzlePart.id === 'barrel_silencer';
+        push(0.006, 0.019, -(0.242 + (isSil ? 0.097 : 0.048)),
+          isSil ? 0.058 : 0.048, isSil ? 0.058 : 0.048, isSil ? 0.194 : 0.081,
+          isSil ? 'gun_polymer' : 'gun_metal', isSil ? POLY_DARK : WHITE);
+      }
+    } else {
+      push(0, 0.013, -(halfL + bOff), bR, bR, bLen, 'gun_metal', WHITE);
+      if (muzzlePart) {
+        const isSil = muzzlePart.id === 'barrel_silencer';
+        push(0, 0.013, -(halfL + bOff + (isSil ? 0.116 : 0.084)),
+          isSil ? 0.068 : 0.058, isSil ? 0.068 : 0.058, isSil ? 0.242 : 0.089,
+          isSil ? 'gun_polymer' : 'gun_metal', isSil ? POLY_DARK : WHITE);
+      }
+    }
+
+    // ---- 握把 ----
+    const rg = part('rearGrip');
+    const light = rg && rg.id === 'rear_light';
+    const gW = light ? 0.052 : 0.061;
+    const gH = light ? 0.148 : 0.177;
+    if (cls === 'pistol') {
+      push(0.006, -0.097, 0.121, gW, gH, 0.097, 'gun_polymer', WHITE, 0, 0.28);
+    } else {
+      push(-0.026, -0.121, halfL * 0.6, gW, gH, 0.097, 'gun_polymer', WHITE, 0, 0.30);
+    }
+
+    if (cls === 'pistol') {
+      // 手枪没有弹匣井/前握把/枪托这些位，瞄具照常
+      emitOptic(push, shape, part, cls);
+      return out;
+    }
+
+    // ---- 弹匣（换弹时第一人称会传 magDrop 让它掉出来）----
+    let magH = 0.226;
+    const mp = part('magazine');
+    if (mp) {
+      if (mp.id === 'mag_ext') magH = 0.315;
+      else if (mp.id === 'mag_quick') magH = 0.169;
+    }
+    const drop = opt.magDrop || 0;
+    push(0.013, -0.137 - drop, shape.l * 0.06, 0.068, magH, 0.121,
+      'gun_polymer', WHITE, 0, 0.35 + drop);
+
+    // ---- 前握把改装 ----
+    const fg = part('foregrip');
+    if (fg && fg.id !== 'grip_std') {
+      const fz = -halfL * 0.6;
+      if (fg.id === 'grip_laser') {
+        push(-0.006, -0.084, fz, 0.058, 0.058, 0.121, 'gun_metal', [0.35, 0.85, 0.80, 1]);
+      } else if (fg.id === 'grip_bipod') {
+        push(-0.032, -0.202, fz, 0.032, 0.177, 0.032, 'gun_metal', [0.80, 0.82, 0.85, 1]);
+        push(0.016, -0.202, fz, 0.032, 0.177, 0.032, 'gun_metal', [0.80, 0.82, 0.85, 1]);
+      } else {
+        push(-0.026, -0.169, fz, 0.048, 0.169, 0.055, 'gun_polymer', WHITE, 0,
+          fg.id === 'grip_angled' ? 0.42 : 0);
+      }
+    }
+
+    // ---- 枪托改装 ----
+    const sp = part('stock');
+    if (sp && sp.id !== 'stock_std') {
+      const stLen = sp.id === 'stock_fold' ? 0.177 : sp.id === 'stock_none' ? 0 : 0.274;
+      if (stLen > 0) {
+        push(0, 0.019, halfL + stLen * 0.5,
+          sp.id === 'stock_buffer' ? 0.094 : 0.077, 0.116, stLen, 'gun_polymer', [0.62, 0.64, 0.68, 1]);
+      }
+    }
+
+    emitOptic(push, shape, part, cls);
+    return out;
+  }
+
+  /** 瞄具（含狙击枪默认自带的那支） */
+  function emitOptic(push, shape, part, cls) {
+    const op = part('optic');
+    if (op && op.id !== 'optic_std') {
+      const isX = op.id === 'optic_x2' || op.id === 'optic_x4';
+      const oLen = op.id === 'optic_x4' ? 0.484 : op.id === 'optic_x2' ? 0.355 : 0.137;
+      const oR = isX ? 0.060 : 0.047;
+      const oY = shape.h * 0.5 + (isX ? 0.072 : 0.052);
+      push(0, oY, isX ? -0.048 : -0.008, oR, oR, oLen, 'gun_metal', [0.72, 0.72, 0.78, 1]);
+      if (!isX) push(0, oY - 0.021, -0.008, 0.032, 0.032, 0.032, 'gun_metal', [0.90, 0.92, 0.95, 1]);
+    } else if (cls === 'sniper') {
+      push(0, shape.h * 0.5 + 0.042, -0.032, 0.068, 0.068, 0.355, 'gun_metal', [0.72, 0.72, 0.78, 1]);
+    }
+  }
+
+  /**
+   * 把 gunBlocks() 的积木批量塞进渲染器。
+   * @param {Array} blocks  gunBlocks 的返回值
+   * @param {mat4}  base    基矩阵（位置 / 朝向）
+   * @param {number} scale  整体缩放（第一人称 VM_SCALE，手持 / 掉落为 1）
+   * @param {function} emit (mat, layerName, tint) => void
+   */
+  function emitBlocks(blocks, base, scale, emit) {
+    const local = M.mat4();
+    const world = M.mat4();
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      M.mat4compose(local,
+        [b[0] * scale, b[1] * scale, b[2] * scale],
+        b[8] || 0, b[9] || 0, 0,
+        b[3] * scale, b[4] * scale, b[5] * scale);
+      M.mat4mul(world, base, local);
+      emit(world, b[6], b[7]);
+    }
+  }
 
   /**
    * 视角模型整体位姿（相机空间）
@@ -828,7 +989,7 @@
 
     // 基础位姿（相机空间：x右 y上 -z前）
     // 让枪身近端始终离相机约 0.34m，避免模型贴脸放大
-    const VS = 0.62;                       // 视角模型整体缩放
+    const VS = VM_SCALE;                   // 视角模型整体缩放
     const near = (w.cls === 'melee' ? 0.46 : 0.50);
     const sw = shape.w * VS, sh = shape.h * VS, sl = shape.l * VS;
     const px = 0.13 + sw * 0.5 + bobX + (view.swayX || 0);
@@ -921,133 +1082,25 @@
       return;
     }
 
-    // ---- 枪械通用主体（近战/手雷已单独返回）----
-    const vmLayer = w.vmLayer || shape.layer;
-    const mods = w.mods || {};
-    const MGet = (slot) => (global.MODS ? MODS.getPart(slot, mods[slot]) : null);
-
-    // 换弹动画：弹匣在中段掉出再插回（0→1→0）
+    // ---- 枪械通用主体（近战/手雷/C4 已单独返回）----
+    // 积木表由 gunBlocks 统一生成：第一人称 / Bot 手持 / 地上掉落 三处同源。
+    // 以前这里是 110 行手写坐标，第三人称和掉落物各有一份简化版，
+    // 于是同一把枪在三个地方长得不一样、尺寸也对不上。
     let magDrop = 0;
     if (this.reloading > 0 && this.reloadTotal > 0) {
       const rt = 1 - this.reloading / this.reloadTotal;
-      magDrop = Math.sin(Math.PI * Math.min(1, rt * 1.12)) * 0.15;
+      magDrop = Math.sin(Math.PI * Math.min(1, rt * 1.12)) * 0.242;
     }
+    const baseLocal = M.mat4();
+    M.mat4compose(baseLocal, pivotPos, 0.05, -0.02, 0, 1, 1, 1);
+    const baseFp = M.mat4();
+    M.mat4mul(baseFp, parent, baseLocal);
+    emitBlocks(gunBlocks(w, w.mods || {}, { magDrop: magDrop }), baseFp, VM_SCALE,
+      (mm, layer, tint) => R.addInstance(mm, layer, tint, { view: true }));
 
-    // 枪管改装：加长 / 缩短 / 消焰器 / 消音器
-    const barrelPart = MGet('barrel');
-    let barrelLen = 0.10, barrelR = 0.026, barrelOff = 0.04;
-    if (barrelPart) {
-      if (barrelPart.id === 'barrel_long') { barrelLen = 0.175; barrelOff = 0.085; }
-      else if (barrelPart.id === 'barrel_short') { barrelLen = 0.05; barrelOff = 0.02; }
-      else if (barrelPart.id === 'barrel_flash') { barrelLen = 0.115; barrelR = 0.033; barrelOff = 0.05; }
-      else if (barrelPart.id === 'barrel_silencer') { barrelLen = 0.145; barrelR = 0.036; barrelOff = 0.075; }
-    }
-    // 弹匣改装
-    let magH = 0.14;
-    const magPart = MGet('magazine');
-    if (magPart) {
-      if (magPart.id === 'mag_ext') magH = 0.195;
-      else if (magPart.id === 'mag_quick') magH = 0.105;
-    }
-    // 后握把改装
-    const rearPart = MGet('rearGrip');
-    const gripW = (rearPart && rearPart.id === 'rear_light') ? 0.032 : 0.038;
-    const gripH = (rearPart && rearPart.id === 'rear_light') ? 0.092 : 0.11;
-
-    const bodyTint = BODY_TINT[w.id] || [1, 1, 1, 1];
-    M.mat4compose(m, [px, py, pz], 0.05, -0.02, 0, sw, sh, sl);
-    put(m, vmLayer, bodyTint);
-    // 识别特征件：让每把枪一眼能认出来（AK 木护木/木托、M4 导轨、AWP 长管、M249 弹箱脚架…）
-    const acc = GUN_ACCENT[w.id];
-    if (acc) {
-      for (let ai = 0; ai < acc.length; ai++) {
-        const a = acc[ai];
-        M.mat4compose(m, [px + a[0], py + a[1], pz + a[2]], a[8] || 0, 0, 0, a[3], a[4], a[5]);
-        put(m, a[6], a[7]);
-      }
-    }
-
-    if (w.cls === 'rifle' || w.cls === 'smg' || w.cls === 'sniper' || w.cls === 'heavy') {
-      // 弹匣
-      M.mat4compose(m, [px + 0.008, py - 0.085 - magDrop, pz + sl * 0.06], 0, 0.35 + magDrop * 1.6, 0, 0.042, magH, 0.075);
-      put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
-      // 枪管
-      M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - barrelOff], 0, 0, 0, barrelR, barrelR, barrelLen);
-      put(m, 'gun_metal', [1, 1, 1, 1], { view: true });
-      // 枪口装置（消焰器 / 消音器）
-      if (barrelPart && (barrelPart.id === 'barrel_flash' || barrelPart.id === 'barrel_silencer')) {
-        const isSil = barrelPart.id === 'barrel_silencer';
-        const d = isSil ? 0.072 : 0.052;
-        const r = isSil ? 0.042 : 0.036;
-        M.mat4compose(m, [px, py + 0.008, pz - sl * 0.5 - barrelOff - d], 0, 0, 0, r, r, isSil ? 0.15 : 0.055);
-        put(m, isSil ? 'gun_polymer' : 'gun_metal',
-          isSil ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], { view: true });
-      }
-      // 后握把
-      M.mat4compose(m, [px - 0.016, py - 0.075, pz + sl * 0.30], 0.3, 0, 0, gripW, gripH, 0.06);
-      put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
-      // 前握把改装
-      const forePart = MGet('foregrip');
-      if (forePart && forePart.id !== 'grip_std') {
-        if (forePart.id === 'grip_laser') {
-          M.mat4compose(m, [px - 0.004, py - 0.052, pz - sl * 0.30], 0, 0, 0, 0.036, 0.036, 0.075);
-          put(m, 'gun_metal', [0.35, 0.85, 0.80, 1], { view: true });
-        } else if (forePart.id === 'grip_bipod') {
-          M.mat4compose(m, [px - 0.020, py - 0.125, pz - sl * 0.30], 0, 0, 0, 0.020, 0.11, 0.020);
-          put(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
-          M.mat4compose(m, [px + 0.010, py - 0.125, pz - sl * 0.30], 0, 0, 0, 0.020, 0.11, 0.020);
-          put(m, 'gun_metal', [0.8, 0.82, 0.85, 1], { view: true });
-        } else {
-          // 垂直 / 斜角前握把
-          const ang = forePart.id === 'grip_angled' ? 0.42 : 0;
-          M.mat4compose(m, [px - 0.016, py - 0.105, pz - sl * 0.30], 0, ang, 0, 0.030, 0.105, 0.034);
-          put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
-        }
-      }
-      // 枪托改装
-      const stockPart = MGet('stock');
-      if (stockPart && stockPart.id !== 'stock_std') {
-        const stLen = stockPart.id === 'stock_fold' ? 0.11 : stockPart.id === 'stock_none' ? 0 : 0.17;
-        if (stLen > 0) {
-          const stW = stockPart.id === 'stock_buffer' ? 0.058 : 0.048;
-          M.mat4compose(m, [px, py + 0.012, pz + sl * 0.5 + stLen * 0.5], 0, 0, 0, stW, 0.072, stLen);
-          put(m, 'gun_polymer', [0.62, 0.64, 0.68, 1], { view: true });
-        }
-      }
-    }
-    // 瞄准镜改装（狙击枪默认自带瞄具，其余按改装件加）
-    const opticPart = MGet('optic');
-    if (opticPart && opticPart.id !== 'optic_std') {
-      const isX = opticPart.id === 'optic_x2' || opticPart.id === 'optic_x4';
-      const oLen = opticPart.id === 'optic_x4' ? 0.30 : opticPart.id === 'optic_x2' ? 0.22 : 0.085;
-      const oRad = isX ? 0.037 : 0.029;
-      M.mat4compose(m, [px, py + (isX ? 0.105 : 0.095), pz - (isX ? 0.03 : 0.005)], 0, 0, 0, oRad, oRad, oLen);
-      put(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
-      if (!isX) {
-        M.mat4compose(m, [px, py + 0.082, pz - 0.005], 0, 0, 0, 0.020, 0.020, 0.020);
-        put(m, 'gun_metal', [0.9, 0.92, 0.95, 1], { view: true });
-      }
-    } else if (w.cls === 'sniper') {
-      // 瞄准镜
-      M.mat4compose(m, [px, py + 0.085, pz - 0.02], 0, 0, 0, 0.042, 0.042, 0.22);
-      put(m, 'gun_metal', [0.72, 0.72, 0.78, 1], { view: true });
-    }
-    if (w.cls === 'pistol') {
-      // 握把
-      M.mat4compose(m, [px + 0.004, py - 0.06, pz + 0.075], 0.28, 0, 0, gripW, gripH, 0.06);
-      put(m, 'gun_polymer', [1, 1, 1, 1], { view: true });
-      // 手枪改装：枪管 / 消音器
-      if (barrelPart && (barrelPart.id === 'barrel_flash' || barrelPart.id === 'barrel_silencer')) {
-        const isSil = barrelPart.id === 'barrel_silencer';
-        M.mat4compose(m, [px + 0.004, py + 0.012, pz - 0.15 - (isSil ? 0.06 : 0.03)], 0, 0, 0,
-          isSil ? 0.036 : 0.030, isSil ? 0.036 : 0.030, isSil ? 0.12 : 0.05);
-        put(m, isSil ? 'gun_polymer' : 'gun_metal',
-          isSil ? [0.34, 0.34, 0.37, 1] : [1, 1, 1, 1], { view: true });
-      }
-    }
     // 枪口位置（视图空间，已套用动画位姿）——供枪口火焰对齐
-    const mLocal = [px, py + 0.012, pz - sl * 0.5 - (w.cls === 'pistol' ? 0.12 : 0.10)];
-    M.mat4transformPoint(this.vmMuzzle, parent, mLocal);
+    M.mat4transformPoint(this.vmMuzzle, baseFp,
+      [0, 0.019 * VM_SCALE, -(shape.l * 0.5 + (w.cls === 'pistol' ? 0.194 : 0.161)) * VM_SCALE]);
   };
 
   Entity.prototype.grenadeCount = function () {
@@ -1060,6 +1113,10 @@
     if ((this.grenades.flash || 0) > 0) return 6;
     return 0;
   };
+
+  // 枪械积木对外暴露：main.js 画地上掉落的枪时要用同一套
+  Entity.gunBlocks = gunBlocks;
+  Entity.emitGunBlocks = emitBlocks;
 
   global.Entity = Entity;
 })(window);

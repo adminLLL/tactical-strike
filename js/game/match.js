@@ -2022,8 +2022,11 @@
           mods: it.mods ? Object.assign({}, it.mods) : null,
           fromGround: true
         };
+        // 捡到主武器就直接拿出来：玩家的直觉是「捡起来就等于换上了」。
+        // 以前只在手里是刀的时候才切，结果捡了步枪还举着刀，得自己再按 1。
+        // 副武器（手枪）仍只在手里是刀时才切 —— 路过别人的手枪不该顶掉步枪。
         if (e.isBot) e.selectBestWeapon();
-        else if (e.slot === 3) e.switchSlot(slot);
+        else if (slot === 1 || e.slot === 3) e.switchSlot(slot);
         items.splice(i, 1);
         taken = true;
         if (e.isLocal) {

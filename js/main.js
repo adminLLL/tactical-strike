@@ -1881,18 +1881,29 @@
       }
 
       // ---- 地上的枪（按 G 丢弃 / 阵亡掉落）----
+      // 与第一人称、Bot 手持共用同一套积木（Entity.gunBlocks），
+      // 所以地上的 AK 能看出木护木、AWP 能看出长枪管，而不是一根灰长条。
       if (m.groundItems && m.groundItems.length) {
-        const W = global.WEAPONS;
+        const W = global.WEAPONS, E = global.Entity;
         for (const it of m.groundItems) {
           const w = W ? W.get(it.id) : null;
           if (!w) continue;
-          const sz = w.cls === 'pistol' ? [0.30, 0.10, 0.14]
-            : w.cls === 'sniper' ? [0.95, 0.12, 0.14]
-              : w.cls === 'smg' ? [0.50, 0.12, 0.14]
-                : w.cls === 'heavy' ? [0.80, 0.16, 0.16]
-                  : [0.72, 0.13, 0.14];
-          M.mat4compose(mat, [it.pos[0], it.pos[1] + 0.10, it.pos[2]], it.yaw, 0, 0, sz[0], sz[1], sz[2]);
-          R.addInstance(mat, w.vmLayer || 'gun_metal', [1, 1, 1, 1]);
+          if (E && E.gunBlocks) {
+            // 侧躺在地上：roll≈83° 把枪放倒，yaw+90° 让枪口朝原来的长轴方向
+            const gBase = M.mat4();
+            M.mat4compose(gBase, [it.pos[0], it.pos[1] + 0.055, it.pos[2]],
+              it.yaw + Math.PI / 2, 0.04, 1.45, 1, 1, 1);
+            E.emitGunBlocks(E.gunBlocks(w, it.mods), gBase, 1,
+              (mm, layer, tint) => R.addInstance(mm, layer, tint));
+          } else {
+            const sz = w.cls === 'pistol' ? [0.30, 0.10, 0.14]
+              : w.cls === 'sniper' ? [0.95, 0.12, 0.14]
+                : w.cls === 'smg' ? [0.50, 0.12, 0.14]
+                  : w.cls === 'heavy' ? [0.80, 0.16, 0.16]
+                    : [0.72, 0.13, 0.14];
+            M.mat4compose(mat, [it.pos[0], it.pos[1] + 0.10, it.pos[2]], it.yaw, 0, 0, sz[0], sz[1], sz[2]);
+            R.addInstance(mat, w.vmLayer || 'gun_metal', [1, 1, 1, 1]);
+          }
           // 淡蓝微光：掉在角落也能被找到（C4 是红光，别搞混）
           const pulse = 0.5 + 0.5 * Math.sin(m.time * 3.2 + it.pos[0] * 1.7);
           R.addSprite([it.pos[0], it.pos[1] + 0.24, it.pos[2]], 0.22, 'glow',
