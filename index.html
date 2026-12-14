@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202612142151">
+<link rel="stylesheet" href="styles.css?v=202612142233">
 </head>
 <body>
 <div id="app">
@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver2.0.0</span>
+      <span id="app-version">ver2.0.1</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -484,10 +484,19 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 71 次提交 · 11 个功能版本 · 63 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 72 次提交 · 11 个功能版本 · 64 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver2.0.0</span> <small>TACTICAL STRIKE 2.0 全面重构 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver2.0.1</span> <small>阵亡观战队友第一人称视角 · 当前版本</small></h3>
+          <ul>
+            <li><b>修「观战镜头穿进队友身体」</b>：以前只有活着时会跳过自己的身体模型，阵亡观战队友时被观战者的身体照常画出来，而镜头正好在他眼睛位置，等于把镜头戳进队友脑袋里。现在第一人称镜头统一挂在 fpOwner 上，画谁就不画谁的第三人称身体</li>
+            <li><b>观战队友 = 完整第一人称视角</b>：相机跟着被观战者走——行走起伏、落地缓冲、开镜 FOV，以及他手里的第一人称武器模型（换弹、后坐、切枪、刀光、枪口火焰全部同步）。以前的观战只是把镜头钉在队友眼睛上，没有任何第一人称元素</li>
+            <li><b>观战时的 HUD 与反馈</b>：镜罩与准星跟着被观战者的开镜状态切换；闪光白屏用被观战者的致盲值；自己阵亡时的受击镜头抖动不会带进队友视角</li>
+            <li><b>回归测试</b>：spectate-hud-diag 新增观战开镜镜罩、观战不画被观战者身体、观战绘制第一人称模型、闪光数据源与相机归属等检查</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver2.0.0 <small>TACTICAL STRIKE 2.0 全面重构</small></h3>
           <ul>
             <li><b>多平台架构（含银河麒麟）</b>：渲染器优先 WebGL2，缺 WebGL2 时自动回退到 WebGL1（GLSL ES 1.00 着色器 + 8 列程序化贴图图集 + instanced 扩展 / 逐实例绘制兜底），仍失败时给出明确中文原因。新增平台识别（可认出银河麒麟）、软件渲染探测（llvmpipe / SwiftShader 等）与推荐画质。<b>零依赖不变</b>：不需要 Electron / 构建工具 / 原生二进制，x86_64、ARM64、LoongArch 上跑同一份静态页面</li>
             <li><b>银河麒麟开箱即用</b>：新增 tools/kylin/start-kylin.sh 启动脚本（带 --enable-webgl --ignore-gpu-blocklist 等参数）与 docs/KYLIN.md 部署排障文档；设置页新增平台信息栏，显示系统、渲染器与当前画质档</li>
@@ -761,7 +770,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.0.0（第 11 个功能版本：多平台 / 银河麒麟适配 · 贴图与人物重做 · 四图重制 · Bot AI 大改）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.0.1（第 11 个功能批次的第 1 次修订：阵亡观战队友第一人称视角）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -807,29 +816,29 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202612142151"></script>
-<script src="js/util/rng.js?v=202612142151"></script>
-<script src="js/util/device.js?v=202612142151"></script>
-<script src="js/engine/glutil.js?v=202612142151"></script>
-<script src="js/engine/textures.js?v=202612142151"></script>
-<script src="js/engine/renderer.js?v=202612142151"></script>
-<script src="js/engine/nav.js?v=202612142151"></script>
-<script src="js/game/maps.js?v=202612142151"></script>
-<script src="js/game/weapons.js?v=202612142151"></script>
-<script src="js/game/mods.js?v=202612142151"></script>
-<script src="js/game/collision.js?v=202612142151"></script>
-<script src="js/game/entities.js?v=202612142151"></script>
-<script src="js/game/bots.js?v=202612142151"></script>
-<script src="js/game/grenades.js?v=202612142151"></script>
-<script src="js/game/match.js?v=202612142151"></script>
-<script src="js/game/buymenu.js?v=202612142151"></script>
-<script src="js/audio/audio.js?v=202612142151"></script>
-<script src="js/audio/bgm.js?v=202612142151"></script>
-<script src="js/net/transport.js?v=202612142151"></script>
-<script src="js/net/room.js?v=202612142151"></script>
-<script src="js/ui/hud.js?v=202612142151"></script>
-<script src="js/ui/arsenal.js?v=202612142151"></script>
-<script src="js/ui/menu.js?v=202612142151"></script>
-<script src="js/main.js?v=202612142151"></script>
+<script src="js/util/math.js?v=202612142233"></script>
+<script src="js/util/rng.js?v=202612142233"></script>
+<script src="js/util/device.js?v=202612142233"></script>
+<script src="js/engine/glutil.js?v=202612142233"></script>
+<script src="js/engine/textures.js?v=202612142233"></script>
+<script src="js/engine/renderer.js?v=202612142233"></script>
+<script src="js/engine/nav.js?v=202612142233"></script>
+<script src="js/game/maps.js?v=202612142233"></script>
+<script src="js/game/weapons.js?v=202612142233"></script>
+<script src="js/game/mods.js?v=202612142233"></script>
+<script src="js/game/collision.js?v=202612142233"></script>
+<script src="js/game/entities.js?v=202612142233"></script>
+<script src="js/game/bots.js?v=202612142233"></script>
+<script src="js/game/grenades.js?v=202612142233"></script>
+<script src="js/game/match.js?v=202612142233"></script>
+<script src="js/game/buymenu.js?v=202612142233"></script>
+<script src="js/audio/audio.js?v=202612142233"></script>
+<script src="js/audio/bgm.js?v=202612142233"></script>
+<script src="js/net/transport.js?v=202612142233"></script>
+<script src="js/net/room.js?v=202612142233"></script>
+<script src="js/ui/hud.js?v=202612142233"></script>
+<script src="js/ui/arsenal.js?v=202612142233"></script>
+<script src="js/ui/menu.js?v=202612142233"></script>
+<script src="js/main.js?v=202612142233"></script>
 </body>
 </html>

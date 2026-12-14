@@ -220,5 +220,32 @@ check('C4 俯视显示专属提示文案',
   els['spectate-info'].innerHTML.indexOf('C4 俯视视角') >= 0);
 match.mode = 'tdm'; local.alive = true;
 
+/* ---------- 10) 阵亡观战队友开镜：镜罩跟着被观战者走 ---------- */
+local.alive = false; local.health = 0; local.scoped = false;
+mate.scoped = true;
+HUD.update(0.016, match, local, 60, mate, false);
+check('观战队友开镜时显示镜罩并隐藏准星',
+  !els['scope-overlay'].classList.contains('hidden') &&
+  els.crosshair.classList.contains('scoped'));
+mate.scoped = false;
+HUD.update(0.016, match, local, 60, mate, false);
+check('队友收镜后镜罩撤掉',
+  els['scope-overlay'].classList.contains('hidden') &&
+  !els.crosshair.classList.contains('scoped'));
+
+/* ---------- 11) 观战镜头不能把镜头画进被观战者身体里 ---------- */
+const mainSrc = fs.readFileSync(path.resolve(__dirname, '..', 'js', 'main.js'), 'utf8');
+check('第一人称镜头以 fpOwner 为准（活着=自己 / 观战=队友）',
+  mainSrc.indexOf('if (fpOwner && fpOwner.alive) {') >= 0 &&
+  mainSrc.indexOf('const vmOwner = (fpOwner && fpOwner.alive) ? fpOwner : null;') >= 0);
+check('镜头拥有者的身体模型不参与绘制（不再穿进队友身体）',
+  mainSrc.indexOf('if (e === fpOwner) continue;') >= 0 &&
+  mainSrc.indexOf('if (e === local && e.alive) continue;') < 0);
+check('观战时画的是被观战者的第一人称手臂/武器',
+  mainSrc.indexOf('vmOwner.drawViewModel(R, {') >= 0 &&
+  mainSrc.indexOf('local.drawViewModel(R, {') < 0);
+check('闪光遮罩以镜头拥有者的致盲值为准',
+  mainSrc.indexOf('const flashOwner = fpOwner || local;') >= 0);
+
 console.log('\n' + (fail === 0 ? '全部通过 ✅' : fail + ' 项失败 ❌'));
 process.exit(fail === 0 ? 0 : 1);

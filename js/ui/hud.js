@@ -92,7 +92,8 @@
       this.updateDamage(dt, local);
       this.updateRespawn(match, local);
       this.updateBombUI(match, local);
-      this.updateScope(local);
+      // 阵亡观战队友时，镜罩跟着被观战者的开镜状态走
+      this.updateScope(bombCam ? local : (viewer || local));
       this.updateScoreSide(local);
       this.updateScoreboard(dt, match, local);
       // 爆破模式阵亡 → 第一人称观战提示（App.specIndex 决定当前队友）

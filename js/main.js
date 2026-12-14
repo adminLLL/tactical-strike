@@ -1752,19 +1752,21 @@
 
       // ---- 相机 ----
       let cam;
-      if (local && local.alive) {
-        const eye = local.eyePos();
-        const bobX = Math.sin(local.bob * 2) * 0.035 * local.bobAmount;
-        const bobY = Math.abs(Math.cos(local.bob * 2)) * 0.028 * local.bobAmount;
-        const land = local.landDip;
-        const zoom = local.scoped ? (local.weapon().scope ? local.weapon().scope.fov : Menu.settings.fov) : Menu.settings.fov;
-        // 受击镜头抖动：作用在 3D 相机上（HUD 不跟着抖）
-        const sh = this.updateHurtShake(dt);
+      if (fpOwner && fpOwner.alive) {
+        // 活着时是自己；阵亡观战时是被观战的队友。两者共用同一套第一人称相机，
+        // 观战也有正常的起伏 / 落地下沉 / 开镜视野，而不是把镜头直接钉在队友眼睛上。
+        const eye = fpOwner.eyePos();
+        const bobX = Math.sin(fpOwner.bob * 2) * 0.035 * fpOwner.bobAmount;
+        const bobY = Math.abs(Math.cos(fpOwner.bob * 2)) * 0.028 * fpOwner.bobAmount;
+        const land = fpOwner.landDip;
+        const zoom = fpOwner.scoped ? (fpOwner.weapon().scope ? fpOwner.weapon().scope.fov : Menu.settings.fov) : Menu.settings.fov;
+        // 受击镜头抖动只作用在自己身上：观战队友时不能把本地尸体的抖动带进镜头
+        const sh = fpOwner === local ? this.updateHurtShake(dt) : { px: 0, py: 0, pz: 0, yaw: 0, pitch: 0, roll: 0 };
         cam = {
           pos: [eye[0] + bobX + sh.px, eye[1] + bobY - land + sh.py, eye[2] + sh.pz],
-          yaw: local.yaw + sh.yaw,
-          pitch: local.pitch + local.recoilPitch + sh.pitch,
-          roll: (local.landDip * 0.6) + (local.onGround ? 0 : 0) + sh.roll,
+          yaw: fpOwner.yaw + sh.yaw,
+          pitch: fpOwner.pitch + fpOwner.recoilPitch + sh.pitch,
+          roll: (fpOwner.landDip * 0.6) + (fpOwner.onGround ? 0 : 0) + sh.roll,
           fov: zoom
         };
       } else if (this.isBombCam(m, local)) {
@@ -1775,23 +1777,17 @@
           yaw: 0, pitch: -1.48, roll: 0, fov: Menu.settings.fov
         };
       } else {
-        // 观战
-        const target = this.findSpectateTarget(m, local);
-        if (target) {
-          const eye = target.eyePos();
-          cam = { pos: eye, yaw: target.yaw, pitch: target.pitch, roll: 0, fov: Menu.settings.fov };
-        } else {
-          this.spec.pos[1] = 1.7;
-          cam = { pos: this.spec.pos, yaw: this.spec.yaw, pitch: this.spec.pitch, roll: 0, fov: Menu.settings.fov };
-          // 自由移动
-          const sp = 8 * dt;
-          const f = [Math.sin(this.spec.yaw) * Math.cos(this.spec.pitch), Math.sin(this.spec.pitch), -Math.cos(this.spec.yaw) * Math.cos(this.spec.pitch)];
-          const r = [Math.cos(this.spec.yaw), 0, Math.sin(this.spec.yaw)];
-          if (this.keys['KeyW']) { this.spec.pos[0] += f[0] * sp; this.spec.pos[1] += f[1] * sp; this.spec.pos[2] += f[2] * sp; }
-          if (this.keys['KeyS']) { this.spec.pos[0] -= f[0] * sp; this.spec.pos[1] -= f[1] * sp; this.spec.pos[2] -= f[2] * sp; }
-          if (this.keys['KeyD']) { this.spec.pos[0] += r[0] * sp; this.spec.pos[2] += r[2] * sp; }
-          if (this.keys['KeyA']) { this.spec.pos[0] -= r[0] * sp; this.spec.pos[2] -= r[2] * sp; }
-        }
+        // 没有任何可观的活人：自由视角
+        this.spec.pos[1] = 1.7;
+        cam = { pos: this.spec.pos, yaw: this.spec.yaw, pitch: this.spec.pitch, roll: 0, fov: Menu.settings.fov };
+        // 自由移动
+        const sp = 8 * dt;
+        const f = [Math.sin(this.spec.yaw) * Math.cos(this.spec.pitch), Math.sin(this.spec.pitch), -Math.cos(this.spec.yaw) * Math.cos(this.spec.pitch)];
+        const r = [Math.cos(this.spec.yaw), 0, Math.sin(this.spec.yaw)];
+        if (this.keys['KeyW']) { this.spec.pos[0] += f[0] * sp; this.spec.pos[1] += f[1] * sp; this.spec.pos[2] += f[2] * sp; }
+        if (this.keys['KeyS']) { this.spec.pos[0] -= f[0] * sp; this.spec.pos[1] -= f[1] * sp; this.spec.pos[2] -= f[2] * sp; }
+        if (this.keys['KeyD']) { this.spec.pos[0] += r[0] * sp; this.spec.pos[2] += r[2] * sp; }
+        if (this.keys['KeyA']) { this.spec.pos[0] -= r[0] * sp; this.spec.pos[2] -= r[2] * sp; }
       }
       this.cameraPos = cam.pos;
       this.camPos = cam.pos;
@@ -1802,7 +1798,9 @@
 
       // ---- 实体 ----
       for (const e of m.entities) {
-        if (e === local && e.alive) continue;
+        // 第一人称镜头挂在谁身上就不画谁的身体：活着时是自己，观战队友时是队友，
+        // 否则镜头会被画进被观战者的脑袋里。
+        if (e === fpOwner) continue;
         e.drawModel(R);
       }
       // ---- 投掷物与烟雾 ----
@@ -1973,22 +1971,25 @@
       }
 
       // ---- 视角模型 ----
-      if (local && local.alive && !local.scoped) {
-        const w0 = local.weapon();
-        local.drawViewModel(R, {
-          recoilKick: local.vmKick || 0,
+      // 活着时是自己的第一人称手臂；阵亡观战时用被观战队友的第一人称模型，
+      // 让队友视角和真正第一人称画面一致（有枪、换弹、后坐、刀光）
+      const vmOwner = (fpOwner && fpOwner.alive) ? fpOwner : null;
+      if (vmOwner && !vmOwner.scoped) {
+        const w0 = vmOwner.weapon();
+        vmOwner.drawViewModel(R, {
+          recoilKick: vmOwner.vmKick || 0,
           swayX: 0, swayY: 0
         });
         // 枪口火焰：直接用模型算出的枪口位置，跟着换弹/切枪/后坐一起动
-        const kick = local.vmKick || 0;
+        const kick = vmOwner.vmKick || 0;
         if (kick > 0.05 && w0 && w0.cls !== 'melee' && w0.cls !== 'grenade') {
-          const mp = local.vmMuzzle || [0.15, -0.15, -0.8];
+          const mp = vmOwner.vmMuzzle || [0.15, -0.15, -0.8];
           R.addSprite([mp[0], mp[1], mp[2]], 0.10 + kick * 0.11, 'flash', [1, 0.9, 0.6, kick], 0, true);
           R.addSprite([mp[0], mp[1], mp[2]], 0.17 + kick * 0.20, 'glow', [1, 0.55, 0.2, kick * 0.7], 0, true);
         }
         // 匕首挥击弧光：跟着挥刀进度扫过一道白色刀光
-        if (w0 && w0.cls === 'melee' && local.meleeSwing > 0 && local.meleeSwingTotal > 0) {
-          const mt = 1 - local.meleeSwing / local.meleeSwingTotal;
+        if (w0 && w0.cls === 'melee' && vmOwner.meleeSwing > 0 && vmOwner.meleeSwingTotal > 0) {
+          const mt = 1 - vmOwner.meleeSwing / vmOwner.meleeSwingTotal;
           const mk = M.clamp((mt - 0.24) / 0.42, 0, 1);
           if (mk > 0 && mk < 1) {
             const alpha = Math.sin(Math.PI * mk) * 0.55;
@@ -2027,7 +2028,9 @@
       // 闪光弹致盲：全屏白屏，随 flash 衰减逐步恢复（CS 式）
       const fe = document.getElementById('flash-overlay');
       if (fe) {
-        const f = local && local.flash > 0 ? Math.min(1, local.flash) : 0;
+        // 观战队友时显示队友的致盲程度，而不是本地尸体的
+        const flashOwner = fpOwner || local;
+        const f = flashOwner && flashOwner.flash > 0 ? Math.min(1, flashOwner.flash) : 0;
         if (fe.style.opacity !== String(f)) fe.style.opacity = String(f);
       }
     },
