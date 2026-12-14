@@ -486,6 +486,53 @@
   const WHITE = [1, 1, 1, 1];              // 不变色的部件（用材质本身的纹理色）
   const POLY_DARK = [0.34, 0.34, 0.37, 1]; // 消音器 / 深色聚合物
 
+  /* ---------------- 人物外形配色（第三人称 / 尸体 / 第一人称手臂共用） ----------------
+   * 贴图层名与枪械积木完全共用，不改贴图：用 tint 在同一材质上区分队伍。
+   * T：暖棕衬衫 + 卡其裤 + 深红头巾/围巾 + 橙色肩甲（远处是一团暖色）
+   * CT：蓝色衬衫 + 深蓝裤 + 深蓝头盔 + 亮蓝肩甲（远处是一团冷色）
+   * 两队的头部轮廓也不同：T 是包头头巾/围巾尾，CT 是带帽檐和护耳的头盔。
+   */
+  const CHAR_LOOK = {
+    T: {
+      shirt: 'shirt_t', shirtTint: [1.04, 0.84, 0.62, 1],
+      forearmLayer: 'skin', forearmTint: [0.94, 0.88, 0.78, 1],   // 卷袖露小臂
+      pantsTint: [1.45, 1.30, 1.02, 1],            // 卡其裤
+      vestLayer: 'accent_t', vestTint: [0.46, 0.36, 0.24, 1],
+      plateTint: [0.60, 0.46, 0.28, 1],
+      beltLayer: 'gun_polymer', beltTint: [0.90, 0.70, 0.50, 1],
+      pouchLayer: 'gun_polymer', pouchTint: [2.40, 1.90, 1.25, 1],
+      gloveTint: [2.00, 1.66, 1.22, 1],
+      bootLayer: 'gun_polymer', bootTint: [2.30, 1.80, 1.25, 1],
+      padLayer: 'accent_t', padTint: [1.35, 0.98, 0.52, 1],
+      kneeLayer: 'accent_t', kneeTint: [0.78, 0.62, 0.38, 1],
+      headGearLayer: 'accent_t', headGearTint: [0.82, 0.20, 0.13, 1],
+      headBandTint: [0.55, 0.13, 0.09, 1],
+      maskLayer: 'accent_t', maskTint: [0.63, 0.17, 0.11, 1],
+      goggleTint: [0.88, 0.80, 0.55, 1],
+      radioTint: [0.90, 0.80, 0.65, 1],
+      packLayer: 'accent_t', packTint: [0.65, 0.50, 0.30, 1]
+    },
+    CT: {
+      shirt: 'shirt_ct', shirtTint: [0.78, 0.88, 1.02, 1],
+      forearmLayer: 'shirt_ct', forearmTint: [0.78, 0.88, 1.02, 1],  // 长袖
+      pantsTint: [0.85, 0.96, 1.12, 1],            // 深蓝战术裤
+      vestLayer: 'accent_ct', vestTint: [0.40, 0.48, 0.60, 1],
+      plateTint: [0.52, 0.62, 0.76, 1],
+      beltLayer: 'gun_polymer', beltTint: [0.55, 0.60, 0.72, 1],
+      pouchLayer: 'gun_polymer', pouchTint: [1.50, 1.65, 1.85, 1],
+      gloveTint: [0.85, 0.90, 1.05, 1],
+      bootLayer: 'gun_polymer', bootTint: [1.45, 1.52, 1.72, 1],
+      padLayer: 'accent_ct', padTint: [0.78, 0.95, 1.20, 1],
+      kneeLayer: 'accent_ct', kneeTint: [0.36, 0.43, 0.54, 1],
+      headGearLayer: 'accent_ct', headGearTint: [0.38, 0.46, 0.62, 1],
+      headBandTint: [0.80, 0.96, 1.16, 1],
+      maskLayer: 'gun_polymer', maskTint: [0.40, 0.44, 0.52, 1],
+      goggleTint: [0.55, 0.80, 1.00, 1],
+      radioTint: [0.70, 0.75, 0.85, 1],
+      packLayer: 'gun_polymer', packTint: [1.40, 1.50, 1.70, 1]
+    }
+  };
+
   /* ---------------- 枪械识别度（打破「黑块块」） ----------------
    * 每把枪的枪身主色调 + 若干标志性部件，让枪一眼能认出来。
    *
@@ -577,42 +624,97 @@
   const GUN_KIT_NO_MAG = { ak47: 1 };
 
   /**
-   * 尸体：平躺在地上的一具身体。
+   * 尸体：仰面躺倒的一具身体（头朝前、脚朝后，脸朝天）。
    *
    * ⚠️ 以前是「拿活着的那套站姿模型 + 把四肢拧一下」当尸体，
    * 结果人死了还杵在原地、只是歪着，看起来像抽搐。
-   * 这里单独画一个躺平的低多边形身体（几个盒子，和整体风格一致）。
+   * 现在单独画一套躺平的盒子：躯干/背心/腰带/弹袋/对讲机 + 摊开的四肢，
+   * 头部装备（T 头巾 / CT 头盔）和护目镜也保留，远处一眼能认出队伍。
+   * 轮廓控制在沿前后约 ±0.7m、左右约 ±0.48m（与掉枪落点留出空间）。
    */
   Entity.prototype.drawCorpse = function (R) {
     const p = this.pos;
     const yaw = this.yaw;
+    const isCT = this.team === 'CT';
+    const look = isCT ? CHAR_LOOK.CT : CHAR_LOOK.T;
     const fx = Math.sin(yaw), fz = -Math.cos(yaw);    // 前
     const rx = Math.cos(yaw), rz = Math.sin(yaw);     // 右
-    const shirt = this.team === 'CT' ? 'shirt_ct' : 'shirt_t';
-    const tint = this.team === 'CT' ? [0.78, 0.86, 1.0, 1] : [1.0, 0.86, 0.72, 1];
     const m = M.mat4();
 
     // 刚倒下时有一个很快的"拍地"过渡（0.18 秒），不至于看起来像凭空躺下
     const k = Math.min(1, this.deadTime * 5.5);
     const drop = (1 - k) * 0.55;      // 还没落地的高度
 
-    const put = (forward, right, y, sx, sy, sz, layer, t) => {
+    // 每具尸体按 id 微调手臂/腿的展开角度，避免一地尸体像复制粘贴
+    const vary = ((this.id * 2654435761) >>> 0) % 100 / 100;
+    const armSpread = 0.06 + vary * 0.08;
+    const legSpread = 0.04 + vary * 0.08;
+
+    // 局部 x=右、y=上、z=后（所以 sz 是沿身体前后的长度）
+    const put = (forward, right, y, sx, sy, sz, layer, t, ryaw, pitch) => {
       const cx = p[0] + fx * forward + rx * right;
       const cz = p[2] + fz * forward + rz * right;
-      M.mat4compose(m, [cx, p[1] + y + drop, cz], yaw, 0, 0, sx, sy, sz);
+      M.mat4compose(m, [cx, p[1] + y + drop, cz], yaw + (ryaw || 0), pitch || 0, 0, sx, sy, sz);
       R.addInstance(m, layer, t);
     };
 
-    // 躯干（沿前后方向长）
-    put(0, 0, 0.17, 0.50, 0.24, 0.62, shirt, tint);
-    // 头（朝前）
-    put(0.40, 0, 0.15, 0.26, 0.26, 0.26, 'skin', [1, 1, 1, 1]);
-    // 双腿（朝后）
-    put(-0.44, 0.13, 0.11, 0.40, 0.19, 0.22, 'pants', tint);
-    put(-0.44, -0.13, 0.11, 0.40, 0.19, 0.22, 'pants', tint);
-    // 手臂（摊在身体两侧）
-    put(0.02, 0.31, 0.10, 0.34, 0.14, 0.14, shirt, tint);
-    put(0.02, -0.31, 0.10, 0.34, 0.14, 0.14, shirt, tint);
+    // ---- 躯干 / 骨盆 / 腰带 ----
+    put(0.04, 0, 0.11, 0.42, 0.22, 0.46, look.shirt, look.shirtTint);
+    put(-0.25, 0, 0.10, 0.34, 0.18, 0.18, 'pants', look.pantsTint);
+    put(-0.19, 0, 0.12, 0.365, 0.21, 0.055, look.beltLayer, look.beltTint);
+    put(-0.19, 0, 0.235, 0.07, 0.025, 0.045, 'steel', WHITE);
+
+    // ---- 防弹背心（仰面朝天，所以叠在躯干上方）+ 弹袋 + 对讲机 ----
+    put(0.045, 0, 0.25, 0.43, 0.10, 0.34, look.vestLayer, look.vestTint);
+    put(0.075, -0.105, 0.33, 0.085, 0.055, 0.13, look.pouchLayer, look.pouchTint);
+    put(0.075, 0, 0.33, 0.085, 0.055, 0.13, look.pouchLayer, look.pouchTint);
+    put(0.075, 0.105, 0.33, 0.085, 0.055, 0.13, look.pouchLayer, look.pouchTint);
+    put(0.04, -0.17, 0.33, 0.06, 0.05, 0.11, 'gun_polymer', look.radioTint);
+    put(0.155, -0.17, 0.345, 0.018, 0.025, 0.16, 'gun_metal', [0.8, 0.85, 0.9, 1]);
+
+    // ---- 肩甲（亮色队伍识别，放在肩头） ----
+    put(0.14, 0.235, 0.21, 0.15, 0.06, 0.21, look.padLayer, look.padTint);
+    put(0.14, -0.235, 0.21, 0.15, 0.06, 0.21, look.padLayer, look.padTint);
+
+    // ---- 颈 / 头（脸朝上） ----
+    put(0.26, 0, 0.12, 0.14, 0.13, 0.13, 'skin', WHITE);
+    put(0.42, 0, 0.13, 0.22, 0.22, 0.22, 'skin', WHITE, vary * 0.14 - 0.07);
+    // 头部装备（CT 头盔 / T 头巾）盖住后脑，脸从前方露出
+    put(0.34, 0, 0.15, 0.27, 0.22, 0.24, look.headGearLayer, look.headGearTint);
+    if (isCT) {
+      put(0.34, 0, 0.275, 0.17, 0.035, 0.20, look.headGearLayer, look.headBandTint);
+    } else {
+      put(0.44, 0, 0.265, 0.265, 0.035, 0.055, look.headGearLayer, look.headBandTint);
+      put(0.20, 0, 0.06, 0.11, 0.06, 0.18, look.headGearLayer, look.headGearTint, -0.35);
+    }
+    put(0.475, 0, 0.252, 0.205, 0.03, 0.05, 'glass', look.goggleTint);
+    put(0.505, 0, 0.205, 0.19, 0.065, 0.08, look.maskLayer, look.maskTint);
+
+    // ---- 手臂（左右略不对称地摊开，T 露小臂 / CT 长袖） ----
+    // 右臂
+    put(0.10, 0.31, 0.075, 0.26, 0.13, 0.14, look.shirt, look.shirtTint, -(0.10 + armSpread));
+    put(0.20, 0.375, 0.07, 0.12, 0.12, 0.26, look.forearmLayer, look.forearmTint, 0.18 + armSpread);
+    put(0.33, 0.365, 0.085, 0.10, 0.105, 0.11, 'gun_polymer', look.gloveTint, 0.18 + armSpread);
+    // 左臂
+    put(0.09, -0.31, 0.075, 0.26, 0.13, 0.14, look.shirt, look.shirtTint, 0.12 + armSpread);
+    put(0.21, -0.375, 0.07, 0.12, 0.12, 0.26, look.forearmLayer, look.forearmTint, -(0.18 + armSpread));
+    put(0.34, -0.365, 0.085, 0.10, 0.105, 0.11, 'gun_polymer', look.gloveTint, -(0.18 + armSpread));
+
+    // ---- 腰带侧包 / 腿挂包 ----
+    put(-0.17, -0.205, 0.10, 0.07, 0.10, 0.13, 'gun_polymer', look.pouchTint);
+    put(-0.37, 0.205, 0.12, 0.07, 0.10, 0.16, 'gun_polymer', look.pouchTint);
+
+    // ---- 双腿（微微外撇，膝盖/军靴齐全） ----
+    // 右腿
+    put(-0.37, 0.125, 0.095, 0.15, 0.17, 0.25, 'pants', look.pantsTint, 0.10 + legSpread);
+    put(-0.52, 0.15, 0.085, 0.13, 0.15, 0.22, 'pants', look.pantsTint, 0.10 + legSpread);
+    put(-0.62, 0.16, 0.085, 0.14, 0.14, 0.17, look.bootLayer, look.bootTint, 0.10 + legSpread);
+    put(-0.50, 0.14, 0.175, 0.14, 0.06, 0.12, look.kneeLayer, look.kneeTint, 0.10 + legSpread);
+    // 左腿
+    put(-0.37, -0.125, 0.095, 0.15, 0.17, 0.25, 'pants', look.pantsTint, -(0.08 + legSpread));
+    put(-0.52, -0.15, 0.085, 0.13, 0.15, 0.22, 'pants', look.pantsTint, -(0.08 + legSpread));
+    put(-0.62, -0.16, 0.085, 0.14, 0.14, 0.17, look.bootLayer, look.bootTint, -(0.08 + legSpread));
+    put(-0.50, -0.14, 0.175, 0.14, 0.06, 0.12, look.kneeLayer, look.kneeTint, -(0.08 + legSpread));
 
     // 地上的血迹（贴在身体下方，轻微一点，不要抢视线）
     if (R.addSprite) {
@@ -632,95 +734,293 @@
     const p = this.pos;
     const yaw = this.yaw;
     const crouch = this.crouching;
+    const isCT = this.team === 'CT';
+    const look = isCT ? CHAR_LOOK.CT : CHAR_LOOK.T;
     const m = M.mat4();
-    const tint = this.team === 'CT' ? [0.78, 0.86, 1.0, 1] : [1.0, 0.86, 0.72, 1];
+    const fx = Math.sin(yaw), fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = Math.sin(yaw);
+    const wx = (f, r) => p[0] + fx * f + rx * r;
+    const wz = (f, r) => p[2] + fz * f + rz * r;
 
-    const legH = crouch ? 0.42 : 0.86;
-    const bodyY = crouch ? 0.42 : 0.86;
-    const bodyH = crouch ? 0.52 : 0.60;
-    const headY = bodyY + bodyH;
-
-    // 这套模型现在只给活人用，倒塌位移恒为 0（保留变量是为了不改动下面一堆 put 的算式）
-    const deadFlat = 0;
-
-    const swing = Math.sin(this.walkCycle) * 0.32 * Math.min(1, this.speed() / 4.5) * (this.onGround ? 1 : 0);
-
-    const put = (px, py, pz, sx, sy, sz, layer, t, pitch, roll) => {
-      M.mat4compose(m, [px, py, pz], yaw, pitch || 0, roll || 0, sx, sy, sz);
+    // 局部坐标：f=前、r=右、y=高度（相对脚底）。盒子 x=横向、y=竖向、z=前后。
+    const put = (f, r, y, sx, sy, sz, layer, t, pitch, roll) => {
+      M.mat4compose(m, [wx(f, r), p[1] + y, wz(f, r)], yaw, pitch || 0, roll || 0, sx, sy, sz);
       R.addInstance(m, layer, t);
     };
 
-    // 腿
-    const legOff = 0.13;
-    const legSwing = swing;
-    put(p[0] + Math.cos(yaw) * legOff, p[1] + legH / 2 - deadFlat * legH * 0.85, p[2] + Math.sin(yaw) * legOff,
-      0.24, legH, 0.26, 'pants', tint, 0, deadFlat * 1.2 + legSwing);
-    put(p[0] - Math.cos(yaw) * legOff, p[1] + legH / 2 - deadFlat * legH * 0.85, p[2] - Math.sin(yaw) * legOff,
-      0.24, legH, 0.26, 'pants', tint, 0, deadFlat * 1.2 - legSwing);
+    // 通用盒段：把盒子长轴(y)对齐空间两点连线 —— 用来画有膝/肘角度的四肢。
+    const seg = (f1, r1, y1, f2, r2, y2, w, d, layer, t) => {
+      const df = f2 - f1, dr = r2 - r1, dy = y2 - y1;
+      const len = Math.hypot(df, dr, dy);
+      if (len < 1e-4) return;
+      const ly = dy / len;
+      const pitch = Math.acos(ly < -1 ? -1 : (ly > 1 ? 1 : ly));
+      const yawOff = Math.atan2(dr / len, -df / len);   // 局部 z=后，所以前向是 -z
+      const cf = (f1 + f2) * 0.5, cr = (r1 + r2) * 0.5, cy = (y1 + y2) * 0.5;
+      M.mat4compose(m, [wx(cf, cr), p[1] + cy, wz(cf, cr)], yaw + yawOff, pitch, 0, w, len + 0.014, d);
+      R.addInstance(m, layer, t);
+    };
 
-    // 躯干
-    put(p[0], p[1] + bodyY + bodyH / 2 - deadFlat * 0.3, p[2], 0.54, bodyH, 0.32,
-      this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, 0, deadFlat * 1.2);
-
-    // 头
-    put(p[0], p[1] + headY + 0.15 - deadFlat * 0.55, p[2], 0.28, 0.30, 0.28,
-      'skin', [1, 1, 1, 1], 0, deadFlat * 1.4);
-
-    // 手臂
-    const armY = bodyY + bodyH * 0.72;
-    const armPitch = this.alive ? -0.9 : 0;
-    put(p[0] + Math.cos(yaw) * 0.34, p[1] + armY - deadFlat * 0.3, p[2] + Math.sin(yaw) * 0.34,
-      0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch, deadFlat * 1.2);
-    put(p[0] - Math.cos(yaw) * 0.30, p[1] + armY - deadFlat * 0.3, p[2] - Math.sin(yaw) * 0.30,
-      0.16, 0.52, 0.18, this.team === 'CT' ? 'shirt_ct' : 'shirt_t', tint, armPitch + 0.25, deadFlat * 1.2);
-
-    // ---- 背后的 C4：携带炸弹的玩家第三人称能直接看出来 ----
-    if (this.alive && this.hasBomb) {
-      const ox = Math.sin(yaw), oz = -Math.cos(yaw);      // 前方
-      const bx = p[0] - ox * 0.21, bz = p[2] - oz * 0.21; // 背后
-      const by = p[1] + bodyY + bodyH * 0.55;
-      // 包体（橄榄绿，比衣服亮一档才看得出来）
-      put(bx, by, bz, 0.30, 0.17, 0.20, 'gun_polymer', [1.35, 1.24, 0.55, 1], 0, 0);
-      // 束带（原来是近黑的深灰，按需求改成深绿；红色指示灯保持不变）
-      put(bx, by + 0.11, bz, 0.33, 0.035, 0.23, 'pants', [0.10, 0.32, 0.16, 1], 0, 0);
-      // 红色指示灯（闪烁）
-      const on = (Math.floor(Date.now() / 500) % 2) === 0;
-      put(bx - ox * 0.11, by + 0.02, bz - oz * 0.11, 0.06, 0.06, 0.06,
-        'gun_metal', on ? [1.6, 0.16, 0.10, 1] : [0.55, 0.12, 0.09, 1], 0, 0);
+    /* ---- 姿态参数：站立/行走/腾空/蹲姿 ----
+     * 腿按「髋→膝→踝」两段算，膝盖在步子后半段弯得更多；站姿/蹲姿的脚底都贴地，
+     * 蹲姿再用躯干前倾把头顶压到 PHYS.crouchHeight，站姿头顶正好落在 PHYS.height。
+     */
+    const speed = this.speed();
+    const air = !this.onGround;
+    const moveK = this.onGround ? Math.min(1, speed / 4.6) : 0;
+    const phase = this.walkCycle;
+    const thighLen = 0.42, shinLen = 0.38, ankleBase = 0.12;
+    let thL, thR, shL, shR, hipY;
+    if (crouch) {
+      // 深蹲：大腿前抬、小腿后折，脚仍踩在 y=0
+      thL = 1.40; thR = 1.40; shL = -0.93; shR = -0.93;
+      hipY = ankleBase + Math.cos(thL) * thighLen + Math.cos(shL) * shinLen;
+    } else if (air) {
+      // 腾空：抬膝收腿，身体保持站立高度
+      const vy = this.vel[1] / (PHYS.jumpVel || 5.2);
+      const up = vy < -1 ? -1 : (vy > 1 ? 1 : vy);
+      thL = 0.72 + 0.18 * up; shL = thL - 1.02;
+      thR = 0.34 + 0.10 * up; shR = thR - 0.52;
+      hipY = 0.92;
+    } else {
+      const amp = 0.52 * moveK;
+      thL = Math.sin(phase) * amp;
+      thR = -thL;
+      const nL = amp > 1e-4 ? Math.max(0, -thL / amp) : 0;
+      const nR = amp > 1e-4 ? Math.max(0, -thR / amp) : 0;
+      shL = -0.05 * moveK - 0.62 * nL * moveK;
+      shR = -0.05 * moveK - 0.62 * nR * moveK;
+      hipY = ankleBase + Math.max(
+        Math.cos(thL) * thighLen + Math.cos(shL) * shinLen,
+        Math.cos(thR) * thighLen + Math.cos(shR) * shinLen);
+    }
+    let lean = 0;   // 躯干前倾角（蹲姿时压头）
+    if (crouch) {
+      const c = Math.max(-1, Math.min(1, (PHYS.crouchHeight - 0.18 - hipY) / 0.70));
+      lean = Math.acos(c);
     }
 
-    // 手中的武器：以"当前槽位里实际装着什么"为准
-    if (this.alive) {
-      const stHand = this.weaponState();
-      const w = stHand ? this.weapon() : null;
-      if (w && w.cls === 'bomb') {
-        // 手持 C4（安放时被其他玩家看到）
-        const fx = Math.sin(yaw), fz = -Math.cos(yaw);
-        const rx = Math.cos(yaw), rz = Math.sin(yaw);
-        const gx = p[0] + fx * 0.34 + rx * 0.10;
-        const gy = p[1] + (crouch ? 0.72 : 1.06);
-        const gz = p[2] + fz * 0.34 + rz * 0.10;
-        put(gx, gy, gz, 0.26, 0.14, 0.20, 'gun_polymer', [0.86, 0.78, 0.30, 1], 0, 0);
-      } else if (w && w.cls !== 'grenade') {
-        const fx = Math.sin(yaw), fz = -Math.cos(yaw);
-        const rx = Math.cos(yaw), rz = Math.sin(yaw);
-        const gx = p[0] + fx * 0.42 + rx * 0.16;
-        const gy = p[1] + armY - 0.02;
-        const gz = p[2] + fz * 0.42 + rz * 0.16;
-        if (w.cls === 'melee') {
-          // 匕首：细长刀身
-          put(gx, gy, gz, 0.006, 0.022, 0.32, 'steel', [1, 1, 1, 1], 0, 0);
-          put(gx - 0.03, gy - 0.01, gz + 0.17, 0.030, 0.034, 0.09, 'gun_polymer', [0.2, 0.2, 0.22, 1], 0, 0);
-        } else {
-          // 与第一人称共用同一套积木（gunBlocks）：
-          // Bot 手里的枪和玩家自己看到的完全一致 —— 以前这里是一份手写的简化版，
-          // 既没有型号识别件（AK 木护木、AWP 长枪管…），尺寸也和第一人称对不上。
-          const base = M.mat4();
-          M.mat4compose(base, [gx, gy, gz], yaw, 0, 0, 1, 1, 1);
-          emitBlocks(gunBlocks(w, w.mods || {}), base, 1,
-            (mm, layer, t) => R.addInstance(mm, layer, t));
-        }
+    /* ---- 躯干坐标架：脊柱方向 (upF,upY)、胸腹正面方向 (frF,frY) ---- */
+    const torsoF = Math.sin(lean) * 0.33;
+    const torsoY = hipY + Math.cos(lean) * 0.33;
+    const upF = Math.sin(lean), upY = Math.cos(lean);
+    const frF = Math.cos(lean), frY = -Math.sin(lean);
+    const atF = (uo, fo) => torsoF + upF * uo + frF * fo;
+    const atY = (uo, fo) => torsoY + upY * uo + frY * fo;
+
+    const headF = Math.sin(lean) * 0.70;
+    const headY = hipY + Math.cos(lean) * 0.70;
+
+    /* ---- 手里的武器与双手目标点（先算手，再让手臂/枪对齐） ---- */
+    const stHand = this.weaponState();
+    const w = stHand ? this.weapon() : null;
+    let kind = 'none';
+    if (w) {
+      if (w.cls === 'melee') kind = 'melee';
+      else if (w.cls === 'bomb') kind = 'bomb';
+      else if (w.cls === 'grenade') kind = 'grenade';
+      else kind = 'gun';
+    }
+    const shape = (w && WEAPON_SHAPE[w.shape]) ? WEAPON_SHAPE[w.shape] : WEAPON_SHAPE.rifle;
+    const isPistol = !!w && w.cls === 'pistol';
+
+    let hrF = 0.03, hrR = 0.27, hrY = torsoY - 0.30;
+    let hlF = 0.03, hlR = -0.27, hlY = torsoY - 0.30;
+    let sFwdR = 0, sFwdL = 0;
+    let gunF = 0, gunR = 0.12, gunY = torsoY + 0.03;
+    let c4F = 0, c4R = 0.05, c4Y = torsoY - 0.10;
+
+    if (kind === 'gun') {
+      const halfL = shape.l * 0.5, halfH = shape.h * 0.5;
+      gunF = torsoF + (isPistol ? 0.32 : 0.40) * Math.cos(lean);
+      gunR = isPistol ? 0.07 : 0.12;
+      gunY = torsoY + (isPistol ? 0.05 : 0.03);
+      if (isPistol) {
+        // 双手并拢握枪
+        hrF = gunF - 0.06; hrR = gunR + 0.005; hrY = gunY - halfH * 0.5 - 0.10;
+        hlF = gunF - 0.075; hlR = gunR - 0.055; hlY = gunY - halfH * 0.5 - 0.125;
+        sFwdR = 0.02; sFwdL = 0.02;
+      } else {
+        // 右手握把、左手托护木/机匣
+        hrF = gunF - halfL * 0.55; hrR = gunR - 0.01; hrY = gunY - halfH * 0.5 - 0.11;
+        hlF = gunF + 0.07; hlR = gunR - 0.045; hlY = gunY - halfH * 0.5 - 0.07;
+        sFwdR = 0.02; sFwdL = 0.04;
       }
+    } else if (kind === 'melee') {
+      hrF = torsoF + 0.34 * Math.cos(lean); hrR = 0.20; hrY = torsoY - 0.10;
+      hlF = torsoF + 0.20 * Math.cos(lean); hlR = -0.16; hlY = torsoY - 0.20;
+    } else if (kind === 'bomb') {
+      c4F = torsoF + 0.33 * Math.cos(lean);
+      c4Y = torsoY - 0.10;
+      hrF = c4F; hrR = c4R + 0.165; hrY = c4Y - 0.02;
+      hlF = c4F; hlR = c4R - 0.165; hlY = c4Y - 0.02;
+    } else if (kind === 'grenade') {
+      hrF = torsoF + 0.28 * Math.cos(lean); hrR = 0.21; hrY = torsoY - 0.04;
+      sFwdR = 0.02;
+    }
+
+    /* ---- 双腿：大腿 / 小腿 / 护膝 / 军靴 ---- */
+    const drawLeg = (side, th, sh) => {
+      const hipR = side * 0.115;
+      const kneeF = Math.sin(th) * thighLen;
+      const kneeY = hipY - Math.cos(th) * thighLen;
+      const kneeR = hipR + side * 0.012;
+      const ankleF = kneeF + Math.sin(sh) * shinLen;
+      const ankleY = kneeY - Math.cos(sh) * shinLen;
+      const ankleR = kneeR + side * 0.004;
+      seg(0, hipR, hipY, kneeF, kneeR, kneeY, 0.175, 0.20, 'pants', look.pantsTint);
+      seg(kneeF, kneeR, kneeY, ankleF, ankleR, ankleY, 0.145, 0.17, 'pants', look.pantsTint);
+      // 护膝贴着膝盖前侧（随大腿角度一起转）
+      put(kneeF + Math.cos(th) * 0.065, kneeR + side * 0.012, kneeY + Math.sin(th) * 0.065,
+        0.14, 0.12, 0.08, look.kneeLayer, look.kneeTint, -th);
+      // 军靴（鞋尖朝前，鞋底踩在 y=0）
+      put(ankleF + 0.05, ankleR, ankleY - 0.06, 0.145, 0.12, 0.27, look.bootLayer, look.bootTint, 0);
+    };
+    drawLeg(1, thR, shR);
+    drawLeg(-1, thL, shL);
+
+    // 右腿外侧腿挂包（随大腿角度）
+    {
+      const kneeF = Math.sin(thR) * thighLen, kneeY = hipY - Math.cos(thR) * thighLen;
+      put(kneeF * 0.5, 0.115 + 0.115, (hipY + kneeY) * 0.5, 0.06, 0.16, 0.12,
+        look.pouchLayer, look.pouchTint, -thR);
+    }
+
+    /* ---- 骨盆 / 腰带 / 胯包 ---- */
+    put(0, 0, hipY + 0.025, 0.36, 0.17, 0.23, 'pants', look.pantsTint);
+    put(0, 0, hipY + 0.075, 0.40, 0.055, 0.27, look.beltLayer, look.beltTint);
+    put(0.14, 0, hipY + 0.075, 0.065, 0.045, 0.025, 'steel', WHITE);
+    put(-0.02, -0.225, hipY + 0.01, 0.075, 0.16, 0.13, look.pouchLayer, look.pouchTint);
+
+    /* ---- 躯干 / 携板背心 / 胸前弹袋 / 对讲机 / 肩甲 ---- */
+    put(torsoF, 0, torsoY, 0.42, 0.44, 0.24, look.shirt, look.shirtTint, -lean);
+    put(torsoF, 0, torsoY, 0.46, 0.37, 0.285, look.vestLayer, look.vestTint, -lean);
+    // 胸前插板
+    put(atF(0.02, 0.175), 0, atY(0.02, 0.175), 0.30, 0.24, 0.04,
+      look.vestLayer, look.plateTint, -lean);
+    // 三个弹袋
+    for (let i = -1; i <= 1; i++) {
+      put(atF(-0.055, 0.198), i * 0.105, atY(-0.055, 0.198), 0.085, 0.125, 0.06,
+        look.pouchLayer, look.pouchTint, -lean);
+    }
+    // 左胸对讲机 + 天线
+    put(atF(0.055, 0.19), -0.17, atY(0.055, 0.19), 0.06, 0.13, 0.045,
+      'gun_polymer', look.radioTint, -lean);
+    put(atF(0.19, 0.19), -0.17, atY(0.19, 0.19), 0.018, 0.20, 0.018,
+      'gun_metal', [0.8, 0.85, 0.9, 1], -lean);
+    // 亮色肩甲：远处认队伍主要靠这个 + 头部装备
+    put(atF(0.14, 0), 0.24, atY(0.14, 0), 0.145, 0.125, 0.235,
+      look.padLayer, look.padTint, -lean);
+    put(atF(0.14, 0), -0.24, atY(0.14, 0), 0.145, 0.125, 0.235,
+      look.padLayer, look.padTint, -lean);
+    // 衣领
+    put(atF(0.21, 0), 0, atY(0.21, 0), 0.26, 0.06, 0.21, look.shirt, look.shirtTint, -lean);
+
+    /* ---- 背部：C4 或背包 ---- */
+    if (this.hasBomb) {
+      // 包体（橄榄绿，比衣服亮一档才看得出来）
+      put(atF(-0.06, -0.21), 0, atY(-0.06, -0.21), 0.30, 0.17, 0.20,
+        'gun_polymer', [1.35, 1.24, 0.55, 1], -lean);
+      // 束带（深绿；安全检查脚本按这个数值断言，别改色）
+      put(atF(0.05, -0.21), 0, atY(0.05, -0.21), 0.33, 0.035, 0.23,
+        'pants', [0.10, 0.32, 0.16, 1], -lean);
+      // 红色指示灯（闪烁）
+      const on = (Math.floor(Date.now() / 500) % 2) === 0;
+      put(atF(-0.04, -0.32), 0, atY(-0.04, -0.32), 0.06, 0.06, 0.06,
+        'gun_metal', on ? [1.6, 0.16, 0.10, 1] : [0.55, 0.12, 0.09, 1], 0, 0);
+    } else {
+      put(atF(-0.01, -0.19), 0, atY(-0.01, -0.19), 0.28, 0.27, 0.13,
+        look.packLayer, look.packTint, -lean);
+      put(atF(0.13, -0.19), 0, atY(0.13, -0.19), 0.30, 0.075, 0.15,
+        look.vestLayer, look.vestTint, -lean);
+    }
+
+    /* ---- 颈 / 头 / 护目镜 / 面罩 / 头巾或头盔 ---- */
+    put(atF(0.26, 0), 0, atY(0.26, 0), 0.14, 0.12, 0.15, 'skin', WHITE);
+    put(headF, 0, headY, 0.23, 0.22, 0.24, 'skin', WHITE);
+    // 护目镜带（绕头一圈）+ 镜片
+    put(headF, 0, headY + 0.025, 0.24, 0.03, 0.252, 'gun_polymer', [0.8, 0.8, 0.86, 1]);
+    put(headF + 0.115, 0, headY + 0.025, 0.215, 0.07, 0.06, 'glass', look.goggleTint);
+    // 下脸面罩（T 红围巾 / CT 深色巴拉克拉法）
+    put(headF + 0.10, 0, headY - 0.065, 0.21, 0.085, 0.09, look.maskLayer, look.maskTint);
+    if (isCT) {
+      // 战术头盔：顶部正好到 y=1.80（蹲姿 1.25），带帽檐、护耳和一条亮蓝识别带
+      put(headF, 0, headY + 0.105, 0.275, 0.15, 0.29, look.headGearLayer, look.headGearTint);
+      put(headF, 0, headY + 0.07, 0.282, 0.035, 0.297, look.headGearLayer, look.headBandTint);
+      put(headF + 0.145, 0, headY + 0.05, 0.25, 0.04, 0.10, 'gun_polymer', [0.55, 0.60, 0.68, 1], -0.08);
+      put(headF, 0.145, headY - 0.005, 0.04, 0.13, 0.14, 'gun_polymer', [0.8, 0.86, 0.96, 1]);
+      put(headF, -0.145, headY - 0.005, 0.04, 0.13, 0.14, 'gun_polymer', [0.8, 0.86, 0.96, 1]);
+    } else {
+      // 头巾/围巾：包住头顶 + 前额束带 + 垂在脑后的头巾尾
+      put(headF, 0, headY + 0.105, 0.26, 0.15, 0.27, look.headGearLayer, look.headGearTint);
+      put(headF + 0.02, 0, headY + 0.06, 0.268, 0.045, 0.278, look.headGearLayer, look.headBandTint);
+      put(headF - 0.145, 0.02, headY - 0.07, 0.10, 0.22, 0.055,
+        look.headGearLayer, look.headGearTint, 0.2);
+    }
+
+    /* ---- 双臂：两段 IK（固定上臂/前臂长度），肘部自然下垂外张 ---- */
+    const elbowTmp = [0, 0, 0];
+    const UPPER_ARM = 0.28, FOREARM = 0.30;
+    const solveElbow = (sf, sr, sy, hf, hr, hy, side, out) => {
+      const df = hf - sf, dr = hr - sr, dy = hy - sy;
+      const dist = Math.hypot(df, dr, dy) || 1e-4;
+      const uf = df / dist, ur = dr / dist, uy = dy / dist;
+      let a, h;
+      if (dist >= UPPER_ARM + FOREARM) {
+        // 手够得太远：手臂伸直（前臂只做很小的拉伸）
+        a = dist * UPPER_ARM / (UPPER_ARM + FOREARM);
+        h = 0;
+      } else {
+        a = (UPPER_ARM * UPPER_ARM - FOREARM * FOREARM + dist * dist) / (2 * dist);
+        h = Math.sqrt(Math.max(0, UPPER_ARM * UPPER_ARM - a * a));
+      }
+      // 肘部偏好：向下 + 向外
+      let px = 0, pr = side * 0.35, py = -1;
+      const dot = px * uf + pr * ur + py * uy;
+      px -= uf * dot; pr -= ur * dot; py -= uy * dot;
+      const pl = Math.hypot(px, pr, py) || 1;
+      out[0] = sf + uf * a + (px / pl) * h;
+      out[1] = sr + ur * a + (pr / pl) * h;
+      out[2] = sy + uy * a + (py / pl) * h;
+    };
+    const drawArm = (side, sf, sr, sy, hf, hr, hy) => {
+      solveElbow(sf, sr, sy, hf, hr, hy, side, elbowTmp);
+      const ef = elbowTmp[0], er = elbowTmp[1], ey = elbowTmp[2];
+      // 上臂袖子
+      seg(sf, sr, sy, ef, er, ey, 0.125, 0.15, look.shirt, look.shirtTint);
+      // 护肘
+      put(ef, er, ey, 0.115, 0.125, 0.135, look.kneeLayer, look.kneeTint);
+      // 前臂：T 卷袖露皮肤，CT 长袖
+      seg(ef, er, ey, hf, hr, hy, 0.105, 0.13, look.forearmLayer, look.forearmTint);
+      // 战术手套
+      put(hf, hr, hy, 0.09, 0.105, 0.10, 'gun_polymer', look.gloveTint);
+    };
+    const shF = Math.sin(lean) * 0.47;
+    const shY = hipY + Math.cos(lean) * 0.47;
+    drawArm(1, shF + sFwdR, 0.24, shY, hrF, hrR, hrY);
+    drawArm(-1, shF + sFwdL, -0.24, shY, hlF, hlR, hlY);
+
+    /* ---- 手持武器：与第一人称共用同一套积木（gunBlocks） ---- */
+    if (kind === 'gun') {
+      const base = M.mat4();
+      M.mat4compose(base, [wx(gunF, gunR), p[1] + gunY, wz(gunF, gunR)], yaw, 0, 0, 1, 1, 1);
+      emitBlocks(gunBlocks(w, w.mods || {}), base, 1,
+        (mm, layer, t) => R.addInstance(mm, layer, t));
+    } else if (kind === 'melee') {
+      // 匕首：刀尖略朝上前方，跟着右手走
+      const kp = 0.28, kdx = Math.cos(kp), kdy = Math.sin(kp);
+      put(hrF + kdx * 0.01, hrR, hrY + kdy * 0.01, 0.028, 0.045, 0.13,
+        'gun_polymer', [0.2, 0.2, 0.22, 1], kp);
+      put(hrF + kdx * 0.075, hrR, hrY + kdy * 0.075, 0.07, 0.022, 0.03,
+        'gun_metal', [0.7, 0.72, 0.76, 1], kp);
+      put(hrF + kdx * 0.20, hrR, hrY + kdy * 0.20, 0.014, 0.042, 0.30,
+        'steel', [1, 1, 1, 1], kp);
+    } else if (kind === 'bomb') {
+      // 手持 C4（安放时被其他玩家看到）
+      put(c4F, c4R, c4Y, 0.26, 0.14, 0.20, 'gun_polymer', [0.86, 0.78, 0.30, 1]);
+    } else if (kind === 'grenade') {
+      put(hrF + 0.04, hrR, hrY + 0.06, 0.085, 0.115, 0.085,
+        'gun_polymer', [0.5, 0.6, 0.45, 1]);
     }
   };
 
@@ -1135,6 +1435,48 @@
     M.mat4mul(baseFp, parent, baseLocal);
     emitBlocks(gunBlocks(w, w.mods || {}, { magDrop: magDrop }), baseFp, VM_SCALE,
       (mm, layer, tint) => R.addInstance(mm, layer, tint, { view: true }));
+
+    // ---- 第一人称手臂/手套（仅枪械）----
+    // 关键：手臂盒子建在「未套动画位姿」的相机空间里（baseLocal 只含枪的基准位），
+    // 再走 put（内部左乘 parent），这样枪身晃动/后坐力时手臂会跟着枪一起动。
+    // 手套压在手枪握把/护木下方，位于屏幕中线以下，不挡准星也不挡枪身主体。
+    {
+      const isPistol = w.cls === 'pistol';
+      const halfL = shape.l * 0.5, halfH = shape.h * 0.5;
+      const look = this.team === 'CT' ? CHAR_LOOK.CT : CHAR_LOOK.T;
+      const toLocal = (out, lx, ly, lz) =>
+        M.mat4transformPoint(out, baseLocal, [lx * VM_SCALE, ly * VM_SCALE, lz * VM_SCALE]);
+      const hR = [0, 0, 0], hL = [0, 0, 0];
+      if (isPistol) {
+        toLocal(hR, -0.02, -halfH - 0.10, halfL * 0.55);
+        toLocal(hL, -0.055, -halfH - 0.13, halfL * 0.44);
+      } else {
+        toLocal(hR, -0.02, -halfH - 0.11, halfL * 0.56);
+        toLocal(hL, -0.02, -halfH - 0.07, -Math.min(0.14, halfL * 0.4));
+      }
+      // 肘部在手腕的右/左下后方（更靠近相机）
+      const eR = [hR[0] + 0.20, hR[1] - 0.20, hR[2] + 0.34];
+      const eL = [hL[0] - 0.14, hL[1] - 0.22, hL[2] + 0.30];
+      const armM = M.mat4();
+      const fpSeg = (a, b, w2, d2, layer, tint) => {
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+        const len = Math.hypot(dx, dy, dz);
+        if (len < 1e-4) return;
+        const cy = dy / len;
+        const pitch = Math.acos(cy < -1 ? -1 : (cy > 1 ? 1 : cy));
+        const yaw2 = Math.atan2(dx, dz);   // 局部 y 轴 → (dx,dy,dz)
+        M.mat4compose(armM, [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5],
+          yaw2, pitch, 0, w2, len, d2);
+        put(armM, layer, tint);
+      };
+      // 小臂（T 卷袖露皮肤 / CT 长袖）+ 战术手套
+      fpSeg(eR, hR, 0.10, 0.115, look.forearmLayer, look.forearmTint);
+      fpSeg(eL, hL, 0.095, 0.11, look.forearmLayer, look.forearmTint);
+      M.mat4compose(armM, hR, 0.05, -0.02, 0, 0.078, 0.085, 0.10);
+      put(armM, 'gun_polymer', look.gloveTint);
+      M.mat4compose(armM, hL, 0.05, -0.02, 0, 0.075, 0.082, 0.095);
+      put(armM, 'gun_polymer', look.gloveTint);
+    }
 
     // 枪口位置（视图空间，已套用动画位姿）——供枪口火焰对齐
     M.mat4transformPoint(this.vmMuzzle, baseFp,
