@@ -87,6 +87,72 @@
 
   /** C4 是否「掉在地上可拾取」：安放后 / 有人携带 / 已爆炸一律不算。
    *  兼容诊断脚本里的简化 match 桩（没有 isDroppedBomb 方法）。 */
+  /* ============================================================
+     v2.0 团队大脑（Team Brain）
+     - 只聚合「公开事件」与队友真实目击（teamIntel.reports 的 enemy/gunfire/death）
+     - 不保存、不查询敌人实时坐标；所有数值都可从事件快照重建
+     - 所有时间/进度都由确定性哈希或事件时间戳驱动，不额外消耗 Math.random
+     ============================================================ */
+  const ROLE_FIGHT = {
+    breach: { react: 0.90, burst: 1.0, err: 1.05 },
+    support: { react: 1.06, burst: 1.0, err: 0.94 },
+    sniper: { react: 1.22, burst: 0.72, err: 0.88 }
+  };
+  function hash01(a, b) {
+    const v = Math.sin((a | 0) * 12.9898 + (b | 0) * 78.233 + 4.1414) * 43758.5453;
+    return v - Math.floor(v);
+  }
+  function teamBrain(m, team) {
+    if (!m) return { round: -1, liveAt: -1, executeAt: 0, contactT: -99, contactPos: null,
+      alive: 0, tradeAt: -99, nextNadeAt: -99, _at: -99 };
+    let tb = m._teamBrain;
+    if (!tb) tb = m._teamBrain = {};
+    let b = tb[team];
+    if (!b) b = tb[team] = { round: -1, liveAt: -1, executeAt: 0, contactT: -99,
+      contactPos: null, alive: 0, tradeAt: -99, nextNadeAt: -99, _at: -99 };
+    if (b.round !== m.round) {
+      b.round = m.round; b.liveAt = -1; b.executeAt = 0; b.contactT = -99;
+      b.contactPos = null; b.alive = 0; b.tradeAt = -99; b.nextNadeAt = -99; b._at = -99;
+    }
+    return b;
+  }
+  function syncTeamBrain(b, m, team, now) {
+    if (now - b._at < 0.2) return b;
+    b._at = now;
+    const list = (m.teams && m.teams[team]) || [];
+    let alive = 0;
+    for (let i = 0; i < list.length; i++) if (list[i].alive) alive++;
+    // 队友阵亡是公开事件（击杀播报）→ 触发「补枪/换位」窗口
+    if (b.alive > 0 && alive < b.alive) b.tradeAt = now;
+    b.alive = alive;
+    if (m.phase === 'live' && b.liveAt < 0) b.liveAt = now;
+    if (!b.executeAt && b.liveAt >= 0) {
+      b.executeAt = b.liveAt + 9 + hash01(m.round || 0, team === 'T' ? 11 : 23) * 6;
+    }
+    if (m.teamIntel) {
+      const it = m.teamIntel(team);
+      const reps = it && it.reports;
+      if (reps) {
+        let ct = -99, cp = null;
+        for (let i = reps.length - 1; i >= 0; i--) {
+          const r = reps[i];
+          if (r.kind !== 'enemy' || r.src === team) continue;
+          if (r.t <= b.liveAt || r.t <= ct) continue;
+          ct = r.t; cp = [r.pos[0], r.pos[1] || 0, r.pos[2]];
+        }
+        if (cp) {
+          b.contactT = ct; b.contactPos = cp;
+          // 有接触 → 提前执行（最早在回合开始 2.5 秒后），不靠全知
+          if (ct >= b.liveAt) {
+            const early = Math.max(b.liveAt + 2.5, ct + 1.6);
+            if (b.executeAt && early < b.executeAt) b.executeAt = early;
+          }
+        }
+      }
+    }
+    return b;
+  }
+
   function bombDropped(m) {
     if (!m || !m.bomb) return false;
     if (m.isDroppedBomb) return m.isDroppedBomb();
@@ -183,6 +249,14 @@
     this.scanGlance = 0;         // 守点「回头查身后」剩余时长
     this.scanGlanceDir = 0;      // 回头方向（±2.6 rad）
     this.scanGlanceCd = 4;       // 下次回头查身后的倒计时（确定性）
+    // ---- v2.0 情报融合（多来源 + 置信度随时间衰减）----
+    this.contacts = [];          // {kind:'sight'|'sound'|'step'|'gunfire'|'hurt', pos, t, conf, ttl}
+    this.lastKnownTime = -99;    // 最后确认目击目标的时刻
+    this.lastKnownConf = 0;      // 该记忆当前置信度（用于决策，不读目标实时位置）
+    this.hurtAt = null;          // 最近受击时刻（只作事件，不携带攻击者坐标）
+    this.hurtAimPos = null;      // 受击后结合合法线索推断的威胁方位（可能为 null）
+    this.hurtAimUntil = -99;
+    this.reloadTimer = 0;        // 脱战换弹检查节流
   }
 
   BotController.prototype.setDifficulty = function () { /* 已取消难度分级：统一难度，此方法保留为空实现供旧代码兼容 */ };
@@ -193,7 +267,66 @@
     const kick = Math.min(1.0, 0.25 + (dmg || 10) / 60);
     this.flinch = Math.max(this.flinch, kick);
     // 记录受击时刻：navigate 用它做「被打中后短暂下蹲缩头」的反应（flinch 衰减太快不适合当计时器）
-    this.lastHurtAt = this.match ? this.match.time : 0;
+    const m = this.match;
+    const now = m ? m.time : 0;
+    this.lastHurtAt = now;
+    this.hurtAt = now;
+    // 受击方向不是服务器给的坐标：只结合「当时已经合法掌握」的枪声/脚步/队友目击报告
+    // 来推断威胁大致方位（绝不读攻击者的实时坐标）。没有线索就不瞎指方向。
+    let p = null;
+    if (this.lastSoundPos && m && now - this.lastSoundTime < 2.5) p = this.lastSoundPos;
+    if (!p && this.lastStepPos && m && now - this.lastStepTime < 1.5) p = this.lastStepPos;
+    if (!p && m && m.teamIntel) {
+      const reps = m.teamIntel(this.e.team).reports;
+      if (reps) for (let i = reps.length - 1; i >= 0; i--) {
+        const r = reps[i];
+        if (r.kind !== 'enemy' && r.kind !== 'gunfire') continue;
+        if (now - r.t > 2.5 || now - r.t < 0) continue;
+        if (M.v3dist(this.e.pos, r.pos) > 40) continue;
+        p = r.pos; break;
+      }
+    }
+    if (p) {
+      this.hurtAimPos = [p[0], p[1] || 0, p[2]];
+      this.hurtAimUntil = now + 2.4;
+      this.remember('hurt', p, 0.6, 4);
+    }
+  };
+
+  /** 写入一条带置信度/时效的情报。同源近邻合并，避免长期堆积。 */
+  BotController.prototype.remember = function (kind, pos, conf, ttl) {
+    if (!pos || !isFinite(pos[0]) || !isFinite(pos[2])) return;
+    const now = this.match ? this.match.time : 0;
+    const c = { kind: kind, pos: [pos[0], pos[1] || 0, pos[2]], t: now,
+      conf: conf, ttl: ttl || 6 };
+    const list = this.contacts;
+    for (let i = 0; i < list.length; i++) {
+      const o = list[i];
+      if (o.kind === kind &&
+          Math.hypot(o.pos[0] - c.pos[0], o.pos[2] - c.pos[2]) < 3) { list[i] = c; return; }
+    }
+    list.push(c);
+    if (list.length > 8) list.shift();
+  };
+  BotController.prototype.decayContacts = function () {
+    const now = this.match ? this.match.time : 0;
+    const list = this.contacts;
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (now - list[i].t >= list[i].ttl) list.splice(i, 1);
+    }
+  };
+  /** 当前置信度最高的情报（按 conf × (1 - age/ttl) 衰减） */
+  BotController.prototype.bestContact = function (kind) {
+    const now = this.match ? this.match.time : 0;
+    let best = null, bs = 0;
+    for (let i = 0; i < this.contacts.length; i++) {
+      const c = this.contacts[i];
+      if (kind && c.kind !== kind) continue;
+      const age = now - c.t;
+      const v = c.conf * (1 - age / c.ttl);
+      if (v > bs) { bs = v; best = c; }
+    }
+    return best;
   };
 
   /* ---------------- 角色访问器 ---------------- */
@@ -289,6 +422,21 @@
       //    安放进度被反复打断 —— 表现为「Bot 到了包点却永远不下包」。
       if (this.state !== 'planting') e.selectBestWeapon();
     }
+    this.fireHold = Math.max(0, (this.fireHold || 0) - dt);
+    // v2.0：脱战且弹匣见底 → 提前换弹（不等到打空被反杀）；交火/下包/拆包时不换
+    this.reloadTimer -= dt;
+    if (this.reloadTimer <= 0) {
+      this.reloadTimer = 0.8;
+      const st = e.weaponState ? e.weaponState() : null;
+      const wd = e.weaponDef && st ? e.weaponDef(st) : null;
+      if (st && wd && wd.cls !== 'melee' && wd.mag > 0 && st.ammo > 0 && st.reserve > 0 &&
+          st.ammo <= Math.max(1, Math.floor(wd.mag * 0.25)) && e.reloading <= 0 &&
+          !(this.target && this.targetVisible) &&
+          m && m.time - (e.lastFireVisual || -99) > 1.2 &&
+          this.state !== 'planting' && this.state !== 'defuse') {
+        e.reload();
+      }
+    }
     this.perceive(dt, ctx);
     this.decide(dt, ctx);
     this.tryGrenade(dt, ctx);   // 投掷物决策（不动 slot，不打断开火）
@@ -301,6 +449,7 @@
     const e = this.e;
     const eye = e.eyePos();
     const m = this.match;
+    this.decayContacts();
 
     // 被闪光致盲：立刻失去视觉目标（仍能听到枪声/脚步），也不能再锁定新目标
     const blinded = e.flash > 0;
@@ -319,6 +468,9 @@
         kind: 'enemy', pos: [this.target.pos[0], this.target.pos[1] || 0, this.target.pos[2]],
         t: m.time, src: this.target.team
       });
+      this.lastKnownTime = m.time;
+      this.lastKnownConf = 1;
+      this.remember('sight', this.target.pos, 1, 6);
     }
 
     // 目标可见性每帧刷新（只对当前目标做一次射线）
@@ -333,7 +485,11 @@
         this.aimTime = 0; this.memAge = 0; this.visStreak = 0;
         this.aimOffTargetYaw = 0; this.aimOffTargetPitch = 0;
       } else if (COL.visible(eye, this.target.eyePos())) {
-        if (!this.targetVisible) { this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6); this.aimTime = 0; this.aimPartBiasTimer = 0; }
+        if (!this.targetVisible) {
+          const rfx = ROLE_FIGHT[this.roleNow()] || ROLE_FIGHT.support;
+          this.reactTimer = this.cfg.react * rfx.react * (0.7 + Math.random() * 0.6);
+          this.aimTime = 0; this.aimPartBiasTimer = 0;
+        }
         this.targetVisible = true;
         this.lostTime = 0;
         this.memAge = 0;
@@ -344,6 +500,9 @@
         // 不会继续「透视」般精确跟着墙后的目标实时移动
         if (this.targetVisible) {
           this.lastKnownPos = [this.target.pos[0], this.target.pos[1], this.target.pos[2]];
+          this.lastKnownTime = m.time;
+          this.lastKnownConf = 1;
+          this.remember('sight', this.target.pos, 0.95, 6);
         }
         this.lostTime += dt;
         this.memAge += dt;
@@ -375,6 +534,7 @@
     if (sound) {
       this.lastSoundPos = [sound.pos[0], sound.pos[1], sound.pos[2]];
       this.lastSoundTime = m.time;
+      this.remember('sound', sound.pos, 0.75, 5);
     }
     // 脚步声感知：跑动 = 响、静步 = 轻、蹲行 = 无声（与 CS 的听觉规则一致，穿墙可闻）。
     // 和枪声一样是「事件快照」级别的线索：只给大概方向 + 误差，绝不精确锁定。
@@ -402,6 +562,7 @@
       const jz = Math.sin(sid * 39.425 + b * 39.425) * 2;
       this.lastStepPos = [step.pos[0] + jx, step.pos[1] || 0, step.pos[2] + jz];
       this.lastStepTime = m.time;
+      this.remember('step', this.lastStepPos, 0.5, 3);
     }
     // 队内共享：队友听到 / 打出的枪声也会传到我这里。
     // 这是「事件快照」而不是敌人坐标，所以不算透视；连发越密的交火越吸引人。
@@ -411,6 +572,7 @@
         this.lastSoundPos = gf.pos.slice();
         this.lastSoundTime = gf.t;
         this.lastSoundScore = gf.score;
+        this.remember('gunfire', gf.pos, 0.7, 6);
       }
     }
 
@@ -449,7 +611,8 @@
       this.visStreak = 0;      // 刚锁定还没"看清"，需要连续可见才能开枪
       this.aimTime = 0;
       this.aimPartBiasTimer = 0;   // 换目标立即重采样瞄准段位，避免沿袭上一目标的偏好
-      this.reactTimer = this.cfg.react * (0.7 + Math.random() * 0.6);
+      const rfx = ROLE_FIGHT[this.roleNow()] || ROLE_FIGHT.support;
+      this.reactTimer = this.cfg.react * rfx.react * (0.7 + Math.random() * 0.6);
     }
   };
 
@@ -490,6 +653,21 @@
           this.patrolGoal = null;
           return;
         }
+      }
+    }
+
+    // ---- v2.0：刚挨打（2.2 秒内）且没看到人 → 根据当时已有的合法线索反查/警戒 ----
+    // 受击本身只提供一个「事件时刻」，不含攻击者坐标；方向来自枪声/脚步/队友目击。
+    if (!this.targetVisible && this.hurtAt != null && m.time - this.hurtAt < 2.2 &&
+        !this.criticalTask(m) && this.hurtAimPos && m.time <= this.hurtAimUntil) {
+      const hp = this.hurtAimPos;
+      const hd = M.v3dist(e.pos, hp);
+      if (hd > 3 && hd < 30) {
+        this.investigatePos = [hp[0], 0, hp[2]];
+        this.state = 'investigate';
+        this.objective = this.investigatePos;
+        this.patrolGoal = null;
+        return;
       }
     }
 
@@ -737,7 +915,13 @@
       const onTheWay = !!(mate.bot && (mate.bot.state === 'defuse_move' || mate.bot.state === 'defuse'));
       // 连续性加分取 15：足够压住 2~3m 的距离噪声（防反复交接），但低于
       // 「带拆弹钳 +40」，所以有钳的队友仍会接手（拆弹时间减半更有价值）。
-      const s = (mate.hasDefuse ? 40 : 0) - d * 0.6 + (cur === mate ? 30 : 0) + (onTheWay ? 15 : 0);
+      let s = (mate.hasDefuse ? 40 : 0) - d * 0.6 + (cur === mate ? 30 : 0) + (onTheWay ? 15 : 0);
+      // v2.0：时间预算与风险（只看公开信息 + 自己的目视）
+      if (m.bomb && typeof m.bomb.timer === 'number') {
+        const need = (mate.hasDefuse ? 5.2 : 10.4) + d / 4.5;
+        if (need > m.bomb.timer + 0.3) s -= 25;
+      }
+      if (mate.bot && mate.bot.target && mate.bot.targetVisible) s -= 8;
       if (s > bs) { bs = s; best = mate; }
     }
     return best;
@@ -780,6 +964,9 @@
     if (this.state === 'idle' || this.state === 'planting' ||
         this.state === 'defuse' || this.state === 'evacuate') return false;
     if (this.escapeTimer > 0) return false;
+    // v2.0：队内投掷错峰（避免同一秒全队一起丢雷）
+    const tb = teamBrain(m, e.team);
+    if (m.time < (tb.nextNadeAt || -99)) return false;
 
     const stock = e.grenades || {};
     const tp = this.grenadeTargetPoint(m);
@@ -830,6 +1017,7 @@
     e.wish.throwDir = dir;
     e.wish.throwPower = power;
     this.nadeTimer = 16 + Math.random() * 8;
+    tb.nextNadeAt = m.time + 1.4 + hash01(Math.floor(m.time * 10), 3) * 0.8;
     this.lastNadeType = pick.type;
     this.nadePlan = { type: pick.type, dist: dist, pos: [aim[0], 0, aim[2]], score: pick.score };
     if (pick.type === 'he') {
@@ -870,12 +1058,36 @@
     //   精确射手 0.50 → 阈值约 0.32，非必要不离点
     const R = this.roleCfg();
     const need = 0.16 / (R.investigate || 1);
-    if (!gf || gf.score < need) return false;
-    if (gf.dist < 3) return false;    // 人已经在交火点上了，不必再「跑过去」
-    this.investigatePos = [gf.pos[0], 0, gf.pos[2]];
-    this.state = 'investigate';
-    this.objective = this.investigatePos;
-    return true;
+    if (gf && gf.score >= need) {
+      if (gf.dist < 3) return false;    // 人已经在交火点上了，不必再「跑过去」
+      this.investigatePos = [gf.pos[0], 0, gf.pos[2]];
+      this.state = 'investigate';
+      this.objective = this.investigatePos;
+      return true;
+    }
+    // v2.0 报点支援：队友「真实目击」产生的 enemy 报告（teamIntel 只保存可见事实）→
+    // 突破手前往支援/反清；支援手只回应近处（≤26m）；精确射手不轻易离点。
+    // 这里绝不遍历敌人的实时坐标。
+    const iv = R.investigate || 0;
+    if (iv >= 0.85) {
+      const reps = m.teamIntel(e.team).reports;
+      if (reps) {
+        for (let i = reps.length - 1; i >= 0; i--) {
+          const r = reps[i];
+          if (r.kind !== 'enemy' || r.src === e.team) continue;
+          const age = m.time - r.t;
+          if (age > 4 || age < 0) continue;
+          const dd = M.v3dist(e.pos, r.pos);
+          if (dd < 4 || dd > 36) continue;
+          if (iv < 1.0 && dd > 26) continue;
+          this.investigatePos = [r.pos[0], 0, r.pos[2]];
+          this.state = 'investigate';
+          this.objective = this.investigatePos;
+          return true;
+        }
+      }
+    }
+    return false;
   };
 
   /** 无交火、无安放/拆弹任务时，是否允许因长期逗留而换区 */
@@ -977,10 +1189,20 @@
     };
 
     const isCT = e.team === 'CT';
+    // v2.0 团队节奏（只依赖公开事件：回合开始时间、队友目击报告、阵亡播报）
+    const tb = syncTeamBrain(teamBrain(m, e.team), m, e.team, m.time);
+    const execIn = tb.executeAt ? Math.max(0, tb.executeAt - m.time) : 0;
     let kind = 'stage', at = null, hold = 0;
     if (role === 'breach') {
-      // 突破手不加剧本：照旧直奔包点（但其他角色会拉开，队伍就不再是一串糖葫芦）
-      return null;
+      // 突破手多数直接出发；T 方每队安排一名「二线突破」晚 2.5~3.5 秒压上，
+      // 形成一真一假/一快一慢的波次（由槽位决定，不消耗随机数）。
+      if (!isCT && (slot % 4) === 3) {
+        kind = 'stage';
+        at = stageWp(0.62, (slot % 2 ? 1 : -1) * 7);
+        hold = 2.6 + (slot % 3) * 0.5;
+      } else {
+        return null;
+      }
     } else if (role === 'sniper') {
       kind = 'overwatch';
       at = stageWp(0.28 + (slot % 3) * 0.05, (slot % 2 ? 1 : -1) * 8);
@@ -992,6 +1214,9 @@
     } else {
       at = stageWp(0.46 + (slot % 3) * 0.07, (slot % 2 ? 1 : -1) * (5 + (slot % 3) * 3));
       hold = 4 + (slot % 4) * 1.7;
+      // T 支援：集结到团队执行时刻（没有接触时 9~15 秒）后统一压上，
+      // 有队友目击/交火会提前触发（syncTeamBrain 只读事件，不读敌人坐标）。
+      if (execIn > 0) hold = Math.min(hold, execIn + 1.2);
     }
     this._plan = { kind: kind, at: at, site: site, until: m.time + hold };
     return this._plan;
@@ -1253,12 +1478,14 @@
       // 横向拉扯：周期更长、幅度更小，不再主导移动
       this.strafeTimer -= dt;
       if (this.strafeTimer <= 0) {
-        this.strafeTimer = 0.8 + Math.random() * 0.9;
+        this.strafeTimer = (0.8 + Math.random() * 0.9) * (this.roleNow() === 'sniper' ? 1.35 : 1);
         this.strafe = -this.strafe;
       }
       strafe = this.strafe * 0.50;
       // 开火瞬间站定：既符合「站定射击更准」，也让观战视角不再像是原地抽搐
       if (this.match.time - (e.lastFireVisual || -9) < 0.28) strafe *= 0.15;
+      // v2.0 点射瞬间：移动速度进一步压低（急停射击），之后立刻恢复拉扯
+      if (this.fireHold > 0) strafe *= 0.35;
 
       // 换弹 / 弹尽 / 残血 → 优先撤退到掩体（节流重算，别每帧做射线）
       const st = e.weaponState();
@@ -1342,6 +1569,7 @@
         this.settleTimer += dt;
         forwardAmt *= (this.settleTimer < 0.22) ? 0.15 : 0.55;
       } else this.settleTimer = 0;
+      if (this.fireHold > 0) forwardAmt *= 0.35;
 
       // 枪口顶着墙（准心对了但子弹会打在墙上）→ 先退开半步拉开角度，
       // 而不是原地对着墙持续扫射
@@ -1364,8 +1592,23 @@
     }
 
     const rx = -nz * strafe, rz = nx * strafe;
-    const wx = nx * forwardAmt + rx * 0.70;
-    const wz = nz * forwardAmt + rz * 0.70;
+    let wx = nx * forwardAmt + rx * 0.70;
+    let wz = nz * forwardAmt + rz * 0.70;
+    // v2.0：避免队友挤成一团（纯几何分离，不做射线；只影响非交战推进/站位）
+    if (!inCombat) {
+      const mates = this.match && this.match.teams && this.match.teams[e.team];
+      if (mates) {
+        let sx = 0, sz = 0;
+        for (let i = 0; i < mates.length; i++) {
+          const o = mates[i];
+          if (o === e || !o.alive) continue;
+          const ddx = e.pos[0] - o.pos[0], ddz = e.pos[2] - o.pos[2];
+          const dd = Math.hypot(ddx, ddz);
+          if (dd < 1.6 && dd > 0.01) { sx += ddx / dd; sz += ddz / dd; }
+        }
+        if (sx || sz) { wx += sx * 0.55; wz += sz * 0.55; }
+      }
+    }
     const local = this.toLocal(wx, wz);
     w.f = local.f; w.r = local.r;
 
@@ -1578,7 +1821,8 @@
       // 这样它是在"记忆中那个大致方向慢慢扫"，而不是死死盯着墙上的一个点
       // （玩家视角里"隔着墙精确对视"是最像透视的表现）
       const memPenalty = this.targetVisible ? 1 : (2.2 + Math.min(3, this.memAge * 3));
-      const err = this.cfg.err * distErr * (1 - skill * 0.85) * memPenalty * (1 + this.flinch * 0.6);
+      const rfA = ROLE_FIGHT[this.roleNow()] || ROLE_FIGHT.support;
+      const err = this.cfg.err * rfA.err * distErr * (1 - skill * 0.85) * memPenalty * (1 + this.flinch * 0.6);
 
       // 人类手抖：**持久偏移**，每 0.35~0.7 秒重采样一次，再平滑过渡过去。
       // ⚠️ 绝不能每帧 Math.random()：那样 60Hz 下视角会疯狂抽搐
@@ -1614,6 +1858,11 @@
       if (this.lastSoundPos && m.time - this.lastSoundTime < 3.5) {
         px = this.lastSoundPos[0]; pz = this.lastSoundPos[2];
       } else {
+        // v2.0：按置信度衰减后的最新情报预瞄（队友报点/受击方位），而不是死盯一个方向
+        const bc = this.bestContact();
+        if (bc && m.time - bc.t < 4) { px = bc.pos[0]; pz = bc.pos[2]; }
+      }
+      if (px === null) {
         const spawns = m.map && m.map.spawns && m.map.spawns[e.team === 'T' ? 'CT' : 'T'];
         if (spawns && spawns.length) { px = spawns[0][0]; pz = spawns[0][1]; }
       }
@@ -1623,7 +1872,8 @@
       }
       // 没有明确威胁方向时做「扫视」：缓慢左右扫动视线，偶尔快速回头查身后。
       // 让守点的 Bot 像活人在警戒，而不是一尊盯着一个点的雕像。
-      if (!(this.lastSoundPos && m.time - this.lastSoundTime < 3.5)) {
+      if (!(this.lastSoundPos && m.time - this.lastSoundTime < 3.5) &&
+          !(this.bestContact() && m.time - this.bestContact().t < 4)) {
         this.scanPhase += dt;
         desiredYaw += Math.sin(this.scanPhase * 0.5 + this.spread) * 0.5;
         // 定期回头查身后：周期由 spread 决定（4~7s），避免全队同步；不消耗 Math.random
@@ -1704,13 +1954,23 @@
     const auto = w.fire === 'auto';
     if (auto) {
       e.wish.fire = true;
-      // 连发控制：避免倾泻弹药
+      this.fireHold = 0.10;
+      // v2.0 点射/连发控制：近距离可压制，中远距离短点射（3~5 发）+ 节奏停顿；
+      // 角色修正（狙击手基础武器也会更克制），不再一口气扫空整梭子
       this.burstCount++;
-      if (this.burstCount > 12) { this.burstCount = 0; this.burstPause = 0.25 + Math.random() * 0.4; }
+      const rfB = ROLE_FIGHT[this.roleNow()] || ROLE_FIGHT.support;
+      const closeQ = w.cls === 'smg' || w.cls === 'shotgun';
+      let maxBurst = dist > 24 ? 3 : (dist > 15 ? 4 : (closeQ ? 10 : 7));
+      maxBurst = Math.max(2, Math.round(maxBurst * rfB.burst));
+      if (this.burstCount >= maxBurst) {
+        this.burstCount = 0;
+        this.burstPause = (dist > 20 ? 0.45 : 0.24) + Math.random() * 0.3;
+      }
     } else {
       e.wish.fire = true; e.firePressed = true;
       this.burstCount = 0;
       this.burstPause = 0.1 + Math.random() * 0.22;
+      this.fireHold = 0.10;
     }
   };
 
