@@ -2,10 +2,10 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202611162325">
+<link rel="stylesheet" href="styles.css?v=202612142151">
 </head>
 <body>
 <div id="app">
@@ -201,14 +201,14 @@
         </div>
       </div>
       <div class="menu-foot">
-        <span id="menu-status">WebGL2 就绪检测中…</span>
+        <span id="menu-status">渲染器就绪检测中…</span>
         <span class="dot">·</span>
         <span>提示：直接在浏览器打开本文件即可离线运行，无需网络</span>
       </div>
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver1.10.7</span>
+      <span id="app-version">ver2.0.0</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -408,6 +408,7 @@
       <div class="settings-grid">
         <label class="field">画质预设
           <select id="set-quality">
+            <option value="auto" selected>自动（按设备选择）</option>
             <option value="low">低（省电）</option>
             <option value="medium">中</option>
             <option value="high">高</option>
@@ -442,6 +443,8 @@
         <label class="check"><input type="checkbox" id="set-invert"> 反转 Y 轴</label>
         <label class="check"><input type="checkbox" id="set-toggle" checked> 切换武器时快速拔枪</label>
       </div>
+      <!-- v2.0：运行环境说明（平台 / 渲染后端 / 当前画质），麒麟系统排查用 -->
+      <div id="platform-info" class="platform-info"></div>
       <div class="settings-actions">
         <button class="btn primary" data-act="settings-back">完成</button>
       </div>
@@ -481,10 +484,23 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 56 次提交 · 10 个功能版本 · 62 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 71 次提交 · 11 个功能版本 · 63 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver1.10.7</span> <small>改件不再浮空 · 每个 Bot 一套改装 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver2.0.0</span> <small>TACTICAL STRIKE 2.0 全面重构 · 当前版本</small></h3>
+          <ul>
+            <li><b>多平台架构（含银河麒麟）</b>：渲染器优先 WebGL2，缺 WebGL2 时自动回退到 WebGL1（GLSL ES 1.00 着色器 + 8 列程序化贴图图集 + instanced 扩展 / 逐实例绘制兜底），仍失败时给出明确中文原因。新增平台识别（可认出银河麒麟）、软件渲染探测（llvmpipe / SwiftShader 等）与推荐画质。<b>零依赖不变</b>：不需要 Electron / 构建工具 / 原生二进制，x86_64、ARM64、LoongArch 上跑同一份静态页面</li>
+            <li><b>银河麒麟开箱即用</b>：新增 tools/kylin/start-kylin.sh 启动脚本（带 --enable-webgl --ignore-gpu-blocklist 等参数）与 docs/KYLIN.md 部署排障文档；设置页新增平台信息栏，显示系统、渲染器与当前画质档</li>
+            <li><b>画质自动档</b>：设置新增「画质 = 自动」，按 WebGL 版本与 GPU 自动选高 / 中 / 低（软件渲染自动降档）；触屏模式分辨率封顶 85%</li>
+            <li><b>贴图全部重画</b>：47 层程序化贴图（砖石、金属、木箱、沙地、水面、冰面等）重新设计，细节与明暗层次提升；WebGL1 下改由图集统一采样</li>
+            <li><b>人物与尸体重做</b>：CT / T 两套人物造型重做（头盔、护甲、手套、靴子、背包等 50+ 个部件），第一人称手臂与手套同步重做；倒地尸体也有完整造型</li>
+            <li><b>四张地图重做</b>：dust_rush、jungle_fort、canal_yard、ice_world 重新布局（高低差、掩体、侧路、狙击位），四图全部通过连通性与 Bot 通关验证</li>
+            <li><b>Bot AI 大改</b>：五路情报（视野 / 枪声 / 脚步 / 受击方向 / 队友报告）、T 方角色分工（突破 / 支援 / 狙击）与假打、战术点射、主动换弹、拆弹时间预算、手雷错峰投掷；仍遵守「看不见就不开枪」的反透视约束</li>
+            <li><b>手机端只做轻量适配</b>：保留触屏按键，补充安全区、防回弹与防误触样式；不投入重做</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver1.10.7 <small>改件不再浮空 · 每个 Bot 一套改装</small></h3>
           <ul>
             <li><b>修「改件浮空」</b>：以前零件是按「枪身半长 + 固定偏移」摆的，换成加长枪管 / 消音器后偏移没跟着走，零件就整块飘在枪口前面。现在每个零件的位置都从枪身表面（或它前面那个零件）推导出来，一律「骑」上去压进 5~20mm——格洛克装消音器严丝合缝套住枪口，4 倍镜骑在镜桥底座上，两脚架夹住护木</li>
             <li><b>修「零件被枪身吞掉」</b>：格洛克 / USP 的滑套、M4 前护木、AWP 拇指孔握把这些原来整个埋在不透明的枪身盒里，画了等于没画。这次全部按枪身半尺寸重新定位，都露在表面</li>
@@ -745,7 +761,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为第 10 个功能批次的第 7 次修订（ver1.10.7：改件不再浮空 · 每个 Bot 一套改装）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.0.0（第 11 个功能版本：多平台 / 银河麒麟适配 · 贴图与人物重做 · 四图重制 · Bot AI 大改）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -791,29 +807,29 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202611162325"></script>
-<script src="js/util/rng.js?v=202611162325"></script>
-<script src="js/util/device.js?v=202611162325"></script>
-<script src="js/engine/glutil.js?v=202611162325"></script>
-<script src="js/engine/textures.js?v=202611162325"></script>
-<script src="js/engine/renderer.js?v=202611162325"></script>
-<script src="js/engine/nav.js?v=202611162325"></script>
-<script src="js/game/maps.js?v=202611162325"></script>
-<script src="js/game/weapons.js?v=202611162325"></script>
-<script src="js/game/mods.js?v=202611162325"></script>
-<script src="js/game/collision.js?v=202611162325"></script>
-<script src="js/game/entities.js?v=202611162325"></script>
-<script src="js/game/bots.js?v=202611162325"></script>
-<script src="js/game/grenades.js?v=202611162325"></script>
-<script src="js/game/match.js?v=202611162325"></script>
-<script src="js/game/buymenu.js?v=202611162325"></script>
-<script src="js/audio/audio.js?v=202611162325"></script>
-<script src="js/audio/bgm.js?v=202611162325"></script>
-<script src="js/net/transport.js?v=202611162325"></script>
-<script src="js/net/room.js?v=202611162325"></script>
-<script src="js/ui/hud.js?v=202611162325"></script>
-<script src="js/ui/arsenal.js?v=202611162325"></script>
-<script src="js/ui/menu.js?v=202611162325"></script>
-<script src="js/main.js?v=202611162325"></script>
+<script src="js/util/math.js?v=202612142151"></script>
+<script src="js/util/rng.js?v=202612142151"></script>
+<script src="js/util/device.js?v=202612142151"></script>
+<script src="js/engine/glutil.js?v=202612142151"></script>
+<script src="js/engine/textures.js?v=202612142151"></script>
+<script src="js/engine/renderer.js?v=202612142151"></script>
+<script src="js/engine/nav.js?v=202612142151"></script>
+<script src="js/game/maps.js?v=202612142151"></script>
+<script src="js/game/weapons.js?v=202612142151"></script>
+<script src="js/game/mods.js?v=202612142151"></script>
+<script src="js/game/collision.js?v=202612142151"></script>
+<script src="js/game/entities.js?v=202612142151"></script>
+<script src="js/game/bots.js?v=202612142151"></script>
+<script src="js/game/grenades.js?v=202612142151"></script>
+<script src="js/game/match.js?v=202612142151"></script>
+<script src="js/game/buymenu.js?v=202612142151"></script>
+<script src="js/audio/audio.js?v=202612142151"></script>
+<script src="js/audio/bgm.js?v=202612142151"></script>
+<script src="js/net/transport.js?v=202612142151"></script>
+<script src="js/net/room.js?v=202612142151"></script>
+<script src="js/ui/hud.js?v=202612142151"></script>
+<script src="js/ui/arsenal.js?v=202612142151"></script>
+<script src="js/ui/menu.js?v=202612142151"></script>
+<script src="js/main.js?v=202612142151"></script>
 </body>
 </html>

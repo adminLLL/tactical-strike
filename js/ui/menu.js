@@ -10,11 +10,11 @@
     //    更新日志的「当前版本」两个节点都改写成 'ver' + version。
     //    index.html 里那两处静态文本只是没跑 JS 时的兜底，两边必须一起改，
     //    否则页面会显示成「静态写的新版本 + 运行时覆盖的旧版本」两份版本号。
-    version: '1.10.7',
+    version: '2.0.0',
     hooks: {},
     selectedMapId: MAPS[0].id,
     settings: {
-      quality: 'medium', res: 100, sens: 100, fov: 90, vol: 70, bgmVol: 55,
+      quality: 'auto', res: 100, sens: 100, fov: 90, vol: 70, bgmVol: 55,
       cross: 4, invert: false, fastSwitch: true, ff: false,
       inputMode: 'auto'            // 操作方式：auto（自动识别）| touch（虚拟按键）| mouse（键鼠）
     },
@@ -193,9 +193,17 @@
       if (!this.el.status) return;
       if (msg) { this.el.status.textContent = msg; return; }
       const ok = !!(global.Renderer && Renderer.gl);
-      this.el.status.textContent = ok
-        ? 'WebGL2 已就绪 · ' + MAPS.length + ' 张地图 · 支持 Bot / 房间 / 局域网接口'
-        : '当前浏览器不支持 WebGL2，请使用较新版本的 Chrome / Edge / Firefox';
+      if (!ok) {
+        const why = (global.Renderer && Renderer.failReason) ? Renderer.failReason : '';
+        this.el.status.textContent =
+          '当前浏览器无法启动 WebGL 渲染器' + (why ? '（' + why + '）' : '') +
+          '，请使用较新版本的 Chrome / Edge / Firefox（银河麒麟可用 tools/kylin/start-kylin.sh 启动）';
+        return;
+      }
+      const glv = (Renderer.glVersion === 'webgl1') ? 'WebGL1 兼容模式' : 'WebGL2';
+      const sw = Renderer.isSoftware ? '（软件渲染）' : '';
+      this.el.status.textContent =
+        glv + sw + ' 已就绪 · ' + MAPS.length + ' 张地图 · 支持 Bot / 房间 / 局域网接口';
     },
 
     /* ---------------- 地图 ---------------- */

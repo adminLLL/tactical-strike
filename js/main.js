@@ -59,7 +59,13 @@
       this.canvas = document.getElementById('gl');
       const ok = Renderer.init(this.canvas);
       if (!ok) {
-        document.getElementById('menu-status').textContent = 'WebGL2 不可用，无法启动渲染器';
+        // v2.0：不再写死 WebGL2 —— 渲染器会先试 WebGL2，再回退 WebGL1（图集 + 实例化扩展），
+        // 都失败时才真正失败，并把具体原因（failReason）显示出来。
+        const why = (Renderer && Renderer.failReason) ? Renderer.failReason : '';
+        document.getElementById('menu-status').textContent =
+          '渲染器启动失败：当前浏览器/设备无法创建 WebGL 上下文。' +
+          (why ? '（' + why + '）' : '') +
+          ' 请更新浏览器（Chromium / Firefox）或在浏览器设置里开启硬件加速后重试。';
         return;
       }
       HUD.init();
@@ -367,14 +373,11 @@
       // body 上打一个标记：HUD 的触屏重排（血量/弹药挪到屏幕下方居中、
       // 雷达缩小、横幅压扁）全部由 CSS 的 body.touch-mode 接管
       if (document.body) document.body.classList.toggle('touch-mode', want);
-      // 手机默认降一档渲染分辨率保帧率（只影响本次运行，不改用户设置；
-      // 玩家自己再去设置里调分辨率时会覆盖回来）
-      // 只有渲染器已初始化（R.canvas 非空）才调 setRenderScale：
-      // 前置检测发生在 Renderer.init 之前，此时调 resize 会空引用崩掉。
-      if (global.Renderer && Renderer.canvas && Renderer.setRenderScale) {
-        const base = (Menu.settings && Menu.settings.res) || 100;
-        Renderer.setRenderScale((want ? Math.min(base, 85) : base) / 100);
-      }
+      // 画质与渲染分辨率统一交给 applyRendererQuality：
+      //  - 「自动」画质跟随渲染器能力探测（WebGL1 / 软件渲染会自动降档）
+      //  - 手机触屏模式把渲染分辨率封顶在 85% 保帧率（只影响本次运行，不改用户设置）
+      // 只有渲染器已初始化（R.canvas 非空）才会真正生效：前置检测发生在 Renderer.init 之前。
+      this.applyRendererQuality();
       // 换模式时先退出指针锁定，避免"锁着却收不到输入"
       if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock();
       if (this._touchEl) {
@@ -385,6 +388,63 @@
       this._touchActive = null;
       this.syncTouchUI();
       return want;
+    },
+
+    /** 应用画质与渲染分辨率（v2.0 多平台分级）。
+     *  设置 quality='auto' 时跟随渲染器能力探测 Renderer.recommendedQuality()：
+     *    真实 GPU + WebGL2 → high；真实 GPU + WebGL1 → medium；软件渲染 → low。
+     *  手机触屏模式额外把分辨率封顶 85%，软件渲染在自动档下封顶 70%。
+     *  只有渲染器已初始化（Renderer.canvas 非空）才生效：前置检测发生在 Renderer.init 之前。 */
+    applyRendererQuality() {
+      if (!global.Renderer || !Renderer.canvas) return;
+      const s = (global.Menu && Menu.settings) || {};
+      const wantAuto = !s.quality || s.quality === 'auto';
+      let q = s.quality || 'auto';
+      if (wantAuto) {
+        q = (typeof Renderer.recommendedQuality === 'function' && Renderer.recommendedQuality())
+          || (Renderer.isSoftware ? 'low' : 'medium');
+      }
+      if (Renderer.setQuality) Renderer.setQuality(q);
+      let res = s.res || 100;
+      if (wantAuto && Renderer.isSoftware) res = Math.min(res, 70);
+      if (this.mobile) res = Math.min(res, 85);
+      if (Renderer.setRenderScale) Renderer.setRenderScale(res / 100);
+      this.updatePlatformInfo();
+    },
+
+    /** 平台中文名（由 Device 模块提供；缺省时返回空串，不影响其它逻辑） */
+    platformLabel() {
+      const D = global.Device;
+      if (!D) return '';
+      try {
+        if (typeof D.platformInfo === 'function') {
+          const p = D.platformInfo();
+          if (p) return p.label || p.os || '';
+        }
+        if (D.platform && typeof D.platform === 'object') {
+          return D.platform.label || D.platform.os || '';
+        }
+      } catch (err) { /* 平台信息只用于展示，失败忽略 */ }
+      return '';
+    },
+
+    /** 设置面板底部的运行环境说明（平台 / 渲染后端 / 画质），麒麟排查时有用 */
+    updatePlatformInfo() {
+      const el = document.getElementById('platform-info');
+      if (!el || !global.Renderer) return;
+      const parts = [];
+      const os = this.platformLabel();
+      if (os) parts.push('平台：' + os);
+      if (Renderer.glVersion) {
+        parts.push(Renderer.glVersion === 'webgl1' ? 'WebGL1 兼容模式' : 'WebGL2');
+      }
+      if (typeof Renderer.isSoftware === 'boolean') {
+        parts.push(Renderer.isSoftware ? '软件渲染' : '硬件加速');
+      }
+      if (Renderer.quality) {
+        parts.push('画质：' + ({ low: '低', medium: '中', high: '高' }[Renderer.quality] || Renderer.quality));
+      }
+      el.textContent = parts.join(' · ');
     },
 
     /** 绑定虚拟按键（只绑一次） */
@@ -911,8 +971,9 @@
 
     onSetting(key, v) {
       switch (key) {
-        case 'quality': Renderer.setQuality(v); break;
-        case 'res': Renderer.setRenderScale(v / 100); break;
+        // quality 可能是 'auto'（跟随能力探测）；res 变化也要重算触屏/软件封顶
+        case 'quality': this.applyRendererQuality(); break;
+        case 'res': this.applyRendererQuality(); break;
         case 'vol': if (global.Audio) Audio.setVolume(v / 100); break;
         case 'bgmVol': if (global.Audio && Audio.setBgmVolume) Audio.setBgmVolume(v / 100); break;
         case 'cross': HUD.setCrosshairSize(v); break;

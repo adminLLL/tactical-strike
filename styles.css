@@ -1,8 +1,8 @@
 /* ===================== 基础 ===================== */
 * { box-sizing: border-box; margin: 0; padding: 0; }
-html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0d11; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #0b0d11; overscroll-behavior: none; }
 body {
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "WenQuanYi Micro Hei", system-ui, sans-serif;
   color: #e8ecf2; user-select: none; -webkit-user-select: none;
 }
 #app { position: fixed; inset: 0; }
@@ -243,6 +243,7 @@ button, input, select { font-family: inherit; color: inherit; }
 input[type=range] { width: 100%; margin-top: 6px; accent-color: #f0a04a; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #c3cbd6; }
 .check input { accent-color: #f0a04a; width: 16px; height: 16px; }
+.platform-info { margin-top: 14px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.07); font-size: 11px; color: #7b8897; letter-spacing: .02em; line-height: 1.6; }
 .settings-actions, .help-actions, .modal-actions { margin-top: 20px; display: flex; gap: 10px; justify-content: flex-end; }
 .settings-actions .btn, .help-actions .btn, .modal-actions .btn { width: auto; margin: 0; }
 
@@ -927,7 +928,7 @@ body.touch-mode .kc-foot { margin-top: 6px; padding-top: 5px; }
   /* 所有尺寸按「屏高」换算：横屏手机高度只有 320~430px，
      固定 px 会直接把按钮顶出屏幕。要整体放大/缩小只改这几行。
      2026-11-15 按玩家反馈整体放大约 20%（原 36/58/76 → 44/68/94 起步）。 */
-  --tb-pad: clamp(9px, 2.2vh, 17px);        /* 距屏幕边缘 */
+  --tb-pad: max(clamp(9px, 2.2vh, 17px), env(safe-area-inset-bottom, 0px), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));        /* 距屏幕边缘（含刘海安全区） */
   --tb-gap: clamp(5px, 1.5vh, 11px);        /* 按键间距 */
   --tb-btn: clamp(44px, 13vh, 64px);        /* 常规按钮直径（≈拇指最小可点尺寸） */
   --tb-fire: clamp(68px, 20vh, 100px);      /* 开火键 */
