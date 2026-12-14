@@ -140,7 +140,7 @@ WebGL1（GLSL ES 1.00 + 纹理图集 + 扩展）
 - VAO：
   - 有 `OES_vertex_array_object`：使用扩展 VAO；
   - 没有：每次绘制前手动 `bindBuffer` + `enableVertexAttribArray` + `vertexAttribPointer`；
-- 索引：有 `OES_element_index_uint` 用 32 位索引；没有则用 16 位索引（当前四张地图顶点数均小于 65535，满足 16 位上限；若未来地图超过上限且扩展缺失，会在控制台报错并跳过静态关卡绘制）。
+- 索引：有 `OES_element_index_uint` 用 32 位索引；没有则用 16 位索引（当前七张地图顶点数均小于 65535，满足 16 位上限；若未来地图超过上限且扩展缺失，会在控制台报错并跳过静态关卡绘制）。
 
 > 回退完全是自动的，玩家无需选择。`Renderer.glVersion` 会是 `'webgl2'` 或 `'webgl1'`。
 

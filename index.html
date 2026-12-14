@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver2.0.1</span>
+      <span id="app-version">ver2.1.0</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -484,10 +484,20 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 72 次提交 · 11 个功能版本 · 64 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 73 次提交 · 12 个功能版本 · 65 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver2.0.1</span> <small>阵亡观战队友第一人称视角 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver2.1.0</span> <small>三张不对称垂直新地图 · 当前版本</small></h3>
+          <ul>
+            <li><b>铁港码头 IRON HARBOR</b>：L 形不对称码头——西北角整块切空，T 从西南集装箱堆场出发、CT 守东北。A 点在西南堆场，B 点在东北 +1.8m 高台（双坡道 + 东梯）；中央 2.4m 集装箱山架着钢板天桥，可从桥上横跨中场并俯瞰全场</li>
+            <li><b>石巷老城 OLD TOWN</b>：靴形 L 布局，七栋建筑把主路切成三条不对称石巷；A 点 / B 点各在不同高度（+1.5m 高台与 +0.9m 石台），中央 2.6m 石台登顶可俯视中路</li>
+            <li><b>钢架塔 SKYLINE</b>：十字形平面 + 四角切空，中央 2.6m 脚手架塔可爬两层，塔顶钢板桥直通东翼 +2.4m 的 B 点高台；中段两座集装箱堆切断出生点之间的直射视线</li>
+            <li><b>地图列表扩到 7 张</b>：三张新图加入菜单 / 房间的地图选择（卡片与俯视预览自动生成），四张老图保持不变</li>
+            <li><b>验证</b>：7 张图导航全部 100% 连通、无埋墙路点；新图三 seed 对局通过（Bot 卡住率 &lt;0.1%、开局分歧度 &gt;9m、均可下包）；全部出生点之间 0 条直射视线</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver2.0.1 <small>阵亡观战队友第一人称视角</small></h3>
           <ul>
             <li><b>修「观战镜头穿进队友身体」</b>：以前只有活着时会跳过自己的身体模型，阵亡观战队友时被观战者的身体照常画出来，而镜头正好在他眼睛位置，等于把镜头戳进队友脑袋里。现在第一人称镜头统一挂在 fpOwner 上，画谁就不画谁的第三人称身体</li>
             <li><b>观战队友 = 完整第一人称视角</b>：相机跟着被观战者走——行走起伏、落地缓冲、开镜 FOV，以及他手里的第一人称武器模型（换弹、后坐、切枪、刀光、枪口火焰全部同步）。以前的观战只是把镜头钉在队友眼睛上，没有任何第一人称元素</li>
@@ -770,7 +780,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.0.1（第 11 个功能批次的第 1 次修订：阵亡观战队友第一人称视角）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.1.0（第 12 个功能批次：铁港码头 / 石巷老城 / 钢架塔 三张新地图）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>

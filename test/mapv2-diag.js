@@ -51,7 +51,8 @@ const INPUT = {
 };
 
 const only = process.argv[2];
-const ids = only ? [only] : ['dust_rush', 'jungle_fort', 'canal_yard', 'ice_world'];
+const ids = only ? [only] : ['dust_rush', 'jungle_fort', 'canal_yard', 'ice_world',
+  'iron_harbor', 'old_town', 'skyline'];
 
 const N_SEEDS = 3;
 const seeds = [SEED, SEED + 101, SEED + 202];
@@ -73,7 +74,7 @@ function runSeed(map, seed) {
   let upFrames = 0, upTotal = 0;
   let plants = 0, lastPlanted = false;
   const plantSites = [];
-  let objSpread = null;
+  let objMax = 0;
   let liveStart = -1;
 
   for (let f = 0; f < 60 * 210; f++) {
@@ -102,29 +103,34 @@ function runSeed(map, seed) {
       }
     }
 
-    // 开局 4 秒：各人目标点的分歧度（不是位置，而是"想去的地方"）
-    if (objSpread === null && liveStart > 0 && m.time - liveStart > 4.0) {
-      const g = {};
-      for (const e of bots) {
-        if (!e.alive || !e.bot.objective) continue;
-        (g[e.team] = g[e.team] || []).push(e.bot.objective);
-      }
-      const avg = (arr) => {
-        let s = 0, n = 0;
-        for (let i = 0; i < arr.length; i++) {
-          for (let j = i + 1; j < arr.length; j++) {
-            s += Math.hypot(arr[i][0] - arr[j][0], arr[i][2] - arr[j][2]); n++;
-          }
+    // 开局 0.3~4.6 秒窗口：各人目标点分歧度取**窗口最大值**。
+    // 单帧采样（旧版固定在 4 秒）会被中途听到脚步后全队改去查探的瞬间拉低，
+    // 造成新地图被误判；若一开局真的全挤同一个目标点，窗口内不会高起来。
+    if (liveStart > 0) {
+      const ot = m.time - liveStart;
+      if (ot > 0.3 && ot < 4.6) {
+        const g = {};
+        for (const e of bots) {
+          if (!e.alive || !e.bot.objective) continue;
+          (g[e.team] = g[e.team] || []).push(e.bot.objective);
         }
-        return n ? s / n : 0;
-      };
-      objSpread = { T: avg(g.T || []), CT: avg(g.CT || []) };
+        const avg = (arr) => {
+          let s = 0, n = 0;
+          for (let i = 0; i < arr.length; i++) {
+            for (let j = i + 1; j < arr.length; j++) {
+              s += Math.hypot(arr[i][0] - arr[j][0], arr[i][2] - arr[j][2]); n++;
+            }
+          }
+          return n ? s / n : 0;
+        };
+        objMax = Math.max(objMax, avg(g.T || []), avg(g.CT || []));
+      }
     }
   }
 
   const stuckPct = stuckWindows / Math.max(1, botFrames) * 100;
   const upPct = upFrames / Math.max(1, upTotal) * 100;
-  const div = objSpread ? Math.max(objSpread.T, objSpread.CT) : 0;
+  const div = objMax;
   return {
     stuckPct, upPct, div, plants, plantSites,
     time: m.time, round: m.round, scoreT: m.score.T, scoreCT: m.score.CT,

@@ -489,7 +489,7 @@ console.log('\n=== 10. 局域网接口 ===');
   // ---- 团队竞技模式 ----
   console.log('\n=== 11. 团队竞技模式 ===');
   const tdmMap = MAPS.get('ice_world');
-  check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 4, MAPS.length);
+  check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 7, MAPS.length);
   check('冰封禁区改为东西双包点',
     tdmMap.sites.length === 2 && Math.abs(tdmMap.sites[0].pos[0] - tdmMap.sites[1].pos[0]) > 30,
     tdmMap.sites.map(s => s.pos.join(',')).join(' | '));
@@ -954,12 +954,13 @@ console.log('\n=== 10. 局域网接口 ===');
 
     // 统一难度全图一致
     const diffs = [];
-    for (const mapId of ['dust_rush', 'canal_yard', 'oasis_keep', 'ice_world']) {
+    for (const mapId of ['dust_rush', 'jungle_fort', 'canal_yard', 'ice_world',
+      'iron_harbor', 'old_town', 'skyline']) {
       const dm = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16 });
       dm.setMap(MAPS.get(mapId)); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
       diffs.push(dm.entities.find(x => x.isBot).bot.cfg.react);
     }
-    check('统一难度在四张图都一致', diffs.every(v => v === diffs[0]), diffs.join('/'));
+    check('统一难度在七张图都一致', diffs.every(v => v === diffs[0]), diffs.join('/'));
   }
 
   // ---- 滚轮/开镜/动画/弹痕/护甲/击杀栏/C4 ----
@@ -1645,7 +1646,7 @@ console.log('\n=== 10. 局域网接口 ===');
         navBad.push(mp.name + ' 连通 ' + seen.size + '/' + NAV.nodes.length + ' 埋墙 ' + buried);
       }
     }
-    check('四张地图导航全连通且路点不埋墙', navBad.length === 0, navBad.join(' | '));
+    check('七张地图导航全连通且路点不埋墙', navBad.length === 0, navBad.join(' | '));
   }
 
   // ================= 21. 地图结构（坡道 / 梯子 / 出生点遮挡 / 就近路点）=================
@@ -1690,7 +1691,7 @@ console.log('\n=== 10. 局域网接口 ===');
       }
       if (n > 0) seen.push(map.name + ' ' + n + '/25');
     }
-    check('四图出生点之间无直接视线', seen.length === 0, seen.join(' | '));
+    check('七图出生点之间无直接视线', seen.length === 0, seen.join(' | '));
 
     // ④ NAV.nearest 必须看高度：站在二层钢板上不能吸附到楼下的路点
     const cm = MAPS.get('canal_yard');
