@@ -50,6 +50,8 @@
     const dx = b[0] - a[0], dz = b[2] - a[2];
     const d = Math.hypot(dx, dz);
     if (d < 0.01) return true;
+    // 跨洞（竖井/天井/电梯井）一律不连：这类边只看地面高度会被「洞底在下面」骗过
+    if (voidBetween(a, b)) return false;
     // ⚠️ 两端高差过大的边一律不连。
     //    垂直地图上「二层路点」和「正下方面的一层路点」水平只差几米，
     //    而 groundYAt 的搜索窗口只有 ±1.4m —— 从一层往上看，头顶的钢板
@@ -85,6 +87,39 @@
    * 接回去。这等于承认「这段路地图上没给足路点，先用最宽松的判据兜住」，
    * 并不会把被切断的穿平台边重新接上（那条边本来就有大把替代路径）。
    */
+  /**
+   * 从 yMax 往下找「最高的可站立面」（2.2m 窗口）。
+   * 只用于判断「有没有洞」：groundYAt 的窗口 [-0.4, +1.95] 在跨层时摸不到地板，
+   * 会返回 0，拿来做洞检测会把正常的台阶边全判死。
+   */
+  function topBelow(x, z, yMax) {
+    const hits = [];
+    COL.overlap([x - 0.06, yMax - 2.2, z - 0.06], [x + 0.06, yMax + 0.001, z + 0.06], hits);
+    let top = -Infinity;
+    for (const b of hits) if (b.max[1] > top) top = b.max[1];
+    return top;
+  }
+
+  /**
+   * 这条直线是否跨过「洞」（竖井 / 天井 / 电梯井）。
+   * 例：垂直塔楼的竖井洞口，光靠 +1.5m 视线的视线和原 walkable 都看不见
+   * （groundYAt 的向上窗口会把洞里 3m 以下的地面当作不存在），
+   * 于是路点图会连出「从洞的一边直接跨到另一边」的边。
+   * 判据：沿线采样，某点最高的地板顶面比两端都低 >1.2m → 中间是空的。
+   */
+  function voidBetween(a, b) {
+    const yLo = Math.min(a[1], b[1]);
+    const yMax = Math.max(a[1], b[1]) + 0.3;
+    const dx = b[0] - a[0], dz = b[2] - a[2];
+    const d = Math.hypot(dx, dz);
+    const n = Math.max(1, Math.ceil(d / 0.3));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      if (topBelow(a[0] + dx * t, a[2] + dz * t, yMax) < yLo - 1.2) return true;
+    }
+    return false;
+  }
+
   function ensureConnected() {
     const n = nodes.length;
     if (n === 0) return;
@@ -117,6 +152,7 @@
           if (d >= bd) continue;
           if (Math.abs(a[1] - b[1]) > 1.8) continue;   // 不许跨层兜底
           if (!COL.visible([a[0], a[1] + 1.5, a[2]], [b[0], b[1] + 1.5, b[2]])) continue;
+          if (voidBetween(a, b)) continue;
           bd = d; best = j;
         }
         if (best >= 0) { nodes[i].links.push(best); nodes[best].links.push(i); added++; }
@@ -315,6 +351,7 @@
 
   // 供诊断脚本 / 单测直接验证「这条边能不能走」
   NAV._walkable = walkable;
+  NAV._voidBetween = voidBetween;
 
   global.NAV = NAV;
 })(window);

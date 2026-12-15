@@ -75,6 +75,7 @@
     this.events = [];
     this.friendlyFire = !!opts.friendlyFire;     // 友军伤害（默认关闭）
     this.time = 0;
+    this.lifts = [];                              // 动态平台（塔楼电梯），见 initLifts
     this.roundTimeLimit = 115;
     this.buyTime = 15;
     this.listeners = {};
@@ -497,9 +498,78 @@
     this.initIntel();          // 换地图 = 网格边界重算，情报不带到新图
     GRENADES.reset();
     COL.smokeBlocker = GRENADES.blocksLine;
+    this.initLifts(map);
     if (global.Renderer && Renderer.gl) {
       Renderer.buildLevel(map);
       Renderer.setEnv(map.env);
+    }
+  };
+
+  /* ---------------- 电梯（动态平台） ----------------
+   * 地图里 map.lifts 声明的移动平台（目前只有塔楼的电梯）。
+   * 轿厢的 y 是 match.time 的确定性函数（停靠 dwell 秒 / 按 speed 匀速走），
+   * 不消耗随机数，固定种子仿真也可复现；轿厢盒交给 COL.setDynamic，
+   * COL.overlap / COL.move / COL.raycast 都会看见它。
+   */
+  Match.prototype.initLifts = function (map) {
+    this.lifts = [];
+    const defs = (map && map.lifts) || [];
+    for (const d of defs) {
+      const stops = d.stops.slice().sort((a, b) => a - b);
+      const speed = d.speed || 2.0;
+      const dwell = d.dwell || 2.5;
+      const segs = [];
+      for (let i = 0; i < stops.length; i++) {
+        segs.push({ from: stops[i], to: stops[i], t: dwell });
+        if (i < stops.length - 1) {
+          segs.push({ from: stops[i], to: stops[i + 1], t: Math.abs(stops[i + 1] - stops[i]) / speed });
+        }
+      }
+      for (let i = stops.length - 1; i >= 1; i--) {
+        if (i < stops.length - 1) segs.push({ from: stops[i], to: stops[i], t: dwell });
+        segs.push({ from: stops[i], to: stops[i - 1], t: Math.abs(stops[i - 1] - stops[i]) / speed });
+      }
+      let total = 0;
+      for (const s of segs) total += s.t;
+      const lf = {
+        id: d.id || 'lift', x: d.x, z: d.z,
+        w: d.w || 2, d: d.d || 2, h: d.h || 0.25,
+        segs: segs, total: total, y: stops[0],
+        box: { min: [0, 0, 0], max: [0, 0, 0], layer: 'metal', tag: 'lift' }
+      };
+      this.lifts.push(lf);
+      this.placeLift(lf, stops[0]);
+    }
+    COL.setDynamic(this.lifts.map(l => l.box));
+  };
+
+  Match.prototype.placeLift = function (lf, y) {
+    lf.y = y;
+    lf.box.min[0] = lf.x - lf.w / 2;
+    lf.box.max[0] = lf.x + lf.w / 2;
+    lf.box.min[1] = y - lf.h;
+    lf.box.max[1] = y;
+    lf.box.min[2] = lf.z - lf.d / 2;
+    lf.box.max[2] = lf.z + lf.d / 2;
+  };
+
+  Match.prototype.updateLifts = function () {
+    if (!this.lifts || !this.lifts.length) return;
+    for (const lf of this.lifts) {
+      let t = lf.total > 0 ? this.time % lf.total : 0;
+      for (const s of lf.segs) {
+        if (t <= s.t) {
+          let y;
+          if (s.from === s.to) y = s.from;
+          else {
+            const u = t / s.t;
+            y = s.from + (s.to - s.from) * (u * u * (3 - 2 * u));   // 缓入缓出
+          }
+          this.placeLift(lf, y);
+          break;
+        }
+        t -= s.t;
+      }
     }
   };
 
@@ -1042,6 +1112,7 @@
     this.time += dt;
     // 区域安全度矩阵 / 队内情报随时间衰减刷新（Bot 决策前先更新）
     this.tickIntel(dt);
+    if (this.lifts && this.lifts.length) this.updateLifts();
 
     // 阶段计时（团队竞技没有回合阶段机，始终处于 live）
     if (this.mode === 'tdm') {

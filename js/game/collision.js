@@ -11,6 +11,7 @@
   let grid = new Map();
   let worldMin = [0, 0, 0], worldMax = [0, 0, 0];
   let stamp = 0, marks = new Int32Array(0);
+  let dynBoxes = [];     // 动态碰撞体（电梯轿厢等）：不参与空间哈希，逐个直查
 
   COL.EPS = 0.001;
 
@@ -18,6 +19,7 @@
 
   COL.init = function (map) {
     boxes = [];
+    dynBoxes = [];
     const src = map.boxes || [];
     for (const b of src) {
       if (b.solid === false) continue;
@@ -56,6 +58,12 @@
 
   COL.clear = function () { boxes = []; grid = new Map(); marks = new Int32Array(0); };
 
+  /**
+   * 动态碰撞体（移动平台 / 电梯轿厢）。每个对象形如 {min:[x,y,z], max:[x,y,z]}，
+   * 由使用者原地更新数值。它们不放进空间哈希，overlap / raycast 里单独遍历。
+   */
+  COL.setDynamic = function (list) { dynBoxes = list || []; };
+
   /** 查询 AABB 覆盖到的碰撞体索引 */
   COL.overlap = function (min, max, out) {
     out = out || [];
@@ -79,6 +87,14 @@
             out.push(b);
           }
         }
+    // 动态盒（电梯轿厢等）不在网格里，逐个做 AABB 相交（数量极少）
+    for (let i = 0; i < dynBoxes.length; i++) {
+      const b = dynBoxes[i];
+      if (b.max[0] <= min[0] || b.min[0] >= max[0]) continue;
+      if (b.max[1] <= min[1] || b.min[1] >= max[1]) continue;
+      if (b.max[2] <= min[2] || b.min[2] >= max[2]) continue;
+      out.push(b);
+    }
     stamp++;
     return out;
   };
@@ -117,6 +133,13 @@
     let tMaxZ = dz !== 0 ? ((dz > 0 ? (iz + 1) * CELL : iz * CELL) - ro[2]) / dz : Infinity;
 
     let best = maxDist, bestIdx = -1, bestAxis = -1, bestSign = 1;
+    let dynBest = null;
+    // 动态碰撞体（电梯轿厢等）先测一遍：它们不在空间网格里，所以不能靠 DDA 碰到
+    for (let i = 0; i < dynBoxes.length; i++) {
+      const db = dynBoxes[i];
+      const t = rayBox(ro, dx, dy, dz, db.min, db.max, best);
+      if (t >= 0 && t < best) { best = t; dynBest = db; bestIdx = -1; }
+    }
     let guard = 0;
 
     while (guard++ < 512) {
@@ -130,11 +153,11 @@
           const b = boxes[idx];
           const t = rayBox(ro, dx, dy, dz, b.min, b.max, best);
           if (t >= 0 && t < best) {
-            best = t; bestIdx = idx;
+            best = t; bestIdx = idx; dynBest = null;
           }
         }
       }
-      if (bestIdx >= 0 && best < Math.min(tMaxX, tMaxY, tMaxZ)) break;
+      if ((bestIdx >= 0 || dynBest) && best < Math.min(tMaxX, tMaxY, tMaxZ)) break;
 
       // 下一个格子的入口距离超出射程 → 结束。
       // ⚠️ 必须在**步进之前**判断，且步进后不能再 break：
@@ -155,8 +178,8 @@
     }
     stamp++;
 
-    if (bestIdx >= 0) {
-      const b = boxes[bestIdx];
+    if (bestIdx >= 0 || dynBest) {
+      const b = dynBest || boxes[bestIdx];
       res.hit = true;
       res.dist = best;
       res.box = b;

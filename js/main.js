@@ -1970,6 +1970,22 @@
         }
       }
 
+      // ---- 电梯轿厢（动态平台，见 match.js initLifts）----
+      if (m.lifts && m.lifts.length) {
+        for (const lf of m.lifts) {
+          M.mat4compose(mat, [lf.x, lf.y - lf.h / 2, lf.z], 0, 0, 0, lf.w, lf.h, lf.d);
+          R.addInstance(mat, 'metal', [0.60, 0.64, 0.70, 1]);
+          M.mat4compose(mat, [lf.x, lf.y + 0.01, lf.z], 0, 0, 0, lf.w + 0.06, 0.02, lf.d + 0.06);
+          R.addInstance(mat, 'steel', [0.78, 0.82, 0.88, 1]);
+          // 四角警示灯：随升降闪烁，方便判断轿厢在哪一层
+          const blink = (Math.sin(m.time * 4.0) > 0) ? 0.85 : 0.25;
+          for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+            R.addSprite([lf.x + sx * lf.w * 0.42, lf.y + 0.16, lf.z + sz * lf.d * 0.42],
+              0.10, 'glow', [1, 0.72, 0.22, blink]);
+          }
+        }
+      }
+
       // ---- 视角模型 ----
       // 活着时是自己的第一人称手臂；阵亡观战时用被观战队友的第一人称模型，
       // 让队友视角和真正第一人称画面一致（有枪、换弹、后坐、刀光）
