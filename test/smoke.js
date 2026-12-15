@@ -134,9 +134,10 @@ for (const map of MAPS) {
   COL.init(map);
   let blocked = 0;
   for (const team of ['T', 'CT']) {
+    const sy = (map.spawnY && map.spawnY[team]) || 0;   // 垂直地图（塔楼 CT 在 4F）
     for (const s of map.spawns[team]) {
       const hits = [];
-      COL.overlap([s[0] - 0.42, 0.05, s[1] - 0.42], [s[0] + 0.42, 1.8, s[1] + 0.42], hits);
+      COL.overlap([s[0] - 0.42, sy + 0.05, s[1] - 0.42], [s[0] + 0.42, sy + 1.8, s[1] + 0.42], hits);
       // 地面接触是正常的；只关心水平方向被卡住
       for (const h of hits) {
         if (h.min[1] < 1.0 && h.max[1] > 0.5 && h.s[1] > 0.3) blocked++;
@@ -489,7 +490,7 @@ console.log('\n=== 10. 局域网接口 ===');
   // ---- 团队竞技模式 ----
   console.log('\n=== 11. 团队竞技模式 ===');
   const tdmMap = MAPS.get('ice_world');
-  check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 7, MAPS.length);
+  check('冰封禁区已加入地图列表', !!tdmMap && MAPS.length === 8, MAPS.length);
   check('冰封禁区改为东西双包点',
     tdmMap.sites.length === 2 && Math.abs(tdmMap.sites[0].pos[0] - tdmMap.sites[1].pos[0]) > 30,
     tdmMap.sites.map(s => s.pos.join(',')).join(' | '));
@@ -955,12 +956,12 @@ console.log('\n=== 10. 局域网接口 ===');
     // 统一难度全图一致
     const diffs = [];
     for (const mapId of ['dust_rush', 'jungle_fort', 'canal_yard', 'ice_world',
-      'iron_harbor', 'old_town', 'skyline']) {
+      'iron_harbor', 'old_town', 'skyline', 'tower']) {
       const dm = new Match(MAPS.get(mapId), { mode: 'bomb', maxRounds: 16 });
       dm.setMap(MAPS.get(mapId)); dm.addLocal('T', 'p'); dm.addBot('CT', 'b'); dm.startMatch();
       diffs.push(dm.entities.find(x => x.isBot).bot.cfg.react);
     }
-    check('统一难度在七张图都一致', diffs.every(v => v === diffs[0]), diffs.join('/'));
+    check('统一难度在八张图都一致', diffs.every(v => v === diffs[0]), diffs.join('/'));
   }
 
   // ---- 滚轮/开镜/动画/弹痕/护甲/击杀栏/C4 ----
@@ -1646,7 +1647,7 @@ console.log('\n=== 10. 局域网接口 ===');
         navBad.push(mp.name + ' 连通 ' + seen.size + '/' + NAV.nodes.length + ' 埋墙 ' + buried);
       }
     }
-    check('七张地图导航全连通且路点不埋墙', navBad.length === 0, navBad.join(' | '));
+    check('八张地图导航全连通且路点不埋墙', navBad.length === 0, navBad.join(' | '));
   }
 
   // ================= 21. 地图结构（坡道 / 梯子 / 出生点遮挡 / 就近路点）=================
@@ -1683,15 +1684,17 @@ console.log('\n=== 10. 局域网接口 ===');
     const seen = [];
     for (const map of MAPS) {
       COL.init(map);
+      const ty = (map.spawnY && map.spawnY.T) || 0;
+      const cy = (map.spawnY && map.spawnY.CT) || 0;
       let n = 0;
       for (const ts of map.spawns.T) {
         for (const cs of map.spawns.CT) {
-          if (COL.visible([ts[0], 1.62, ts[1]], [cs[0], 1.62, cs[1]])) n++;
+          if (COL.visible([ts[0], ty + 1.62, ts[1]], [cs[0], cy + 1.62, cs[1]])) n++;
         }
       }
       if (n > 0) seen.push(map.name + ' ' + n + '/25');
     }
-    check('七图出生点之间无直接视线', seen.length === 0, seen.join(' | '));
+    check('八图出生点之间无直接视线', seen.length === 0, seen.join(' | '));
 
     // ④ NAV.nearest 必须看高度：站在二层钢板上不能吸附到楼下的路点
     const cm = MAPS.get('canal_yard');

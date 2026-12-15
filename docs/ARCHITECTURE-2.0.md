@@ -40,7 +40,7 @@ index.html / styles.css            ← 唯一入口，静态页面与样式
   └─ js/engine/textures.js         ← 47 层程序化贴图 + WebGL2 纹理数组 / WebGL1 图集
   └─ js/engine/renderer.js         ← 渲染器：WebGL2 优先 / WebGL1 回退 / 能力探测 / 画质分级
   └─ js/engine/nav.js              ← 路网构建与寻路
-  └─ js/game/maps.js               ← 七张程序化地图
+└─ js/game/maps.js               ← 八张程序化地图
   └─ js/game/weapons.js, mods.js   ← 武器与改装件数据
   └─ js/game/collision.js          ← 碰撞与可见性
   └─ js/game/entities.js           ← 玩家/Bot 实体、人物模型、枪械积木、第一人称视图模型
@@ -125,7 +125,7 @@ HTTP 即可，玩法与桌面 Chrome 完全一致。
 ## 7. 测试与验证
 
 - `test/*.js`：约 35 个无头脚本（`vm.runInContext` + DOM 桩），覆盖物理、碰撞、寻路、
-  七张地图连通性与多 seed 对局、Bot 视野/情报/伤害审计、枪械积木审计、UI 流程等；
+八张地图连通性与多 seed 对局、Bot 视野/情报/伤害审计、枪械积木审计、UI 流程等；
 - `test/browsercheck.js`：通过 CDP 驱动真实浏览器（本机 Edge）端到端验证并截图；
 - `tools/kylin/` 下提供启动与诊断脚本，`docs/KYLIN.md` 提供操作与排障说明。
 

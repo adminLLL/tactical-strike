@@ -716,7 +716,7 @@
     if (!spawns || !spawns.length) return;
     // 随机出生，并尽量远离最近的活着的敌人（避免一睁眼就被人贴脸）
     const sp = this.pickSpawn(team, null, 14);
-    e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[2];
+    e.pos[0] = sp[0]; e.pos[1] = sp[1] || 0; e.pos[2] = sp[2];
     e.vel[0] = e.vel[1] = e.vel[2] = 0;
     e.health = 100;
     e.alive = true; e.deadTime = 0;
@@ -806,7 +806,7 @@
       const used = [];                 // 本回合已占用的出生位置，用于拉开间距
       list.forEach((e) => {
         const sp = this.pickSpawn(team, used);
-        e.pos[0] = sp[0]; e.pos[1] = 0; e.pos[2] = sp[2];
+        e.pos[0] = sp[0]; e.pos[1] = sp[1] || 0; e.pos[2] = sp[2];
         e.vel[0] = e.vel[1] = e.vel[2] = 0;
         e.health = 100;
         e.alive = true; e.deadTime = 0;
@@ -1804,6 +1804,8 @@
   Match.prototype.pickSpawn = function (team, used, minEnemyDist) {
     const spawns = (this.map.spawns && this.map.spawns[team]) || [];
     if (!spawns.length) return [0, 0, 0];
+    // 垂直地图：出生点整层抬高（塔楼 CT 出生在 4F）。spawnY 缺省为 0，旧地图不受影响。
+    const spawnY = (this.map.spawnY && this.map.spawnY[team]) || 0;
     used = used || [];
     const MIN_GAP = 1.2;
     const enemyTeam = team === 'T' ? 'CT' : 'T';
@@ -1814,30 +1816,31 @@
       // 在出生点周围做小幅抖动：同一侧出生区，但每回合站位都不一样
       const x = base[0] + (Math.random() - 0.5) * 2.4;
       const z = base[1] + (Math.random() - 0.5) * 2.4;
-      if (!this.spotFree(x, z)) continue;
+      if (!this.spotFree(x, z, spawnY)) continue;
       let gap = Infinity;
       for (const u of used) gap = Math.min(gap, Math.hypot(u[0] - x, u[2] - z));
       let enemyGap = Infinity;
       for (const en of enemies) enemyGap = Math.min(enemyGap, Math.hypot(en.pos[0] - x, en.pos[2] - z));
       if (gap >= MIN_GAP && enemyGap >= (minEnemyDist || 0)) {
-        used.push([x, 0, z]);
-        return [x, 0, z];
+        used.push([x, spawnY, z]);
+        return [x, spawnY, z];
       }
       const score = Math.min(gap, 8) * 2 + Math.min(enemyGap, 30);
-      if (score > bestScore) { bestScore = score; best = [x, 0, z]; }
+      if (score > bestScore) { bestScore = score; best = [x, spawnY, z]; }
     }
     if (!best) {
       const base = spawns[(Math.random() * spawns.length) | 0];
-      best = [base[0], 0, base[1]];
+      best = [base[0], spawnY, base[1]];
     }
     used.push(best);
     return best;
   };
 
   /** 这个位置能不能站人（没卡在墙里 / 箱子里） */
-  Match.prototype.spotFree = function (x, z) {
+  Match.prototype.spotFree = function (x, z, y) {
+    y = y || 0;
     const hits = [];
-    COL.overlap([x - 0.42, 0.10, z - 0.42], [x + 0.42, 1.70, z + 0.42], hits);
+    COL.overlap([x - 0.42, y + 0.10, z - 0.42], [x + 0.42, y + 1.70, z + 0.42], hits);
     return hits.length === 0;
   };
 
@@ -1935,7 +1938,7 @@
     for (const c of cand) {
       const x = e.pos[0] + rx * c[0] * R + fx * c[1] * R;
       const z = e.pos[2] + rz * c[0] * R + fz * c[1] * R;
-      if (this.spotFree(x, z)) return [x, e.pos[1] + 0.10, z];
+      if (this.spotFree(x, z, e.pos[1])) return [x, e.pos[1] + 0.10, z];
     }
     // 八个方向都撞墙（贴着墙角倒下）→ 绕一圈再找空位，半径仍守住「不压尸体」
     for (let i = 0; i < 12; i++) {
@@ -1943,7 +1946,7 @@
       for (const r of [0.94, 1.06, 1.12]) {
         const x = e.pos[0] + Math.cos(a) * r;
         const z = e.pos[2] + Math.sin(a) * r;
-        if (this.spotFree(x, z)) return [x, e.pos[1] + 0.10, z];
+        if (this.spotFree(x, z, e.pos[1])) return [x, e.pos[1] + 0.10, z];
       }
     }
     return [e.pos[0] + rx * side * 0.9, e.pos[1] + 0.10, e.pos[2] + rz * side * 0.9];
@@ -2063,7 +2066,8 @@
   Match.prototype.siteAt = function (pos) {
     for (const s of this.map.sites) {
       const d = Math.hypot(pos[0] - s.pos[0], pos[2] - s.pos[2]);
-      if (d <= s.radius) return s;
+      // 垂直地图（塔楼 A 在 2F、B 在 3F）：还要比对高度，不能把楼下同坐标算进包点
+      if (d <= s.radius && Math.abs((pos[1] || 0) - (s.pos[1] || 0)) <= 1.8) return s;
     }
     return null;
   };

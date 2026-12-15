@@ -56,6 +56,85 @@
     return this.box(cx, (y || 0.02), cz, w, 0.04, d, layer, o);
   };
 
+  /**
+   * 楼板（带矩形洞口）。
+   * @param x0,x1,z0,z1 楼板外沿
+   * @param y   踏面高度（楼板厚 0.4，占据 y-0.4 ~ y）
+   * @param holes 洞口数组 [[x0,x1,z0,z1], ...]
+   */
+  B.prototype.deck = function (x0, x1, z0, z1, y, holes, layer) {
+    const th = 0.4;
+    const L = layer || 'concrete';
+    const hs = holes || [];
+    const xs = [x0, x1], zs = [z0, z1];
+    for (const h of hs) {
+      xs.push(Math.max(x0, Math.min(x1, h[0])), Math.max(x0, Math.min(x1, h[1])));
+      zs.push(Math.max(z0, Math.min(z1, h[2])), Math.max(z0, Math.min(z1, h[3])));
+    }
+    xs.sort((a, b) => a - b); zs.sort((a, b) => a - b);
+    const ux = [], uz = [];
+    for (const v of xs) if (!ux.length || v - ux[ux.length - 1] > 1e-4) ux.push(v);
+    for (const v of zs) if (!uz.length || v - uz[uz.length - 1] > 1e-4) uz.push(v);
+    for (let zi = 0; zi < uz.length - 1; zi++) {
+      let start = null;
+      for (let xi = 0; xi < ux.length - 1; xi++) {
+        const cx = (ux[xi] + ux[xi + 1]) / 2;
+        const cz = (uz[zi] + uz[zi + 1]) / 2;
+        const hole = hs.some(h => cx > h[0] && cx < h[1] && cz > h[2] && cz < h[3]);
+        if (!hole && start === null) start = ux[xi];
+        if (hole && start !== null) {
+          this.box((start + ux[xi]) / 2, y - th / 2, cz,
+            ux[xi] - start, th, uz[zi + 1] - uz[zi], L);
+          start = null;
+        }
+      }
+      if (start !== null) {
+        const xe = ux[ux.length - 1];
+        this.box((start + xe) / 2, y - th / 2, (uz[zi] + uz[zi + 1]) / 2,
+          xe - start, th, uz[zi + 1] - uz[zi], L);
+      }
+    }
+  };
+
+  /**
+   * 楼层间楼梯：从 (x0,z0) 的踏面高度 y0 起，沿 ±X/±Z 方向升到 y1。
+   * 每级升 ≤0.40m，踏面宽 W（默认 1.8）。两侧实心扶手从 y0 立到 y1+1.1；
+   * 低端再加一道横栏，封住上层楼板洞口的低端（高端出口敞开）。
+   * 与 ladderRun 的区别：ladderRun 从地面 y=0 实心起，跨楼层必须用本函数。
+   */
+  B.prototype.stairFlight = function (x0, z0, dirX, dirZ, y0, y1, w, layer) {
+    const L = layer || 'scaffold';
+    const rise = y1 - y0;
+    const n = Math.max(3, Math.ceil(Math.abs(rise) / 0.40));
+    const run = 0.45;
+    const dxs = dirX ? Math.sign(dirX) : 0;
+    const dzs = dirZ ? Math.sign(dirZ) : 0;
+    const W = w || 1.8;
+    const stepRise = rise / n;
+    for (let i = 0; i < n; i++) {
+      const top = y0 + stepRise * (i + 1);
+      const cx = x0 + dxs * run * (i + 0.5);
+      const cz = z0 + dzs * run * (i + 0.5);
+      this.box(cx, (y0 + top) / 2, cz, dxs ? run : W, top - y0, dzs ? run : W, L);
+    }
+    const len = run * n;
+    const midX = x0 + dxs * len / 2, midZ = z0 + dzs * len / 2;
+    const off = W / 2 + 0.07;
+    // 楼梯井围栏做到上层地面以上 2.6m：
+    //   1.1m 的护栏挡不住视线——从楼梯中段（y=2.4，眼高 3.9）能看到二层地板上的路点
+    //   （眼高 5.1），路点图会连出「楼梯中段→二层地板」的假边，Bot 沿直线走会先掉下楼梯，
+    //   再对着地板底面顶（塔楼实测包匪在楼梯上来回震荡）。围到 2.6m 以上，假视线全被挡掉。
+    const railTop = 2.6;
+    const railH = (y1 - y0) + railTop;
+    const railY = (y0 + y1 + railTop) / 2;
+    for (const s of [-1, 1]) {
+      if (dxs) this.box(midX, railY, midZ + s * off, len, railH, 0.14, L);
+      else this.box(midX + s * off, railY, midZ, 0.14, railH, len, L);
+    }
+    if (dxs) this.box(x0, y1 + railTop / 2, z0, 0.16, railTop, W + 0.28, L);
+    else this.box(x0, y1 + railTop / 2, z0, W + 0.28, railTop, 0.16, L);
+  };
+
   /* ============================================================
      主题装饰构件
      ------------------------------------------------------------
@@ -359,6 +438,29 @@
       if (top > 0 && top < 0.2) top = top / 2 + 0.1;
       wp.push([x0 + dxs * run * (last + 0.5), top, z0 + dzs * run * (last + 0.5)]);
     }
+  }
+
+  /**
+   * 楼层间楼梯（stairFlight）的路点。
+   * ⚠️ 路点必须放在**踏面靠低端**的位置（along = run*i + 0.01），不能放踏面中心：
+   *    身体盒前沿 +0.42m 会碰到上一级台阶的立面，standable 判定失败后路点会被
+   *    snapToOpen 挪走（skyline 实测 29 个路点被挪）。同时补顶步与出口落点。
+   */
+  function wpStair(wp, x0, z0, dirX, dirZ, y0, y1) {
+    const rise = y1 - y0;
+    const n = Math.max(3, Math.ceil(Math.abs(rise) / 0.40));
+    const run = 0.45;
+    const dxs = dirX ? Math.sign(dirX) : 0;
+    const dzs = dirZ ? Math.sign(dirZ) : 0;
+    for (let i = 1; i < n; i += 2) {
+      wp.push([x0 + dxs * (run * i + 0.01), y0 + rise * (i + 1) / n,
+        z0 + dzs * (run * i + 0.01)]);
+    }
+    if ((n - 1) % 2 === 0) {
+      wp.push([x0 + dxs * (run * (n - 1) + 0.01), y1,
+        z0 + dzs * (run * (n - 1) + 0.01)]);
+    }
+    wp.push([x0 + dxs * (run * n + 0.9), y1, z0 + dzs * (run * n + 0.9)]);
   }
 
   /* ============================================================
@@ -1403,8 +1505,186 @@
     };
   }
 
+  /* ============================================================
+     地图 8：垂直塔楼 Tower（v2.2）
+     ------------------------------------------------------------
+     纯垂直结构：44×44 底、楼板逐层收窄（F2 43m → F3 39m → F4 31m）。
+       F1 y=0     T 出生 / 入口层
+       F2 y=3.6   A 包点（东侧）
+       F3 y=7.2   B 包点（西侧）
+       F4 y=10.8  CT 出生
+     中央 12×12 天井贯通三层，六段楼梯两两交错换向 —— 不是一根直梯通到底：
+     上 A 要在 F1 绕到南侧、上 B 要从 F2 绕到北侧、上 CT 层要从 F3 再转一次。
+     每层外沿与天井都有实心护栏（1.05~1.1m：挡不住视线，但挡得住脚）。
+     ============================================================ */
+  function buildTower() {
+    const b = new B();
+    const wp = [];
+    const F1 = 0, F2 = 3.6, F3 = 7.2, F4 = 10.8;
+
+    // 地面与外壳
+    b.floor(0, 0, 44, 44, 'concrete');
+    b.wall(-22, -22, 22, -22, 13.5, 'concrete', 1);
+    b.wall(-22, 22, 22, 22, 13.5, 'concrete', 1);
+    b.wall(-22, -22, -22, 22, 13.5, 'concrete', 1);
+    b.wall(22, -22, 22, 22, 13.5, 'concrete', 1);
+
+    // 楼板（中庭天井 + 六段楼梯洞口）
+    b.deck(-21.5, 21.5, -21.5, 21.5, F2, [
+      [-6, 6, -6, 6],
+      [-16.9, -15.1, 12.0, 16.05],
+      [15.1, 16.9, 12.0, 16.05]
+    ], 'concrete');
+    b.deck(-19.5, 19.5, -19.5, 19.5, F3, [
+      [-6, 6, -6, 6],
+      [-16.9, -15.1, -16.05, -12.0],
+      [15.1, 16.9, -16.05, -12.0]
+    ], 'concrete');
+    b.deck(-15.5, 15.5, -15.5, 15.5, F4, [
+      [-6, 6, -6, 6],
+      [-8.9, -7.1, 7.95, 12.0],
+      [9.1, 10.9, -12.0, -7.95]
+    ], 'concrete');
+
+    // 六段楼梯：F1→F2 在南侧、F2→F3 在北侧、F3→F4 回到南/东侧
+    b.stairFlight(-16, 16.05, 0, -1, F1, F2, 1.8, 'scaffold');
+    b.stairFlight(16, 12.0, 0, 1, F1, F2, 1.8, 'scaffold');
+    b.stairFlight(-16, -16.05, 0, 1, F2, F3, 1.8, 'scaffold');
+    b.stairFlight(16, -12.0, 0, -1, F2, F3, 1.8, 'scaffold');
+    b.stairFlight(-8, 12.0, 0, -1, F3, F4, 1.8, 'scaffold');
+    b.stairFlight(10, -12.0, 0, 1, F3, F4, 1.8, 'scaffold');
+
+    // 每层外沿护栏（1.1m）
+    for (const [e, y] of [[21.3, F2], [19.3, F3], [15.3, F4]]) {
+      b.wall(-e, -e, e, -e, 1.1, 'metal', 0.4, y);
+      b.wall(-e, e, e, e, 1.1, 'metal', 0.4, y);
+      b.wall(-e, -e, -e, e, 1.1, 'metal', 0.4, y);
+      b.wall(e, -e, e, e, 1.1, 'metal', 0.4, y);
+    }
+    // 中庭天井护栏（每层）
+    for (const y of [F2, F3, F4]) {
+      b.wall(-6.15, -6.3, -6.15, 6.3, 1.05, 'metal', 0.3, y);
+      b.wall(6.15, -6.3, 6.15, 6.3, 1.05, 'metal', 0.3, y);
+      b.wall(-6.3, -6.15, 6.3, -6.15, 1.05, 'metal', 0.3, y);
+      b.wall(-6.3, 6.15, 6.3, 6.15, 1.05, 'metal', 0.3, y);
+    }
+
+    // ---- F1 掩体 ----
+    for (const p of [[-6.5, -6.5], [7.5, -6.5], [-6.5, 7.5], [7.5, 7.5]]) {
+      b.box(p[0], 1.6, p[1], 1.0, 3.2, 1.0, 'concrete');
+    }
+    b.box(0.5, 0.75, -13.5, 2.4, 1.5, 2.4, 'crate');
+    b.box(-13.5, 1.25, 0.5, 3.6, 2.5, 7.0, 'steel');
+    b.box(14.5, 1.25, -6.5, 3.0, 2.5, 6.5, 'accent_ct');
+    b.box(0.5, 0.6, 0.5, 3.2, 1.2, 0.8, 'metal');
+    b.box(-13.5, 0.75, 14.5, 2.4, 1.5, 2.4, 'crate');
+    b.box(7.5, 0.75, 14.5, 2.0, 1.5, 2.0, 'crate');
+    b.box(-13.5, 0.6, -13.5, 3.4, 1.2, 0.8, 'metal');
+
+    // ---- F2 掩体（A 点在东侧 12,0，半径 4.6）----
+    b.box(-13.5, F2 + 0.75, -6.5, 3.0, 1.5, 2.4, 'crate');
+    b.box(14.0, F2 + 1.25, 6.0, 3.0, 2.5, 6.0, 'steel');
+    b.box(0.5, F2 + 0.75, -13.5, 2.2, 1.5, 2.2, 'crate');
+    b.box(-13.5, F2 + 0.55, 0.5, 0.8, 1.1, 3.2, 'metal');
+    b.box(7.5, F2 + 0.55, -6.5, 0.8, 1.1, 3.2, 'metal');
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      b.box(sx * 13.5, F2 + 1.6, sz * 13.5, 1.0, 3.2, 1.0, 'concrete');
+    }
+
+    // ---- F3 掩体（B 点在西侧 -12,0，半径 4.6）----
+    b.box(-13.5, F3 + 0.75, 0.5, 2.2, 1.5, 2.2, 'crate');
+    b.box(-13.5, F3 + 1.25, -6.5, 2.4, 2.5, 2.4, 'accent_t');
+    b.box(6.5, F3 + 1.25, -14.5, 3.0, 2.5, 2.0, 'steel');
+    b.box(0.5, F3 + 0.75, 14.5, 2.4, 1.5, 2.4, 'crate');
+    b.box(-13.5, F3 + 0.75, 7.5, 2.2, 1.5, 2.2, 'crate');
+    b.box(8.5, F3 + 0.55, 0.5, 0.8, 1.1, 3.0, 'metal');
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      b.box(sx * 13.5, F3 + 1.6, sz * 13.5, 1.0, 3.2, 1.0, 'concrete');
+    }
+
+    // ---- F4 掩体（CT 侧）----
+    b.box(0, F4 + 0.6, -9.5, 3.0, 1.2, 0.8, 'metal');
+    b.box(-11.5, F4 + 0.75, -3, 1.8, 1.5, 1.8, 'crate');
+    b.box(11.5, F4 + 0.75, 3, 1.8, 1.5, 1.8, 'crate');
+    b.box(4.5, F4 + 0.75, 11.5, 2.0, 1.5, 2.0, 'crate');
+    b.box(-4.5, F4 + 0.75, -11.5, 2.4, 1.5, 1.6, 'crate');
+
+    // 包点标识贴花
+    b.decal(12, 0, 8, 8, 'site_a', F2 + 0.02, { uvScale: 8 });
+    b.decal(-12, 0, 8, 8, 'site_b', F3 + 0.02, { uvScale: 8 });
+
+    // ---- 路点 ----
+    // F1 网格 + T 出生 + 两处楼梯入口
+    for (const x of [-17, -10, -3, 4, 11, 17]) {
+      for (const z of [-17, -10, -3, 4, 11, 17]) wp.push([x, F1, z]);
+    }
+    wp.push([-8, F1, 19.5], [-4, F1, 20.3], [0, F1, 19.5], [4, F1, 20.3], [8, F1, 19.5]);
+    wp.push([-16, F1, 17.4], [16, F1, 10.5]);
+
+    // F2 网格（挖掉中庭四角）+ 出口/入口
+    for (const x of [-17, -10, -3, 4, 11, 17]) {
+      for (const z of [-17, -10, -3, 4, 11, 17]) {
+        if (Math.abs(x) < 6.6 && Math.abs(z) < 6.6) continue;
+        wp.push([x, F2, z]);
+      }
+    }
+    wp.push([-16, F2, 11.1], [16, F2, 16.95]);
+    wp.push([-16, F2, -17.4], [16, F2, -10.5]);
+    wp.push([14, F2, 0]);
+
+    // F3 网格（东侧 x=13 避开 S3b 楼梯洞）+ 出口/入口 + B 点周边
+    for (const x of [-17, -10, -3, 4, 13, 17]) {
+      for (const z of [-17, -10, -3, 4, 11, 17]) {
+        if (Math.abs(x) < 6.6 && Math.abs(z) < 6.6) continue;
+        wp.push([x, F3, z]);
+      }
+    }
+    wp.push([-16, F3, -11.1], [16, F3, -16.95]);
+    wp.push([-8, F3, 13.4], [10, F3, -13.4]);
+    wp.push([-14, F3, -4], [-14, F3, 4], [-9, F3, 0]);
+
+    // F4 环廊 + CT 出生 + 楼梯落点
+    for (const p of [
+      [-8, -13], [-4, -14], [0, -13], [4, -14], [8, -13],
+      [-12, -12], [0, -12], [12, -12],
+      [-12, -6], [12, -6], [-12, 0], [12, 0], [-12, 6], [12, 6],
+      [-12, 12], [0, 12], [12, 12],
+      [-8, -8], [0, -8], [8, -8], [-8, 0], [8, 0], [-11, 8], [0, 8], [8, 8],
+      [-8, 7.05], [10, -7.05]
+    ]) wp.push([p[0], F4, p[1]]);
+
+    // 六段楼梯的中继点 + 顶步 + 出口落点
+    wpStair(wp, -16, 16.05, 0, -1, F1, F2);
+    wpStair(wp, 16, 12.0, 0, 1, F1, F2);
+    wpStair(wp, -16, -16.05, 0, 1, F2, F3);
+    wpStair(wp, 16, -12.0, 0, -1, F2, F3);
+    wpStair(wp, -8, 12.0, 0, -1, F3, F4);
+    wpStair(wp, 10, -12.0, 0, 1, F3, F4);
+
+    return {
+      id: 'tower', name: '垂直塔楼', tag: 'TOWER', theme: '塔楼 · 垂直', bgm: 'canal', weather: 'sand',
+      desc: '纯垂直四层：T 出生在 1F、CT 在 10.8m 的 4F；A 点在 2F 东侧、B 点在 3F 西侧；中央 12×12 天井贯通，六段楼梯两两交错换向；楼板逐层收窄，外沿与天井都有护栏。',
+      env: {
+        sunDir: [-0.30, 0.74, 0.28], sunColor: [0.84, 0.80, 0.70],
+        ambient: [0.50, 0.52, 0.58], fogColor: [0.70, 0.70, 0.70],
+        fogDensity: 0.0200, skyTop: [0.36, 0.46, 0.60], skyBottom: [0.82, 0.80, 0.74]
+      },
+      boxes: b.boxes,
+      spawns: {
+        T: [[-8, 19.5], [-4, 20.3], [0, 19.5], [4, 20.3], [8, 19.5]],
+        CT: [[-8, -13], [-4, -14], [0, -13], [4, -14], [8, -13]]
+      },
+      spawnY: { T: F1, CT: F4 },
+      sites: [
+        { id: 'A', pos: [12, F2, 0], radius: 4.6 },
+        { id: 'B', pos: [-12, F3, 0], radius: 4.6 }
+      ],
+      waypoints: wp
+    };
+  }
+
   const MAPS = [buildDustRush(), buildJungleFort(), buildCanalYard(), buildIceWorld(),
-    buildIronHarbor(), buildOldTown(), buildSkyline()];
+    buildIronHarbor(), buildOldTown(), buildSkyline(), buildTower()];
   MAPS.forEach((m, i) => { m.index = i; });
 
   MAPS.get = function (id) {

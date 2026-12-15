@@ -663,7 +663,7 @@
       const hp = this.hurtAimPos;
       const hd = M.v3dist(e.pos, hp);
       if (hd > 3 && hd < 30) {
-        this.investigatePos = [hp[0], 0, hp[2]];
+        this.investigatePos = [hp[0], hp[1] || 0, hp[2]];
         this.state = 'investigate';
         this.objective = this.investigatePos;
         this.patrolGoal = null;
@@ -682,7 +682,7 @@
         const sd = M.v3dist(e.pos, lp);
         if (sd > 3 && sd < 35) {
           this.state = 'to_site';
-          this.objective = [lp[0], 0, lp[2]];
+          this.objective = [lp[0], lp[1] || 0, lp[2]];
           return;
         }
       }
@@ -693,7 +693,7 @@
         this.lastStepPos && m.time - this.lastStepTime < 2.5 && !this.criticalTask(m)) {
       const sd = M.v3dist(e.pos, this.lastStepPos);
       if (sd > 3 && sd < 16) {
-        this.investigatePos = [this.lastStepPos[0], 0, this.lastStepPos[2]];
+        this.investigatePos = [this.lastStepPos[0], this.lastStepPos[1] || 0, this.lastStepPos[2]];
         this.state = 'investigate';
         this.objective = this.investigatePos;
         return;
@@ -739,7 +739,7 @@
           this.state = 'hold';
           // ⚠️ 已安放后不要再 preferHighGround：那会用一个「之前守点缓存的高架目标」
           //    覆盖掉 A 点的守包点，导致 CT 掩护手赖在 B 附近不来 A 支援。
-          this.objective = gp || [e.pos[0], 0, e.pos[2]];
+          this.objective = gp || [e.pos[0], e.pos[1], e.pos[2]];
         }
         return;
       }
@@ -763,7 +763,7 @@
       const sd = M.v3dist(e.pos, this.lastSoundPos);
       if (sd > 5 && sd < 45) {
         this.state = 'to_site';
-        this.objective = [this.lastSoundPos[0], 0, this.lastSoundPos[2]];
+        this.objective = [this.lastSoundPos[0], this.lastSoundPos[1] || 0, this.lastSoundPos[2]];
         return;
       }
     }
@@ -804,7 +804,7 @@
       }
       if (nearest === e) {
         this.state = 'to_site';
-        this.objective = [bp[0], 0, bp[2]];
+        this.objective = [bp[0], bp[1] || 0, bp[2]];
         return;
       }
     }
@@ -821,7 +821,7 @@
       }
       if (best) {
         this.state = 'to_site';
-        this.objective = [best.pos[0], 0, best.pos[2]];
+        this.objective = [best.pos[0], best.pos[1] || 0, best.pos[2]];
         return;
       }
     }
@@ -888,7 +888,7 @@
         break;
       }
     }
-    if (!best) best = [e.pos[0], 0, e.pos[2]];
+    if (!best) best = [e.pos[0], e.pos[1], e.pos[2]];
     this._gpCache = { key: key, p: best };
     this._gpAt = now;
     return best;
@@ -941,11 +941,11 @@
     if (it && it.bestGunfire) {
       const gf = it.bestGunfire(this.e.pos, m.time);
       if (gf && gf.pos && gf.score >= 0.16 && m.time - gf.t < 5) {
-        return [gf.pos[0], 0, gf.pos[2]];
+        return [gf.pos[0], gf.pos[1] || 0, gf.pos[2]];
       }
     }
     if (this.lastSoundPos && m.time - this.lastSoundTime < 5) {
-      return [this.lastSoundPos[0], 0, this.lastSoundPos[2]];
+      return [this.lastSoundPos[0], this.lastSoundPos[1] || 0, this.lastSoundPos[2]];
     }
     return null;
   };
@@ -977,7 +977,7 @@
     if (!tp && !wantCoverSmoke) return false;
 
     const aim = tp || (this.state === 'defuse_move' && m.bombPos) || this.objective ||
-      [e.pos[0] + Math.sin(e.yaw) * 12, 0, e.pos[2] - Math.cos(e.yaw) * 12];
+      [e.pos[0] + Math.sin(e.yaw) * 12, e.pos[1], e.pos[2] - Math.cos(e.yaw) * 12];
     const dx = aim[0] - e.pos[0], dz = aim[2] - e.pos[2];
     const dist = Math.hypot(dx, dz);
     if (dist < 1 || dist > 34) return false;
@@ -1019,10 +1019,10 @@
     this.nadeTimer = 16 + Math.random() * 8;
     tb.nextNadeAt = m.time + 1.4 + hash01(Math.floor(m.time * 10), 3) * 0.8;
     this.lastNadeType = pick.type;
-    this.nadePlan = { type: pick.type, dist: dist, pos: [aim[0], 0, aim[2]], score: pick.score };
+    this.nadePlan = { type: pick.type, dist: dist, pos: [aim[0], aim[1] || 0, aim[2]], score: pick.score };
     if (pick.type === 'he') {
       this.nadeAvoidUntil = m.time + 3.2;
-      this.nadeAvoidPos = [aim[0], 0, aim[2]];
+      this.nadeAvoidPos = [aim[0], aim[1] || 0, aim[2]];
     }
     return true;
   };
@@ -1060,7 +1060,7 @@
     const need = 0.16 / (R.investigate || 1);
     if (gf && gf.score >= need) {
       if (gf.dist < 3) return false;    // 人已经在交火点上了，不必再「跑过去」
-      this.investigatePos = [gf.pos[0], 0, gf.pos[2]];
+      this.investigatePos = [gf.pos[0], gf.pos[1] || 0, gf.pos[2]];
       this.state = 'investigate';
       this.objective = this.investigatePos;
       return true;
@@ -1080,7 +1080,7 @@
           const dd = M.v3dist(e.pos, r.pos);
           if (dd < 4 || dd > 36) continue;
           if (iv < 1.0 && dd > 26) continue;
-          this.investigatePos = [r.pos[0], 0, r.pos[2]];
+          this.investigatePos = [r.pos[0], r.pos[1] || 0, r.pos[2]];
           this.state = 'investigate';
           this.objective = this.investigatePos;
           return true;

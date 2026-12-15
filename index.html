@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>TACTICAL STRIKE · 离线网页版战术竞技 FPS</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0d11'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23f0a04a' stroke-width='2'/%3E%3Cpath d='M16 3v7M16 22v7M3 16h7M22 16h7' stroke='%23f0a04a' stroke-width='2'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="styles.css?v=202612142258">
+<link rel="stylesheet" href="styles.css?v=202612151940">
 </head>
 <body>
 <div id="app">
@@ -208,7 +208,7 @@
     </div>
     <!-- 主界面右下角：版本号 + 圈问号（点开更新日志） -->
     <div class="menu-version">
-      <span id="app-version">ver2.1.0</span>
+      <span id="app-version">ver2.2.0</span>
       <button class="ver-help" data-act="changelog" title="查看更新日志" aria-label="查看更新日志">?</button>
     </div>
   </div>
@@ -484,10 +484,20 @@
   <!-- ======================= 更新日志 ======================= -->
   <div id="screen-changelog" class="screen overlay hidden">
     <div class="help-inner cl-inner">
-      <h2>更新日志 <span class="cl-count">共 73 次提交 · 12 个功能版本 · 65 次修复与优化</span></h2>
+      <h2>更新日志 <span class="cl-count">共 74 次提交 · 13 个功能版本 · 66 次修复与优化</span></h2>
       <div class="cl-list">
         <section class="cl-ver cur">
-          <h3><span id="cl-current-ver">ver2.1.0</span> <small>三张不对称垂直新地图 · 当前版本</small></h3>
+          <h3><span id="cl-current-ver">ver2.2.0</span> <small>纯垂直四层塔楼地图 · 当前版本</small></h3>
+          <ul>
+            <li><b>垂直塔楼 TOWER</b>：纯垂直四层结构——T 阵营出生在 1F，CT 阵营出生在 4F（10.8m）；A 包点在 2F 东侧，B 包点在 3F 西侧；中央 12×12 天井贯通四层，六段楼梯两两交错换向，楼板逐层收窄（44m → 31m），非对称双包点</li>
+            <li><b>垂直地图支撑</b>：地图支持逐阵营出生高度 <code>spawnY</code>；包点判定加入高度容差（楼下同坐标不再误算为包点）；Bot 的查探 / 目标点 / 手雷点保留真实高度（修正 15 处写死 y=0 的位置）</li>
+            <li><b>楼梯井围墙加高</b>：挡掉「楼梯中段 → 二层地板」的假视线，修复 Bot 在楼梯上来回震荡、包匪到不了包点的问题</li>
+            <li><b>地图列表扩到 8 张</b>：垂直塔楼加入菜单 / 房间地图选择，卡片与俯视预览自动生成</li>
+            <li><b>验证</b>：8 张图导航全部 100% 连通、无埋墙路点；垂直塔楼三 seed 对局通过（Bot 卡住率 &lt;0.1%、开局分歧度 &gt;20m、可下包）；全部出生点之间 0 条直射视线</li>
+          </ul>
+        </section>
+        <section class="cl-ver">
+          <h3>ver2.1.0 <small>三张不对称垂直新地图</small></h3>
           <ul>
             <li><b>铁港码头 IRON HARBOR</b>：L 形不对称码头——西北角整块切空，T 从西南集装箱堆场出发、CT 守东北。A 点在西南堆场，B 点在东北 +1.8m 高台（双坡道 + 东梯）；中央 2.4m 集装箱山架着钢板天桥，可从桥上横跨中场并俯瞰全场</li>
             <li><b>石巷老城 OLD TOWN</b>：靴形 L 布局，七栋建筑把主路切成三条不对称石巷；A 点 / B 点各在不同高度（+1.5m 高台与 +0.9m 石台），中央 2.6m 石台登顶可俯视中路</li>
@@ -780,7 +790,7 @@
           </ul>
         </section>
       </div>
-      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.1.0（第 12 个功能批次：铁港码头 / 石巷老城 / 钢架塔 三张新地图）。</div>
+      <div class="cl-note">↓ 列表可向下滚动查看更早版本。<br>版本号按「更新重要程度」递增：主版本 = 完整可玩里程碑，次版本 = 功能性批次，修订号 = 该批次内的修复与优化。本版为 ver2.2.0（第 13 个功能批次：纯垂直四层塔楼地图）。</div>
       <div class="help-actions"><button class="btn primary" data-act="changelog-back">返回</button></div>
     </div>
   </div>
@@ -826,29 +836,29 @@
   </div>
 </div>
 
-<script src="js/util/math.js?v=202612142258"></script>
-<script src="js/util/rng.js?v=202612142258"></script>
-<script src="js/util/device.js?v=202612142258"></script>
-<script src="js/engine/glutil.js?v=202612142258"></script>
-<script src="js/engine/textures.js?v=202612142258"></script>
-<script src="js/engine/renderer.js?v=202612142258"></script>
-<script src="js/engine/nav.js?v=202612142258"></script>
-<script src="js/game/maps.js?v=202612142258"></script>
-<script src="js/game/weapons.js?v=202612142258"></script>
-<script src="js/game/mods.js?v=202612142258"></script>
-<script src="js/game/collision.js?v=202612142258"></script>
-<script src="js/game/entities.js?v=202612142258"></script>
-<script src="js/game/bots.js?v=202612142258"></script>
-<script src="js/game/grenades.js?v=202612142258"></script>
-<script src="js/game/match.js?v=202612142258"></script>
-<script src="js/game/buymenu.js?v=202612142258"></script>
-<script src="js/audio/audio.js?v=202612142258"></script>
-<script src="js/audio/bgm.js?v=202612142258"></script>
-<script src="js/net/transport.js?v=202612142258"></script>
-<script src="js/net/room.js?v=202612142258"></script>
-<script src="js/ui/hud.js?v=202612142258"></script>
-<script src="js/ui/arsenal.js?v=202612142258"></script>
-<script src="js/ui/menu.js?v=202612142258"></script>
-<script src="js/main.js?v=202612142258"></script>
+<script src="js/util/math.js?v=202612151940"></script>
+<script src="js/util/rng.js?v=202612151940"></script>
+<script src="js/util/device.js?v=202612151940"></script>
+<script src="js/engine/glutil.js?v=202612151940"></script>
+<script src="js/engine/textures.js?v=202612151940"></script>
+<script src="js/engine/renderer.js?v=202612151940"></script>
+<script src="js/engine/nav.js?v=202612151940"></script>
+<script src="js/game/maps.js?v=202612151940"></script>
+<script src="js/game/weapons.js?v=202612151940"></script>
+<script src="js/game/mods.js?v=202612151940"></script>
+<script src="js/game/collision.js?v=202612151940"></script>
+<script src="js/game/entities.js?v=202612151940"></script>
+<script src="js/game/bots.js?v=202612151940"></script>
+<script src="js/game/grenades.js?v=202612151940"></script>
+<script src="js/game/match.js?v=202612151940"></script>
+<script src="js/game/buymenu.js?v=202612151940"></script>
+<script src="js/audio/audio.js?v=202612151940"></script>
+<script src="js/audio/bgm.js?v=202612151940"></script>
+<script src="js/net/transport.js?v=202612151940"></script>
+<script src="js/net/room.js?v=202612151940"></script>
+<script src="js/ui/hud.js?v=202612151940"></script>
+<script src="js/ui/arsenal.js?v=202612151940"></script>
+<script src="js/ui/menu.js?v=202612151940"></script>
+<script src="js/main.js?v=202612151940"></script>
 </body>
 </html>

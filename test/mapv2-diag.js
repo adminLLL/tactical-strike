@@ -52,7 +52,7 @@ const INPUT = {
 
 const only = process.argv[2];
 const ids = only ? [only] : ['dust_rush', 'jungle_fort', 'canal_yard', 'ice_world',
-  'iron_harbor', 'old_town', 'skyline'];
+  'iron_harbor', 'old_town', 'skyline', 'tower'];
 
 const N_SEEDS = 3;
 const seeds = [SEED, SEED + 101, SEED + 202];
@@ -159,7 +159,7 @@ for (const id of ids) {
     (maxStuck < 0.6 ? '  ✅' : '  ❌ 仍有明显卡住'));
   if (maxStuck >= 0.6) bad++;
 
-  const needUp = (id === 'canal_yard');
+  const needUp = (id === 'canal_yard' || id === 'tower');
   console.log('  二层以上占用(最差): ' + minUp.toFixed(2) + '%' + (needUp ? (minUp > 2 ? '  ✅' : '  ❌ Bot 不上二层') : ''));
   if (needUp && minUp <= 2) bad++;
 
